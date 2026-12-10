@@ -26,6 +26,9 @@
       "path": "libs/framework-memory"
     },
     {
+      "path": "libs/framework-sql"
+    },
+    {
       "path": "apps/cube-tutorial/presentation"
     },
     {

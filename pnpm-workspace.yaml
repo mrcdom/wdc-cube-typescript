@@ -8,6 +8,7 @@ packages:
   - libs/framework-domain
   - libs/framework-persistence
   - libs/framework-memory
+  - libs/framework-sql
   # One folder per example, and one package per project inside it.
   - apps/*/*
 

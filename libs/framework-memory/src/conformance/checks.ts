@@ -489,6 +489,46 @@ export function storeConformance(factory: StoreFactory): ConformanceCheck[] {
         assert.equal((await s.products.fetchById(bean.id!))?.name, 'Bread', 'the stored row is not the bean')
     })
 
+    check('write: a price is recorded as NUMERIC(20, 2): rounded half away from zero, also on the bean', async (s) => {
+        const bean: Product = { name: 'Bread', price: 2.675 }
+        await s.products.insert(bean)
+        assert.equal(bean.price, 2.68, 'the recorded price is put on the bean')
+        assert.equal((await s.products.fetchById(bean.id!))?.price, 2.68)
+        assert.equal(await names(s, (c) => c.price().eq(2.68)), ['Bread'])
+        assert.equal(await names(s, (c) => c.price().eq(2.675)), [], 'compared with what was recorded')
+        await s.products.update({ id: bean.id, price: 1.005 })
+        assert.equal((await s.products.fetchById(bean.id!))?.price, 1.01)
+        const item: PurchaseItem = { amount: 1, purchase: { id: 1 }, product: { id: bean.id } }
+        const purchase: Purchase = {
+            user: { id: (await s.users.fetch(new UserCriteria(), 0, 1))[0].id },
+            items: [item]
+        }
+        await s.purchases.insert(purchase)
+        assert.equal(item.price, 1.01, "an item's price is its product's, as recorded")
+    })
+
+    check('ordering: text orders by code point (the C collation), whatever the locale', async (s) => {
+        const words = ['banana', 'Zebra', '_under', 'éclair', 'apple', 'Banana', 'a b', 'ab']
+        await s.transactions.required(async () => {
+            for (const name of words) await s.products.insert({ name, price: 1 })
+        })
+        assert.equal(await names(s, (c) => c.name().in(words)), [
+            'Banana',
+            'Zebra',
+            '_under',
+            'a b',
+            'ab',
+            'apple',
+            'banana',
+            'éclair'
+        ])
+        assert.equal(
+            await names(s, (c) => c.name().in(words).name().ge('_')),
+            ['_under', 'a b', 'ab', 'apple', 'banana', 'éclair'],
+            'comparisons use the same order'
+        )
+    })
+
     check('write: a non-finite price is refused', async (s) => {
         await assert.rejects(s.products.insert({ name: 'Bad', price: Number.NaN }), InvalidRequestException)
     })

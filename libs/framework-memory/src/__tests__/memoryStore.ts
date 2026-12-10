@@ -24,6 +24,7 @@ import {
     MemoryOrder,
     MemoryQueryBuilder,
     MemoryTransactionService,
+    roundDecimal,
     type SortKey
 } from '../index.js'
 import {
@@ -408,7 +409,8 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
             return PRODUCT.fetch(criteria, projection, offset, limit)
         }
         async insert(product: Product) {
-            const price = finite(product.price)
+            // NUMERIC(20, 2), as the SQL schema: the price as the column records it, also on the bean
+            const price = roundDecimal(finite(product.price), 2)
             product.id ??= products.nextId()
             products.insert({
                 id: product.id,
@@ -417,6 +419,7 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
                 description: product.description ?? null,
                 image: product.image != null && product.image.length > 0 ? product.image : null
             })
+            product.price = price ?? undefined
             return true
         }
         async update(newBean: Product, oldBean?: Product | null, projection?: Product | null) {
@@ -427,7 +430,8 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
             }
             const set: Partial<ProductRow> = {}
             if (changed(newBean, oldBean, projection, (p) => p.name)) set.name = newBean.name ?? null
-            if (changed(newBean, oldBean, projection, (p) => p.price)) set.price = finite(newBean.price)
+            if (changed(newBean, oldBean, projection, (p) => p.price))
+                set.price = roundDecimal(finite(newBean.price), 2)
             if (changed(newBean, oldBean, projection, (p) => p.description)) {
                 set.description = newBean.description ?? null
             }

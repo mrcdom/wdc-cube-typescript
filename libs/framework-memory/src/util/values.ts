@@ -92,3 +92,25 @@ function describe(value: unknown): string {
     if (value instanceof Uint8Array) return 'bytes'
     return `a ${typeof value} (${String(value)})`
 }
+
+/**
+ * `value` as a `NUMERIC(…, scale)` column records it: rounded to `scale` decimal places, half away from zero, from the
+ * number's shortest decimal text — the text a driver sends to the database (`2.675` is recorded as `2.68` and `1.005`
+ * as `1.01`, though neither is exact in binary). A memory table that stands for such a column stores this.
+ *
+ * `null`/`undefined` stay `null`; a value that is not finite is returned as it is (refusing it is the caller's rule).
+ */
+export function roundDecimal(value: number | null | undefined, scale: number): number | null {
+    if (value == null) return null
+    if (!Number.isFinite(value) || !Number.isInteger(scale) || scale < 0) return value
+    const text = Math.abs(value).toString()
+    if (text.includes('e')) {
+        const factor = 10 ** scale
+        return (Math.sign(value) * Math.round(Math.abs(value) * factor)) / factor || 0
+    }
+    const [whole, fraction = ''] = text.split('.')
+    let scaled = BigInt(whole + fraction.padEnd(scale, '0').slice(0, scale))
+    if ((fraction.charCodeAt(scale) || 48) >= 53) scaled += 1n // the next digit is 5 or more
+    const rounded = Number(`${scaled}e-${scale}`)
+    return value < 0 && rounded !== 0 ? -rounded : rounded
+}

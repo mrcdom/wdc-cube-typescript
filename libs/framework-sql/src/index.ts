@@ -63,6 +63,7 @@ export {
     type SqlResult,
     type SqlRow
 } from './sql/Statement.js'
+export { DataGuard } from './sql/DataGuard.js'
 
 // :: JSON projection
 export { jsonFieldEntry, type JsonDialect, type JsonFieldEntry, type JsonFieldType } from './json/JsonDialect.js'

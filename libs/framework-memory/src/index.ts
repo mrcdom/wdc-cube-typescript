@@ -45,4 +45,4 @@ export {
 } from './transaction/MemoryTransactionService.js'
 
 // :: Values
-export { cloneValue, cloneRow, compareValues, sameValue } from './util/values.js'
+export { cloneValue, cloneRow, compareValues, sameValue, roundDecimal } from './util/values.js'

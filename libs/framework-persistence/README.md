@@ -64,5 +64,8 @@ await storeTransactions.required(async (tx) => {
 - There is no JTA mode and no remote transaction coordinator.
 - PostgreSQL answers `COMMIT` on an aborted transaction with a rollback instead of an error. When the driver reports
   the command tag (as `pg` does), that case is detected and reported as a failed commit.
+- Testing over PGlite: PGlite is one session, so a pool over it can lend only one connection at a time. A
+  `requiresNew` (or `notSupported` work that reads through the pool) inside an open transaction then waits for a
+  connection that is never released — a deadlock. Test those propagations against a real PostgreSQL (`pg` pool).
 - A close failure on the error path is attached to the original error in a `suppressed` array. This replaces Java's
   `addSuppressed`.

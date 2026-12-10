@@ -35,8 +35,16 @@ It uses no Node APIs.
 import { ProjectionValues } from 'wdc-framework-domain'
 import { MemoryOrder, MemoryQueryBuilder, MemoryTransactionService } from 'wdc-framework-memory'
 
-interface Product { id?: number; name?: string; price?: number }
-interface ProductRow { id: number; name: string | null; price: number | null }
+interface Product {
+  id?: number
+  name?: string
+  price?: number
+}
+interface ProductRow {
+  id: number
+  name: string | null
+  price: number | null
+}
 
 // Each commit is persisted before the transaction resolves; if this rejects, the memory rolls back.
 const tx = new MemoryTransactionService({ onCommit: (changes) => idb.append(changes) })
@@ -46,9 +54,24 @@ products.load(await idb.readAll('product')) // start from the persisted state
 const PRODUCT = new MemoryQueryBuilder<Product, ProductRow>()
   .setTable(products)
   .setOrdering((c) => [MemoryOrder.asc<ProductRow>((r) => r.id)])
-  .addI64('id', (b) => b.id, (b, v) => (b.id = v), (r) => r.id)
-  .addStr('name', (b) => b.name, (b, v) => (b.name = v), (r) => r.name)
-  .addF64('price', (b) => b.price, (b, v) => (b.price = v), (r) => r.price)
+  .addI64(
+    'id',
+    (b) => b.id,
+    (b, v) => (b.id = v),
+    (r) => r.id
+  )
+  .addStr(
+    'name',
+    (b) => b.name,
+    (b, v) => (b.name = v),
+    (r) => r.name
+  )
+  .addF64(
+    'price',
+    (b) => b.price,
+    (b, v) => (b.price = v),
+    (r) => r.price
+  )
   .addCriterion('productId', (r) => r.id)
   .addCriterion('name', (r) => r.name)
   .addCriterion('price', (r) => r.price)
@@ -101,7 +124,12 @@ for (const check of storeConformance(() => createStore())) it(check.name, () => 
 `createStore()` must return an **empty** store: `{ users, products, purchases, purchaseItems, transactions }`. Each
 check seeds its own data through the repositories. The rules every backend must keep are documented on the abstract
 repositories in `conformance/store.ts`. Text is compared by UTF-16 code unit (the `C` collation), so the seed data
-sorts the same way under any collation.
+sorts the same way under any collation; one check orders mixed-case and non-ASCII names, which a SQL backend passes
+only with `COLLATE "C"` columns. Another check expects prices recorded as `NUMERIC(20, 2)` (`2.675` → `2.68`): a
+memory repository rounds with `roundDecimal(value, 2)`, which rounds the shortest decimal text half away from zero,
+as PostgreSQL does with the value a driver sends.
+
+The suite passes on memory, on PGlite and on PostgreSQL 19 (see `wdc-framework-sql`).
 
 ## License
 

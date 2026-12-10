@@ -34,7 +34,12 @@ interface SqlExecutor {
 ```
 
 A `pg` `Client` or `Pool` already fits this interface. In an application, it's usually the current transaction's
-connection.
+connection (the `TransactionAwareConnectionProvider` of `wdc-framework-persistence`).
+
+`DataGuard.wrap(executor)` ports the Java `DataGuardListener`: it refuses NaN/infinite numbers and text with an unpaired
+surrogate before the statement runs, and turns SQLSTATE class 23 (unique, foreign key, not null) into
+`ConstraintViolationException` and 22001/22003/22021 into `InvalidRequestException`. Repositories should run through
+it.
 
 ## Usage
 
@@ -90,13 +95,32 @@ The store example in `src/test-fixtures` shows complete repositories, including 
 `br.com.wdc.store` and is the model to follow: users, products, purchases with their items, and items with their
 purchase and product.
 
+## Conformance with the memory backend
+
+`src/test-fixtures/conformance.test.ts` runs the store conformance suite of `wdc-framework-memory/conformance` over
+SQL, with `wdc-framework-persistence`'s `TransactionServiceImpl` driving the transactions — the integration test of
+SQL + persistence. The fixtures (`src/test-fixtures`) are test-only and are not compiled into `lib/`.
+
+- **PGlite** runs always (`pnpm test`). PGlite is a single session, so the checks that need a second transaction
+  while one is open (`requiresNew`, and `afterCommit` across one) are skipped there.
+- **A real PostgreSQL** runs when `WDC_PG_URL` is set; the suite works in a schema of its own and drops it. With Docker:
+
+```bash
+docker run -d --rm --name wdc-fw-pg -e POSTGRES_PASSWORD=wdc -p 55432:5432 postgres:19
+WDC_PG_URL=postgres://postgres:wdc@127.0.0.1:55432/postgres pnpm --filter wdc-framework-sql test
+docker stop wdc-fw-pg
+```
+
+The conformance schema declares its text columns `COLLATE "C"`, so text orders by code point as in memory, whatever
+the server's locale. With the default collation of a server, ordering and `<`/`>` on text follow its locale instead.
+
 ## Differences from the Java version
 
 - Everything that runs a query is async. `fetch` returns an array instead of a stream, and `fetchToList` is an alias.
 - Numbers are `number`, decimals (`addDec`) are exact strings, and date-times are `Date` values, so precision stops at
   the millisecond. `toUtcLdt` returns the UTC text written to a `TIMESTAMP` column.
 - The `DSLContext` supplier becomes `setExecutor`, plus `setDialect` (PostgreSQL by default).
-- Left out: `DataGuardListener` (data policies), dialects other than PostgreSQL, and the JDBC
+- Left out: data policies, dialects other than PostgreSQL, and the JDBC
   `TransactionAwareConnectionProvider`, which belongs to `wdc-framework-persistence`.
 
 ## License

@@ -1,0 +1,70 @@
+/**
+ * Copyright © 2017-2026 WeDoCode Consultoria e Soluções Avançadas LTDA.
+ * Licensed under the MIT License. See LICENSE in the project root.
+ *
+ * Author: Marcelo Domingos
+ * Source: https://github.com/mrcdom/wdc-cube-typescript
+ */
+
+// :: Exceptions
+export {
+    BusinessException,
+    InvalidRequestException,
+    ConstraintViolationException,
+    NotFoundException,
+    OfflineException,
+    AccessDeniedException,
+    TransactionConflictException,
+    TooManyRequestsException,
+    TransactionLimitExceededException
+} from './exception/BusinessException.js'
+
+// :: Criteria
+export { Operator } from './criteria/Operator.js'
+export { Criterion, ComparableCriterion, TextCriterion, Predicate } from './criteria/Criterion.js'
+export type { Criteria } from './criteria/Criteria.js'
+export {
+    CriterionCodec,
+    type JsonValue,
+    type JsonObject,
+    type CriterionJson,
+    type PredicateJson,
+    type ValueReader,
+    type ValueWriter
+} from './criteria/CriterionCodec.js'
+
+// :: Projection
+export { type HasSlice, type HasCriteria, hasSlice, hasCriteria } from './projection/HasSlice.js'
+export { ProjectionList, ProjectionSet } from './projection/ProjectionList.js'
+export { ProjectionValues } from './projection/ProjectionValues.js'
+export {
+    ProjectionCollectionCodec,
+    type ProjectionEnvelope,
+    type ShapeReader,
+    type ShapeWriter,
+    type CriteriaReader,
+    type CriteriaWriter
+} from './projection/ProjectionCollectionCodec.js'
+
+// :: Repository
+export { Page } from './pagination/Page.js'
+export { RowCap } from './repository/RowCap.js'
+export { deepEquals } from './repository/deepEquals.js'
+export {
+    ReadOnlyRepository,
+    Repository,
+    AbstractReadOnlyRepository,
+    AbstractRepository
+} from './repository/Repository.js'
+
+// :: Transaction
+export type { TransactionContext } from './transaction/TransactionContext.js'
+export type { TransactionService, TransactionWork } from './transaction/TransactionService.js'
+export { AfterCommitTasks, type AfterCommitTask } from './transaction/AfterCommitTasks.js'
+export {
+    TransactionException,
+    TransactionNotAllowedException,
+    TransactionRequiredException,
+    TransactionSystemException,
+    UnknownTransactionException
+} from './transaction/TransactionException.js'

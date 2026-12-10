@@ -17,6 +17,9 @@
       "path": "libs/cube-solid"
     },
     {
+      "path": "libs/framework-domain"
+    },
+    {
       "path": "apps/cube-tutorial/presentation"
     },
     {

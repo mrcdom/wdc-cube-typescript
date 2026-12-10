@@ -5,6 +5,7 @@ packages:
   - libs/cube-test
   - libs/cube-webc
   - libs/cube-solid
+  - libs/framework-domain
   # One folder per example, and one package per project inside it.
   - apps/*/*
 

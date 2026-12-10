@@ -1,0 +1,86 @@
+# wdc-framework-domain
+
+The domain contracts of the WDC persistence framework, ported from the Java module `br.com.wdc.framework.domain`:
+
+- **Criteria**: `Criterion`, `ComparableCriterion` and `TextCriterion` (fluent filters per field), `Operator`, the
+  `Criteria` contract, and `CriterionCodec`. Its JSON wire format is identical to the Java one, so a TypeScript client
+  and a Java server can talk to each other.
+- **Projections**: a projection is a bean whose fields that are set mark what to fetch or write. `ProjectionValues`
+  supplies the marker values. `ProjectionList`/`ProjectionSet` carry 1:N children together with their criteria and
+  slice, and `ProjectionCollectionCodec` sends those on the wire.
+- **Repositories**: `ReadOnlyRepository` and `Repository` (all async), their `Abstract*` base classes, `Page`,
+  `RowCap` (the row cap and the slice rules) and `Repository.changed`.
+- **Transactions**: `TransactionService` (one method per propagation: `required`, `requiresNew`, `mandatory`,
+  `supports`, `notSupported`, `never`, plus `afterCommit`), `TransactionContext` and `AfterCommitTasks`.
+- **Exceptions**: `BusinessException`, `InvalidRequestException`, `NotFoundException`,
+  `ConstraintViolationException`, the transaction exceptions and others. They are plain `Error` subclasses and do not
+  know about HTTP.
+
+The package has no runtime dependencies and uses no Node APIs, so it runs in browsers, service workers and Node.
+Implementations live elsewhere: `wdc-framework-sql` (PostgreSQL), `wdc-framework-memory` (in-memory) and
+`wdc-framework-persistence` (transactions on Node).
+
+## Usage
+
+```ts
+import {
+  AbstractRepository,
+  ComparableCriterion,
+  TextCriterion,
+  CriterionCodec,
+  ProjectionValues,
+  type Criteria,
+  type Criterion,
+  type TransactionService
+} from 'wdc-framework-domain'
+
+interface Product {
+  id?: number
+  name?: string
+  price?: string // decimal as exact text
+}
+
+class ProductCriteria implements Criteria {
+  #name?: TextCriterion<ProductCriteria>
+  #price?: ComparableCriterion<ProductCriteria, string>
+
+  name() {
+    return (this.#name ??= new TextCriterion(this, 'name'))
+  }
+  price() {
+    return (this.#price ??= new ComparableCriterion(this, 'price'))
+  }
+  criterions() {
+    return [this.#name, this.#price].filter((c) => c !== undefined) as Criterion<unknown, unknown>[]
+  }
+  anyOf() {
+    return []
+  }
+}
+
+// Filter: (name ILIKE 'CAFE%' OR name ILIKE 'CHA%') AND price >= '10'
+const criteria = new ProductCriteria()
+criteria.name().or().startingWith('CAFE')
+criteria.name().startingWith('CHA')
+criteria.price().between('10', null)
+
+// On the wire: {"name":{"or":true,"p":[{"o":"ILIKE","v":["CAFE%"]},{"o":"ILIKE","v":["CHA%"]}]}}
+const wire = {}
+CriterionCodec.write(wire, 'name', criteria.name(), CriterionCodec.STRING_OUT)
+
+// Projection: fetch only id and name
+const PV = ProjectionValues.INSTANCE
+const projection: Product = { id: PV.i64, name: PV.str }
+
+// A business rule only sees the contracts
+async function rename(tx: TransactionService, products: AbstractRepository<Product, ProductCriteria, number>) {
+  await tx.required(async () => {
+    const old = await products.fetchById(1, projection)
+    if (old) await products.update({ ...old, name: 'Café' }, old)
+  })
+}
+```
+
+## License
+
+MIT

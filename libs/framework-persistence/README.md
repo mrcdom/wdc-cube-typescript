@@ -41,18 +41,18 @@ export const storeConnections = new TransactionAwareConnectionProvider(pool)
 
 // In a repository
 async function insertPet(name: string) {
-    await storeConnections.execute('INSERT INTO pet (name) VALUES ($1)', [name]) // requires a transaction
+  await storeConnections.execute('INSERT INTO pet (name) VALUES ($1)', [name]) // requires a transaction
 }
 async function petNames() {
-    const { rows } = await storeConnections.query<{ name: string }>('SELECT name FROM pet') // in or out of one
-    return rows.map((r) => r.name)
+  const { rows } = await storeConnections.query<{ name: string }>('SELECT name FROM pet') // in or out of one
+  return rows.map((r) => r.name)
 }
 
 // In a use case
 await storeTransactions.required(async (tx) => {
-    await insertPet('Rex')
-    storeTransactions.afterCommit(() => console.log('Rex is in'))
-    if ((await petNames()).length > 100) tx.setRollbackOnly()
+  await insertPet('Rex')
+  storeTransactions.afterCommit(() => console.log('Rex is in'))
+  if ((await petNames()).length > 100) tx.setRollbackOnly()
 })
 ```
 

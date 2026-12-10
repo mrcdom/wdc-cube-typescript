@@ -20,6 +20,9 @@
       "path": "libs/framework-domain"
     },
     {
+      "path": "libs/framework-sql"
+    },
+    {
       "path": "apps/cube-tutorial/presentation"
     },
     {

@@ -23,6 +23,9 @@
       "path": "libs/framework-persistence"
     },
     {
+      "path": "libs/framework-memory"
+    },
+    {
       "path": "apps/cube-tutorial/presentation"
     },
     {

@@ -7,6 +7,7 @@ packages:
   - libs/cube-solid
   - libs/framework-domain
   - libs/framework-persistence
+  - libs/framework-memory
   # One folder per example, and one package per project inside it.
   - apps/*/*
 

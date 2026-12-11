@@ -15,6 +15,7 @@ import { Scope } from './Scope.js'
 import { ScopeUpdateManager } from './Presenter.js'
 import { ChildPresenters } from './ChildPresenter.js'
 
+import type { HistoryUpdateOptions } from './HistoryManager.js'
 import {
     type ICubePresenter,
     type IDisposable,
@@ -177,8 +178,8 @@ export class CubePresenter<A extends Application, S extends Scope> implements IC
         // NOOP
     }
 
-    public updateHistory(): void {
-        this.__app.updateHistory()
+    public updateHistory(options?: HistoryUpdateOptions): void {
+        this.__app.updateHistory(options)
     }
 
     /**

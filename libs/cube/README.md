@@ -270,7 +270,20 @@ app.updateHistory()
 `updateHistory` is what rebuilds the address from every live presenter, so the
 current one is resealed rather than left behind. The framework notices the
 change even though the state did not move — it asks whether there *is* an
-envelope, which is stable for a codec that never repeats one.
+envelope, which is stable for a codec that never repeats one. A change of form
+alone writes over the current history entry instead of adding one: the state is
+the same, and Back should not stop at it twice. That is also what lets a codec
+seal an address later than it is written — a signature that only arrives with a
+server's answer, say: `encode` declines (`undefined`) until it can, and an
+`updateHistory()` once it can reseals the entry already on screen.
+
+An update can also ask for that explicitly, when the state did change but only
+completes the address already on screen — a value the presenter learned after
+opening. Pushed, Back would land on the incomplete address:
+
+```ts
+this.updateHistory({ replace: true })
+```
 
 Pressing Back onto an address sealed under the codec that was just replaced
 gives `undefined` from `decode`, and the place opens in its default state,

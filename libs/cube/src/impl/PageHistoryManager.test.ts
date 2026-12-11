@@ -137,3 +137,112 @@ describe('PageHistoryManager when the codec changes under it', () => {
         expect(window.history.length).toBe(before)
     })
 })
+
+/**
+ * Writing over the current entry instead of adding one.
+ *
+ * Two cases need it. A codec that seals an address only once it can — a
+ * signature that arrives from a server after the address is already on screen —
+ * changes the form of the same state; and a presenter that completes its own
+ * address after opening asks for it, so that Back does not stop at the
+ * incomplete one.
+ */
+describe('PageHistoryManager replacing the entry', () => {
+    const place = { name: '/todos' } as Place
+
+    function appWith(query: () => string) {
+        return { newFlipIntent: () => ({ getQueryString: query }) } as unknown as Application
+    }
+
+    function flush() {
+        vi.advanceTimersByTime(20)
+    }
+
+    it('writes over the entry when only the form changes', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+
+        vi.useFakeTimers()
+        try {
+            manager.codec = reversing
+            manager.update(
+                appWith(() => 'state=todo'),
+                place
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.search).toBe(`?_e=${toBase64Url('odot=etats')}`)
+        expect(window.history.length).toBe(before)
+    })
+
+    it('still adds an entry when the state moves', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+
+        vi.useFakeTimers()
+        try {
+            manager.update(
+                appWith(() => 'state=done'),
+                place
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.search).toBe('?state=done')
+        expect(window.history.length).toBe(before + 1)
+    })
+
+    it('writes over the entry when the update asks for it', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+
+        vi.useFakeTimers()
+        try {
+            manager.update(
+                appWith(() => 'state=todo&page=2'),
+                place,
+                { replace: true }
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.search).toBe('?state=todo&page=2')
+        expect(window.history.length).toBe(before)
+    })
+
+    it('keeps a requested replace when an ordinary update follows inside the debounce', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+        const app = appWith(() => 'state=todo&page=2')
+
+        vi.useFakeTimers()
+        try {
+            // what a presenter asks, then the update every action ends with
+            manager.update(app, place, { replace: true })
+            manager.update(app, place)
+            flush()
+            // and the request does not outlive the update it was folded into
+            manager.update(
+                appWith(() => 'state=todo&page=3'),
+                place
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.search).toBe('?state=todo&page=3')
+        expect(window.history.length).toBe(before + 1)
+    })
+})

@@ -41,6 +41,7 @@ export {
     fieldOf,
     subquery,
     count,
+    row,
     type FieldOrValue
 } from './sql/Field.js'
 export { Table, Column, DerivedTable, Sequence, type TableLike, type ColumnOptions } from './sql/Table.js'
@@ -48,6 +49,7 @@ export {
     Statement,
     Select,
     Insert,
+    InsertRow,
     Update,
     Delete,
     select,
@@ -58,25 +60,54 @@ export {
     insertInto,
     update,
     deleteFrom,
+    type ColumnSetter,
+    type JoinKind,
     type Selectable,
     type SqlExecutor,
     type SqlResult,
     type SqlRow
 } from './sql/Statement.js'
 export { DataGuard } from './sql/DataGuard.js'
+export { diffChildren, sameValue, type ChildListSpec, type ChildListDiff } from './sql/diffChildren.js'
 
 // :: JSON projection
 export { jsonFieldEntry, type JsonDialect, type JsonFieldEntry, type JsonFieldType } from './json/JsonDialect.js'
 export { PostgresJsonDialect } from './json/PostgresJsonDialect.js'
-export { QueryContext } from './json/QueryContext.js'
+export { QueryContext, type QueryAmbient } from './json/QueryContext.js'
 export { RelationKey, type ColumnOf } from './json/RelationKey.js'
 export { JsonChildQueryBuilder } from './json/JsonChildQueryBuilder.js'
-export type { JsonQuery, WhereClause, OrderFunction } from './json/JsonQuery.js'
-export { JsonQueryBuilder, type Getter, type Setter } from './json/JsonQueryBuilder.js'
+export type {
+    JsonQuery,
+    WhereClause,
+    OrderFunction,
+    QueryOptions,
+    FetchOptions,
+    CountOptions,
+    LateralJoin
+} from './json/JsonQuery.js'
+export { JsonQueryBuilder, type Getter, type Setter, type ValueListSpec } from './json/JsonQueryBuilder.js'
+export {
+    JsonValueKinds,
+    enumKind,
+    type JsonValueKind,
+    type JsonValueKindName,
+    type JsonValueOf
+} from './json/JsonValueKind.js'
+export {
+    Measure,
+    type AggregateFunction,
+    type AggregateOrder,
+    type AggregateRow,
+    type AggregateSpec,
+    type AggregateValue,
+    type MeasureExpression
+} from './json/JsonAggregate.js'
 export { CriterionTranslator, type Converter } from './json/CriterionTranslator.js'
 export { JsonSqlUtils, type JsonPair } from './json/JsonSqlUtils.js'
 export {
     JsonNumber,
+    jsonNumber,
+    plainJson,
     parseJsonText,
     parseTimestamp,
     toUtcLdt,

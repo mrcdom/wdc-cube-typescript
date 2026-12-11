@@ -6,12 +6,16 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import type { Field } from '../sql/Field.js'
+import { or, type Condition, type Field } from '../sql/Field.js'
 import type { Table } from '../sql/Table.js'
 import { jsonFieldEntry, type JsonFieldEntry, type JsonFieldType } from './JsonDialect.js'
+import type { QueryContext } from './QueryContext.js'
 
-/** Picks a column of a table instance. */
-export type ColumnOf<T, V> = (table: T) => Field<V>
+/**
+ * Picks a column (or builds an expression) of a table instance. The context gives the ambient values of the query
+ * ({@link QueryContext.ambient}: language, reference day…), for expressions that depend on them.
+ */
+export type ColumnOf<T, V> = (table: T, ctx: QueryContext) => Field<V>
 
 /**
  * The mapping between the key of an associated entity and the column that holds it on this side.
@@ -100,7 +104,15 @@ export class RelationKey<T extends Table> {
     }
 
     /** The key object, built from the columns of this row. */
-    entries(table: T): JsonFieldEntry[] {
-        return this.#names.map((name, i) => jsonFieldEntry(name, this.#columns[i](table), this.#types[i]))
+    entries(table: T, ctx: QueryContext): JsonFieldEntry[] {
+        return this.#names.map((name, i) => jsonFieldEntry(name, this.#columns[i](table, ctx), this.#types[i]))
+    }
+
+    /**
+     * Whether this row refers to no associated entity: some key column is null (as a composite foreign key with a
+     * null column is not enforced — `MATCH SIMPLE`).
+     */
+    isNull(table: T, ctx: QueryContext): Condition {
+        return or(...this.#columns.map((column) => column(table, ctx).isNull()))
     }
 }

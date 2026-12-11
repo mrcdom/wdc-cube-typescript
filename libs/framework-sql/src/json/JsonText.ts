@@ -24,8 +24,27 @@ export class JsonNumber {
     }
 }
 
-/** A JSON value as read by {@link parseJsonText}: numbers kept as {@link JsonNumber}. */
-export type JsonText = null | boolean | string | JsonNumber | JsonText[] | { [key: string]: JsonText }
+/**
+ * A JSON value as the mappings read it: as {@link parseJsonText} answers it, numbers kept as {@link JsonNumber}; or as
+ * `JSON.parse` answers it, numbers as `number` (the fast path of a projection without decimals). Readers accept both.
+ */
+export type JsonText = null | boolean | number | string | JsonNumber | JsonText[] | { [key: string]: JsonText }
+
+/** A JSON number as a `number`, from either form; `undefined` for anything else. */
+export function jsonNumber(value: JsonText): number | undefined {
+    if (typeof value === 'number') return value
+    return value instanceof JsonNumber ? value.toNumber() : undefined
+}
+
+/** The value as plain JSON (what `JSON.parse` would answer): every {@link JsonNumber} becomes a `number`. */
+export function plainJson(value: JsonText): unknown {
+    if (value instanceof JsonNumber) return value.toNumber()
+    if (value === null || typeof value !== 'object') return value
+    if (Array.isArray(value)) return value.map(plainJson)
+    const out: Record<string, unknown> = {}
+    for (const key of Object.keys(value)) out[key] = plainJson(value[key])
+    return out
+}
 
 /** Parses JSON keeping each number as its text. */
 export function parseJsonText(text: string): JsonText {

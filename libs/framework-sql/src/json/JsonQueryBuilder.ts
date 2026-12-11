@@ -6,9 +6,9 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { criteriaOf, hasCriteria, hasSlice } from 'wdc-framework-domain'
+import { beanGetter, beanSetter, criteriaOf, hasCriteria, hasSlice, type BeanKeys } from 'wdc-framework-domain'
 
-import { exists, fieldOf, row, sql, subquery, type Condition, type Field, type SortField } from '../sql/Field.js'
+import { Condition, exists, fieldOf, row, SortField, sql, subquery, type Field } from '../sql/Field.js'
 import { quoteName, type SqlNode } from '../sql/Sql.js'
 import { fetchCount, select, selectCount, selectOne, type Select, type SqlExecutor } from '../sql/Statement.js'
 import type { Table } from '../sql/Table.js'
@@ -16,9 +16,11 @@ import {
     measureSql,
     type AggregateOrder,
     type AggregateRow,
-    type Measure,
     type AggregateSpec,
-    type AggregateValue
+    type AggregateValue,
+    type GroupKey,
+    type Measure,
+    type MeasureExpression
 } from './JsonAggregate.js'
 import { JsonChildQueryBuilder } from './JsonChildQueryBuilder.js'
 import { jsonFieldEntry, type JsonDialect, type JsonFieldEntry } from './JsonDialect.js'
@@ -80,6 +82,71 @@ function fieldList(value: Field<unknown> | readonly Field<unknown>[]): readonly 
     return Array.isArray(value) ? (value as readonly Field<unknown>[]) : [value as Field<unknown>]
 }
 
+/** The getter, setter and column of a field: the short form `(column)` reads and writes the property `fn`. */
+function accessors<B, V, C>(fn: string, args: readonly unknown[]): [Getter<B, V>, Setter<B, V>, C] {
+    return args.length === 1
+        ? [beanGetter<B, V>(fn), beanSetter<B, V>(fn), args[0] as C]
+        : [args[0] as Getter<B, V>, args[1] as Setter<B, V>, args[2] as C]
+}
+
+/** The collection when it holds something; `null` for an absent or empty one (it asks for nothing). */
+function nonEmpty<E>(collection: Iterable<E> | null | undefined): Iterable<E> | null {
+    if (collection == null) return null
+    return collection[Symbol.iterator]().next().done === true ? null : collection
+}
+
+/**
+ * The other side of a relation, in the short form of `addBeanField`/`addBeanListField`/`addBeanSetField`: its query,
+ * or a repository (class or object) exposing it as `QUERY` and, optionally, `applyConditions(cq)` — the conditions of
+ * the criteria a filtered relation or a collection carries (`cq.criteria`), which the library then adds to the join.
+ */
+export type RelationTarget<C, U extends Table> =
+    | JsonQuery<C, U>
+    | {
+          readonly QUERY: JsonQuery<C, U>
+          applyConditions?(cq: JsonChildQueryBuilder<never, U>): Condition | null | undefined
+      }
+
+/** The join of a relation's short form: returns the correlation (`cq.child.FK.eq(cq.parent.ID)`), or adds it. */
+export type RelationJoin<T, U> = (cq: JsonChildQueryBuilder<T, U>) => Condition | Select | void
+
+interface RelationArgs<B, T extends Table> {
+    readonly getter: Getter<B, unknown>
+    readonly setter: Setter<B, unknown>
+    readonly query: JsonQuery<unknown, Table>
+    readonly clause: (cq: JsonChildQueryBuilder<T, Table>) => void
+    readonly key?: (key: RelationKey<T>) => void
+}
+
+/** The parts of a relation registration, in the long form or the short one. */
+function relationArgs<B, T extends Table>(fn: string, args: readonly unknown[]): RelationArgs<B, T> {
+    const first = args[0]
+    if (typeof first === 'function' && !('QUERY' in first)) {
+        return {
+            getter: first as Getter<B, unknown>,
+            setter: args[1] as Setter<B, unknown>,
+            query: args[2] as JsonQuery<unknown, Table>,
+            clause: args[3] as (cq: JsonChildQueryBuilder<T, Table>) => void,
+            key: args[4] as ((key: RelationKey<T>) => void) | undefined
+        }
+    }
+    const target = first as RelationTarget<unknown, Table>
+    const repository = 'QUERY' in target ? target : null
+    const query = repository?.QUERY ?? (target as JsonQuery<unknown, Table>)
+    const join = args[1] as RelationJoin<T, Table>
+    return {
+        getter: beanGetter<B, unknown>(fn),
+        setter: beanSetter<B, unknown>(fn),
+        query,
+        clause: (cq) => {
+            const condition = join(cq)
+            const conditions = repository?.applyConditions?.(cq as JsonChildQueryBuilder<never, Table>)
+            cq.where(condition instanceof Condition ? condition : null, conditions)
+        },
+        key: args[2] as ((key: RelationKey<T>) => void) | undefined
+    }
+}
+
 /**
  * The table's primary key, resolved on the given instance — which has its own alias inside a subselect.
  *
@@ -105,7 +172,10 @@ function addJoins(query: Select, joins: readonly LateralJoin[]): Select {
 }
 
 /** A value list's element order. */
-type ValueOrder<U> = (table: U, ctx: QueryContext) => SortField | readonly SortField[] | null | undefined
+type ValueOrder<U> = (
+    table: U,
+    ctx: QueryContext
+) => SortField | Field<unknown> | readonly (SortField | Field<unknown>)[] | null | undefined
 
 /**
  * A field holding the list of the values of one column of a child table (`addValueListField`): the keys of a
@@ -122,9 +192,12 @@ export interface ValueListSpec<T, U extends Table, K extends JsonValueKindName> 
     readonly value: ColumnOf<U, unknown>
     /** How the values read: `'i64'`, `'str'`, `'dec'`… */
     readonly kind: K
-    /** The correlation with the parent row, and any other condition (`cq.where(child.PARENT_ID.eq(parent.ID))`). */
-    readonly where: (cq: JsonChildQueryBuilder<T, U>) => void
-    /** The order of the values (the position column); none leaves it to the database. */
+    /**
+     * The correlation with the parent row, and any other condition: returned (`(cq) => cq.child.PARENT_ID.eq(cq.parent.ID)`)
+     * or added (`cq.where(…)`).
+     */
+    readonly where: (cq: JsonChildQueryBuilder<T, U>) => Condition | Select | void
+    /** The order of the values: a column, ascending (the position), or sort fields; none leaves it to the database. */
     readonly orderBy?: ValueOrder<U>
 }
 
@@ -179,7 +252,7 @@ export class JsonQueryBuilder<B, T extends Table> {
     /** Translation of this entity's criteria `OrderBy`; `undefined` when the entity did not register one. */
     #ordering: Ordering<T> | undefined
     #projectionCheck: ((projection: B) => void) | undefined
-    readonly #lazyInit: ((builder: this) => void)[] = []
+    readonly #lazyInit: ((builder: this) => unknown)[] = []
     #lazyDone = false
 
     // :: Configuration
@@ -285,24 +358,33 @@ export class JsonQueryBuilder<B, T extends Table> {
         return this
     }
 
-    /** Long field (BIGINT), as a `number`. */
-    addI64(fn: string, getter: Getter<B, number>, setter: Setter<B, number>, column: ColumnOf<T, number>): this {
+    /**
+     * Long field (BIGINT), as a `number`. The short form `addI64('id', (t) => t.ID)` reads and writes the bean
+     * property of the same name (`(b) => b.id`, `(b, v) => (b.id = v)`) — every `addXxx` has it.
+     */
+    addI64(fn: BeanKeys<B, number>, column: ColumnOf<T, number>): this
+    addI64(fn: string, getter: Getter<B, number>, setter: Setter<B, number>, column: ColumnOf<T, number>): this
+    addI64(fn: string, ...args: unknown[]): this {
+        const [getter, setter, column] = accessors<B, number, ColumnOf<T, number>>(fn, args)
         return this.addScalar(fn, getter, setter, JsonValueKinds.i64, () => 0, column)
     }
 
     /** Integer field (INT). */
-    addI32(fn: string, getter: Getter<B, number>, setter: Setter<B, number>, column: ColumnOf<T, number>): this {
+    addI32(fn: BeanKeys<B, number>, column: ColumnOf<T, number>): this
+    addI32(fn: string, getter: Getter<B, number>, setter: Setter<B, number>, column: ColumnOf<T, number>): this
+    addI32(fn: string, ...args: unknown[]): this {
+        const [getter, setter, column] = accessors<B, number, ColumnOf<T, number>>(fn, args)
         return this.addScalar(fn, getter, setter, JsonValueKinds.i32, () => 0, column)
     }
 
     /**
      * Scalar enum field (VARCHAR in the database, a string union or enum in the application).
      *
-     * The `parser` must be the enum's own lookup. It must return `null`/`undefined` for unknown values — never throw.
-     *
-     * @param sentinel any value of the enum; the projection sentinel
-     * @param parser   deserialization function text → E
+     * The short form takes the enum's values (`['ACTIVE', 'BLOCKED'] as const`, `Object.values(Status)`): the first is
+     * the projection sentinel, and a text that is none of them reads as absent. The long form takes the sentinel and
+     * the `parser`, the enum's own lookup — it must return `null`/`undefined` for unknown values, never throw.
      */
+    addEnm<const E extends string>(fn: BeanKeys<B, NoInfer<E>>, values: readonly E[], column: ColumnOf<T, string>): this
     addEnm<E>(
         fn: string,
         getter: Getter<B, E>,
@@ -310,22 +392,53 @@ export class JsonQueryBuilder<B, T extends Table> {
         sentinel: E,
         parser: (text: string) => E | null | undefined,
         column: ColumnOf<T, string>
-    ): this {
+    ): this
+    addEnm(fn: string, ...args: unknown[]): this {
+        if (args.length === 2) {
+            const values = args[0] as readonly string[]
+            const column = args[1] as ColumnOf<T, string>
+            const parser = (text: string) => (values.includes(text) ? text : undefined)
+            const sentinel = values[0]
+            return this.addScalar(
+                fn,
+                beanGetter<B, string>(fn),
+                beanSetter<B, string>(fn),
+                enumKind(parser),
+                () => sentinel,
+                column
+            )
+        }
+        const [getter, setter, sentinel, parser, column] = args as [
+            Getter<B, unknown>,
+            Setter<B, unknown>,
+            unknown,
+            (text: string) => unknown,
+            ColumnOf<T, string>
+        ]
         return this.addScalar(fn, getter, setter, enumKind(parser), () => sentinel, column)
     }
 
     /** String field (VARCHAR). */
-    addStr(fn: string, getter: Getter<B, string>, setter: Setter<B, string>, column: ColumnOf<T, string>): this {
+    addStr(fn: BeanKeys<B, string>, column: ColumnOf<T, string>): this
+    addStr(fn: string, getter: Getter<B, string>, setter: Setter<B, string>, column: ColumnOf<T, string>): this
+    addStr(fn: string, ...args: unknown[]): this {
+        const [getter, setter, column] = accessors<B, string, ColumnOf<T, string>>(fn, args)
         return this.addScalar(fn, getter, setter, JsonValueKinds.str, () => '', column)
     }
 
     /** Boolean field. */
-    addBit(fn: string, getter: Getter<B, boolean>, setter: Setter<B, boolean>, column: ColumnOf<T, boolean>): this {
+    addBit(fn: BeanKeys<B, boolean>, column: ColumnOf<T, boolean>): this
+    addBit(fn: string, getter: Getter<B, boolean>, setter: Setter<B, boolean>, column: ColumnOf<T, boolean>): this
+    addBit(fn: string, ...args: unknown[]): this {
+        const [getter, setter, column] = accessors<B, boolean, ColumnOf<T, boolean>>(fn, args)
         return this.addScalar(fn, getter, setter, JsonValueKinds.bit, () => false, column)
     }
 
     /** Date-time field with time zone (TIMESTAMPTZ), as a `Date`. */
-    addOdt(fn: string, getter: Getter<B, Date>, setter: Setter<B, Date>, column: ColumnOf<T, Date | string>): this {
+    addOdt(fn: BeanKeys<B, Date>, column: ColumnOf<T, Date | string>): this
+    addOdt(fn: string, getter: Getter<B, Date>, setter: Setter<B, Date>, column: ColumnOf<T, Date | string>): this
+    addOdt(fn: string, ...args: unknown[]): this {
+        const [getter, setter, column] = accessors<B, Date, ColumnOf<T, Date | string>>(fn, args)
         return this.addScalar(fn, getter, setter, JsonValueKinds.odt, () => new Date(DATE_SENTINEL), column)
     }
 
@@ -336,17 +449,26 @@ export class JsonQueryBuilder<B, T extends Table> {
      * parse that accepts both full ISO-8601 and the `yyyy-MM-dd HH:mm:ss[.n]` form; writing goes through
      * {@link toUtcLdt}.
      */
-    addLdt(fn: string, getter: Getter<B, Date>, setter: Setter<B, Date>, column: ColumnOf<T, Date | string>): this {
+    addLdt(fn: BeanKeys<B, Date>, column: ColumnOf<T, Date | string>): this
+    addLdt(fn: string, getter: Getter<B, Date>, setter: Setter<B, Date>, column: ColumnOf<T, Date | string>): this
+    addLdt(fn: string, ...args: unknown[]): this {
+        const [getter, setter, column] = accessors<B, Date, ColumnOf<T, Date | string>>(fn, args)
         return this.addScalar(fn, getter, setter, JsonValueKinds.ldt, () => new Date(DATE_SENTINEL), column)
     }
 
+    /** Date field without time (DATE), as its ISO text (`'2024-01-10'`). */
+    addDate(fn: BeanKeys<B, string>, column: ColumnOf<T, string>): this
+    addDate(fn: string, getter: Getter<B, string>, setter: Setter<B, string>, column: ColumnOf<T, string>): this
+    addDate(fn: string, ...args: unknown[]): this {
+        const [getter, setter, column] = accessors<B, string, ColumnOf<T, string>>(fn, args)
+        return this.addScalar(fn, getter, setter, JsonValueKinds.date, () => '0001-01-01', column)
+    }
+
     /** Double field (DOUBLE PRECISION / NUMERIC), as a `number`. */
-    addF64(
-        fn: string,
-        getter: Getter<B, number>,
-        setter: Setter<B, number>,
-        column: ColumnOf<T, number | string>
-    ): this {
+    addF64(fn: BeanKeys<B, number>, column: ColumnOf<T, number | string>): this
+    addF64(fn: string, getter: Getter<B, number>, setter: Setter<B, number>, column: ColumnOf<T, number | string>): this
+    addF64(fn: string, ...args: unknown[]): this {
+        const [getter, setter, column] = accessors<B, number, ColumnOf<T, number | string>>(fn, args)
         return this.addScalar(fn, getter, setter, JsonValueKinds.f64, () => 0, column)
     }
 
@@ -354,22 +476,23 @@ export class JsonQueryBuilder<B, T extends Table> {
      * Decimal field (DECIMAL / NUMERIC), as its exact text (`'12.50'`). A projection that holds one is parsed keeping
      * every number's text, which costs about twice the native `JSON.parse` the other projections use.
      */
-    addDec(
-        fn: string,
-        getter: Getter<B, string>,
-        setter: Setter<B, string>,
-        column: ColumnOf<T, number | string>
-    ): this {
+    addDec(fn: BeanKeys<B, string>, column: ColumnOf<T, number | string>): this
+    addDec(fn: string, getter: Getter<B, string>, setter: Setter<B, string>, column: ColumnOf<T, number | string>): this
+    addDec(fn: string, ...args: unknown[]): this {
+        const [getter, setter, column] = accessors<B, string, ColumnOf<T, number | string>>(fn, args)
         return this.addScalar(fn, getter, setter, JsonValueKinds.dec, () => '0', column)
     }
 
     /** Binary field (BYTEA / BLOB). Serialized as Base64 in the JSON. */
+    addBin(fn: BeanKeys<B, Uint8Array>, column: ColumnOf<T, Uint8Array>): this
     addBin(
         fn: string,
         getter: Getter<B, Uint8Array>,
         setter: Setter<B, Uint8Array>,
         column: ColumnOf<T, Uint8Array>
-    ): this {
+    ): this
+    addBin(fn: string, ...args: unknown[]): this {
+        const [getter, setter, column] = accessors<B, Uint8Array, ColumnOf<T, Uint8Array>>(fn, args)
         return this.addScalar(fn, getter, setter, JsonValueKinds.bin, () => new Uint8Array(0), column)
     }
 
@@ -380,14 +503,21 @@ export class JsonQueryBuilder<B, T extends Table> {
      *
      * @param sentinel the projection sentinel; `{}` by default
      */
+    addJson<V = unknown>(fn: keyof B & string, column: ColumnOf<T, unknown>, sentinel?: () => V): this
     addJson<V>(
         fn: string,
         getter: Getter<B, V>,
         setter: Setter<B, V>,
         column: ColumnOf<T, unknown>,
-        sentinel: () => V = () => ({}) as V
-    ): this {
-        return this.addScalar(fn, getter, setter, JsonValueKinds.json as JsonValueKind<V>, sentinel, column)
+        sentinel?: () => V
+    ): this
+    addJson(fn: string, ...args: unknown[]): this {
+        const short = args.length <= 2
+        const getter = short ? beanGetter<B, unknown>(fn) : (args[0] as Getter<B, unknown>)
+        const setter = short ? beanSetter<B, unknown>(fn) : (args[1] as Setter<B, unknown>)
+        const column = (short ? args[0] : args[2]) as ColumnOf<T, unknown>
+        const sentinel = ((short ? args[1] : args[3]) as (() => unknown) | undefined) ?? (() => ({}))
+        return this.addScalar(fn, getter, setter, JsonValueKinds.json, sentinel, column)
     }
 
     /**
@@ -396,48 +526,64 @@ export class JsonQueryBuilder<B, T extends Table> {
      * holding one value each.
      *
      * ```ts
-     * qb.addValueListField('recipientIds', (c) => c.recipientIds, (c, v) => (c.recipientIds = v), {
+     * qb.addValueListField('recipientIds', {
      *     table: EN_CAMPAIGN_RECIPIENT,
      *     value: (r) => r.CUSTOMER_ID,
      *     kind: 'i64',
-     *     where: (cq) => cq.where(cq.getChildTable().CAMPAIGN_ID.eq(cq.getSuperTable().ID)),
-     *     orderBy: (r) => r.POS.asc()
+     *     where: (cq) => cq.child.CAMPAIGN_ID.eq(cq.parent.ID),
+     *     orderBy: (r) => r.POS
      * })
      * ```
      *
-     * The projection sentinel is an empty list. A `null` value of the column is left out of the list.
+     * Projected when the projection holds a non-empty list (`[PV.i64]`), as the collections; not in
+     * {@link JsonQuery.newProjectionBean}. A `null` value of the column is left out of the list; no child row gives
+     * `[]`.
      */
+    addValueListField<U extends Table, K extends JsonValueKindName>(
+        fn: BeanKeys<B, JsonValueOf<NoInfer<K>>[]>,
+        spec: ValueListSpec<T, U, K>
+    ): this
     addValueListField<U extends Table, K extends JsonValueKindName>(
         fn: string,
         getter: Getter<B, readonly JsonValueOf<K>[]>,
         setter: Setter<B, JsonValueOf<K>[]>,
         spec: ValueListSpec<T, U, K>
-    ): this {
-        const kind = JsonValueKinds[spec.kind] as JsonValueKind<JsonValueOf<K>>
-        this.#fillProjBean.push((bean) => setter(bean, []))
-        this.#fieldPresence.set(fn, getter)
+    ): this
+    addValueListField(fn: string, ...args: unknown[]): this {
+        const short = args.length === 1
+        const getter = short ? beanGetter<B, Iterable<unknown>>(fn) : (args[0] as Getter<B, Iterable<unknown>>)
+        const setter = short ? beanSetter<B, unknown[]>(fn) : (args[1] as Setter<B, unknown[]>)
+        const spec = (short ? args[0] : args[2]) as ValueListSpec<T, Table, JsonValueKindName>
+        const kind = JsonValueKinds[spec.kind] as JsonValueKind<unknown>
+        this.#fieldPresence.set(fn, (bean) => nonEmpty(getter(bean)))
         this.#fieldPrjList.push((sink, ctx, bean, table) => {
-            if (getter(bean) == null) return
+            if (nonEmpty(getter(bean)) == null) return
             if (kind.exact) ctx.requireExactNumbers()
             const tbChild = spec.table.as(ctx.alias('v'))
             const value = spec.value(tbChild, ctx)
             const order = spec.orderBy?.(tbChild, ctx)
             const sort: readonly SortField[] | null =
-                order == null ? null : Array.isArray(order) ? (order as readonly SortField[]) : [order as SortField]
+                order == null
+                    ? null
+                    : (Array.isArray(order)
+                          ? (order as readonly (SortField | Field<unknown>)[])
+                          : [order as SortField | Field<unknown>]
+                      ).map((o) => (o instanceof SortField ? o : o.asc()))
             const dialect = ctx.dialect()
             const query = select(dialect.jsonArrayAgg(dialect.jsonValue(value, kind.type), sort).as('v_json')).from(
                 tbChild
             )
-            const cq = new JsonChildQueryBuilder<T, U>(ctx, table)
+            const cq = new JsonChildQueryBuilder<T, Table>(ctx, table)
             cq.childTableRef = tbChild
             cq.dslRef = query
-            spec.where(cq)
+            const condition = spec.where(cq)
+            if (condition instanceof Condition) query.where(condition)
             query.where(value.isNotNull())
             sink.fields.push(jsonFieldEntry(fn, subquery(query), 'RAW_JSON'))
         })
         this.#fieldReaders.set(fn, (bean, value) => {
             if (!Array.isArray(value)) return
-            const values: JsonValueOf<K>[] = []
+            const values: unknown[] = []
             for (const item of value) {
                 const v = item === null ? undefined : kind.read(item)
                 if (v !== undefined) values.push(v)
@@ -453,7 +599,7 @@ export class JsonQueryBuilder<B, T extends Table> {
      * Defers field registration (typically child collections) until the first execution. Avoids circular dependencies
      * between repositories and expensive initialization.
      */
-    lazy(initCallback: (builder: this) => void): this {
+    lazy(initCallback: (builder: this) => unknown): this {
         this.#lazyInit.push(initCallback)
         return this
     }
@@ -541,6 +687,10 @@ export class JsonQueryBuilder<B, T extends Table> {
     /**
      * Registers a `Set<ChildBean>` field loaded via correlated subselect.
      *
+     * Short form: `addBeanSetField('tags', TagRepositoryImpl, (cq) => cq.child.OWNER_ID.eq(cq.parent.ID))` — the bean
+     * property of the same name, the target's `QUERY` and its `applyConditions(cq)` (see {@link RelationTarget}); the
+     * join only states the correlation.
+     *
      * @param fn               JSON name of the field
      * @param getter           getter of the set on the parent bean
      * @param setter           setter of the set on the parent bean
@@ -548,29 +698,43 @@ export class JsonQueryBuilder<B, T extends Table> {
      * @param childWhereClause callback that defines the correlation (WHERE child.fk = parent.pk)
      */
     addBeanSetField<C, U extends Table>(
+        fn: BeanKeys<B, Set<NoInfer<C>>>,
+        target: RelationTarget<C, U>,
+        join: RelationJoin<T, U>
+    ): this
+    addBeanSetField<C, U extends Table>(
         fn: string,
         getter: Getter<B, Iterable<C>>,
         setter: Setter<B, Set<C>>,
         childQuery: JsonQuery<C, U>,
         childWhereClause: (cq: JsonChildQueryBuilder<T, U>) => void
-    ): this {
-        return this.#addCollection(fn, getter, childQuery, childWhereClause, (bean, value) => {
-            const beans = this.#readArray(childQuery as unknown as JsonQuery<C, Table>, value)
-            if (beans !== undefined) setter(bean, new Set(beans))
+    ): this
+    addBeanSetField(fn: string, ...args: unknown[]): this {
+        const r = relationArgs<B, T>(fn, args)
+        return this.#addCollection(fn, r.getter as Getter<B, Iterable<unknown>>, r.query, r.clause, (bean, value) => {
+            const beans = this.#readArray(r.query as JsonQuery<unknown, Table>, value)
+            if (beans !== undefined) (r.setter as Setter<B, Set<unknown>>)(bean, new Set(beans))
         })
     }
 
-    /** Registers a `ChildBean[]` field loaded via correlated subselect. */
+    /** Registers a `ChildBean[]` field loaded via correlated subselect (short form as {@link addBeanSetField}). */
+    addBeanListField<C, U extends Table>(
+        fn: BeanKeys<B, NoInfer<C>[]>,
+        target: RelationTarget<C, U>,
+        join: RelationJoin<T, U>
+    ): this
     addBeanListField<C, U extends Table>(
         fn: string,
         getter: Getter<B, Iterable<C>>,
         setter: Setter<B, C[]>,
         childQuery: JsonQuery<C, U>,
         childWhereClause: (cq: JsonChildQueryBuilder<T, U>) => void
-    ): this {
-        return this.#addCollection(fn, getter, childQuery, childWhereClause, (bean, value) => {
-            const beans = this.#readArray(childQuery as unknown as JsonQuery<C, Table>, value)
-            if (beans !== undefined) setter(bean, beans)
+    ): this
+    addBeanListField(fn: string, ...args: unknown[]): this {
+        const r = relationArgs<B, T>(fn, args)
+        return this.#addCollection(fn, r.getter as Getter<B, Iterable<unknown>>, r.query, r.clause, (bean, value) => {
+            const beans = this.#readArray(r.query as JsonQuery<unknown, Table>, value)
+            if (beans !== undefined) (r.setter as Setter<B, unknown[]>)(bean, beans)
         })
     }
 
@@ -617,8 +781,18 @@ export class JsonQueryBuilder<B, T extends Table> {
      * <b>The names declared in the key are those of the child's JSON</b>, not those of this table: that is how the
      * reading on the other side recognizes the object that comes out of here.
      *
+     * <b>Short form:</b> `addBeanField('user', UserRepositoryImpl, (cq) => cq.child.ID.eq(cq.parent.USERID), (k) =>
+     * k.addI64('id', (t) => t.USERID))` — the bean property of the same name, and the target's `QUERY` and
+     * `applyConditions(cq)` (see {@link RelationTarget}): the join only states the correlation.
+     *
      * @param key declares the child-field → this-table-column mapping; omitted disables the shortcut
      */
+    addBeanField<C, U extends Table>(
+        fn: BeanKeys<B, NoInfer<C>>,
+        target: RelationTarget<C, U>,
+        join: RelationJoin<T, U>,
+        key?: (key: RelationKey<T>) => void
+    ): this
     addBeanField<C, U extends Table>(
         fn: string,
         getter: Getter<B, C>,
@@ -626,7 +800,14 @@ export class JsonQueryBuilder<B, T extends Table> {
         childQuery: JsonQuery<C, U>,
         childWhereClause: (cq: JsonChildQueryBuilder<T, U>) => void,
         key?: (key: RelationKey<T>) => void
-    ): this {
+    ): this
+    addBeanField(fn: string, ...args: unknown[]): this {
+        const r = relationArgs<B, T>(fn, args)
+        const getter = r.getter as Getter<B, unknown>
+        const setter = r.setter as Setter<B, unknown>
+        const childQuery = r.query
+        const childWhereClause = r.clause
+        const key = r.key
         this.#fieldPresence.set(fn, getter)
 
         let relationKey: RelationKey<T> | null = null
@@ -636,8 +817,8 @@ export class JsonQueryBuilder<B, T extends Table> {
             if (relationKey.isEmpty()) relationKey = null
         }
 
-        const clauseOf = (ctx: QueryContext, table: T, criteria: unknown): WhereClause<U> => {
-            const cq = new JsonChildQueryBuilder<T, U>(ctx, table)
+        const clauseOf = (ctx: QueryContext, table: T, criteria: unknown): WhereClause<Table> => {
+            const cq = new JsonChildQueryBuilder<T, Table>(ctx, table)
             cq.criteriaRef = criteria ?? null
             return (tbChild, q) => {
                 cq.childTableRef = tbChild
@@ -1090,10 +1271,10 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         return fetchCount(options?.executor ?? this.#me.executor(), query)
     }
 
-    async aggregate<M extends string>(
-        spec: AggregateSpec<B, T, M>,
+    async aggregate<G extends string = never, M extends string = never>(
+        spec: AggregateSpec<B, T, G, M>,
         options?: QueryOptions
-    ): Promise<AggregateRow<B, M>[]> {
+    ): Promise<AggregateRow<G | M>[]> {
         this.#builder.runLazyInit()
         const ctx = new QueryContext(this.#me.dialect(), options?.ambient)
         const dialect = ctx.dialect()
@@ -1106,55 +1287,56 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
             }
             return scalar
         }
-        const groups = (spec.groupBy ?? []).map((name) => {
-            const scalar = scalarOf(name)
-            return { name, scalar, expr: scalar.column(table, ctx) }
-        })
-        const measures = (Object.keys(spec.measures) as M[]).map((name) => {
-            const measure = spec.measures[name]
-            let field: Field<unknown> | undefined
-            let kind: JsonValueKind<unknown> | undefined =
-                measure.kind === undefined ? undefined : JsonValueKinds[measure.kind]
-            if (typeof measure.over === 'string') {
-                const scalar = scalarOf(measure.over)
-                field = scalar.column(table, ctx)
-                kind ??= scalar.kind
-            } else if (measure.over !== undefined) {
-                field = measure.over(table, ctx)
+        /** The expression and kind of a field (by name) or an expression of the table. */
+        const sourceOf = (
+            over: string | MeasureExpression<T>
+        ): { expr: Field<unknown>; kind?: JsonValueKind<unknown> } => {
+            if (typeof over === 'string') {
+                const scalar = scalarOf(over)
+                return { expr: scalar.column(table, ctx), kind: scalar.kind }
             }
-            return { name, ...measureSql(measure as Measure<unknown>, field, kind) }
+            return { expr: over(table, ctx) }
+        }
+        const groups = (Object.keys(spec.groupBy ?? {}) as G[]).map((name) => {
+            const key = (spec.groupBy as Record<string, GroupKey<T>>)[name]
+            const explicit = typeof key === 'object' ? key : undefined
+            const source = sourceOf(explicit?.over ?? (key as string | MeasureExpression<T>))
+            const kind =
+                explicit?.kind !== undefined ? JsonValueKinds[explicit.kind] : (source.kind ?? JsonValueKinds.json)
+            return { name: name as string, expr: source.expr, kind: kind as JsonValueKind<unknown> }
         })
-        if (groups.some((g) => g.scalar.kind.exact) || measures.some((m) => m.kind.exact)) {
+        const measures = (Object.keys(spec.measures ?? {}) as M[]).map((name) => {
+            const measure = (spec.measures as Record<string, Measure<T>>)[name]
+            const source = measure.over === undefined ? undefined : sourceOf(measure.over)
+            return { name: name as string, ...measureSql(measure as Measure<unknown>, source?.expr, source?.kind) }
+        })
+        if (groups.length === 0 && measures.length === 0) {
+            throw new Error('aggregate: nothing to select')
+        }
+        const all = [...groups, ...measures]
+        if (new Set(all.map((x) => x.name)).size !== all.length) {
+            throw new Error('aggregate: a name is declared twice')
+        }
+        if (all.some((x) => x.kind.exact)) {
             ctx.requireExactNumbers()
         }
 
-        const json = dialect.jsonObject([
-            jsonFieldEntry(
-                'g',
-                dialect.jsonObject(groups.map((g) => jsonFieldEntry(g.name, g.expr, g.scalar.kind.type))),
-                'RAW_JSON'
-            ),
-            jsonFieldEntry(
-                'm',
-                dialect.jsonObject(measures.map((m) => jsonFieldEntry(m.name, m.expr, m.kind.type))),
-                'RAW_JSON'
-            )
-        ])
+        const json = dialect.jsonObject(all.map((x) => jsonFieldEntry(x.name, x.expr, x.kind.type)))
         const query = select(json.as('agg_json')).from(table)
         this.#filtered(ctx, spec.projection, spec.where ?? (() => undefined))(table, query, ctx)
         if (groups.length > 0) {
             query.groupBy(...groups.map((g) => g.expr))
         }
         if (spec.having !== undefined) {
-            const byName = {} as { [K in M]: Field<unknown> }
-            for (const m of measures) byName[m.name] = m.expr
-            query.having(spec.having(byName))
+            const byName: Record<string, Field<unknown>> = {}
+            for (const x of all) byName[x.name] = x.expr
+            query.having(spec.having(byName as { readonly [K in G | M]: Field<unknown> }))
         }
         const order: readonly AggregateOrder[] = spec.orderBy ?? groups.map((g) => ({ by: g.name }))
         for (const o of order) {
-            const expr = groups.find((g) => g.name === o.by)?.expr ?? measures.find((m) => m.name === o.by)?.expr
+            const expr = all.find((x) => x.name === o.by)?.expr
             if (expr === undefined) {
-                throw new Error(`aggregate: cannot order by ${o.by}, which is neither a group field nor a measure`)
+                throw new Error(`aggregate: cannot order by ${o.by}, which is neither a group key nor a measure`)
             }
             query.orderBy(o.desc === true ? expr.desc() : expr.asc())
         }
@@ -1164,20 +1346,13 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         return rows.map((r) => {
             const value = r['agg_json']
             const json = typeof value === 'string' ? parse(value) : (value as JsonText)
-            const g = isJsonObject(json) && isJsonObject(json['g']) ? json['g'] : {}
-            const m = isJsonObject(json) && isJsonObject(json['m']) ? json['m'] : {}
-            const group = this.#me.newBean()
-            for (const { name, scalar } of groups) {
-                const v = g[name]
-                const read = v == null ? undefined : scalar.kind.read(v)
-                if (read !== undefined) scalar.setter(group, read)
+            const values = isJsonObject(json) ? json : {}
+            const result: Record<string, AggregateValue> = {}
+            for (const { name, kind } of all) {
+                const v = values[name]
+                result[name] = v == null ? null : ((kind.read(v) as AggregateValue | undefined) ?? null)
             }
-            const values = {} as { [K in M]: AggregateValue }
-            for (const { name, kind } of measures) {
-                const v = m[name]
-                values[name] = v == null ? null : ((kind.read(v) as AggregateValue | undefined) ?? null)
-            }
-            return { group, values }
+            return result as AggregateRow<G | M>
         })
     }
 }

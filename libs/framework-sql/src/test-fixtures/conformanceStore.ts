@@ -19,8 +19,10 @@ import {
     type TransactionService
 } from 'wdc-framework-domain'
 import {
+    type ItemsTotal,
     type Product,
     ProductCriteria,
+    type ProductTotals,
     ProductRepository,
     type Purchase,
     PurchaseCriteria,
@@ -36,9 +38,12 @@ import {
 
 import { CriterionTranslator } from '../json/CriterionTranslator.js'
 import type { JsonChildQueryBuilder } from '../json/JsonChildQueryBuilder.js'
+import { Measure } from '../json/JsonAggregate.js'
+import type { JsonQuery } from '../json/JsonQuery.js'
 import { JsonQueryBuilder } from '../json/JsonQueryBuilder.js'
 import { toUtcLdt } from '../json/JsonText.js'
-import { exists, noCondition, subquery, val, type Condition, type Field, type SortField } from '../sql/Field.js'
+import { diffChildren } from '../sql/diffChildren.js'
+import { exists, noCondition, sql, subquery, val, type Condition, type Field, type SortField } from '../sql/Field.js'
 import { deleteFrom, insertInto, nextval, select, selectOne, update, type SqlExecutor } from '../sql/Statement.js'
 import {
     EN_PRODUCT,
@@ -82,6 +87,8 @@ CREATE TABLE "EN_PRODUCT" (
     "PRICE" NUMERIC(20, 2) NOT NULL,
     "DESCRIPTION" VARCHAR(1000000) COLLATE "C",
     "IMAGE" BYTEA,
+    "DETAILS" JSONB,
+    "REPLACEMENTID" BIGINT,
     CONSTRAINT "PK_PRODUCT" PRIMARY KEY ("ID")
 );
 CREATE SEQUENCE "SQ_PRODUCT" START WITH 1 INCREMENT BY 1;
@@ -144,6 +151,11 @@ function hasAnyCriterion(criteria: Criteria | null | undefined): boolean {
 /** The projection of a fetch: the criteria's, with the key always in it (the caller's object is not changed). */
 function projectionFrom<B extends { id?: number }>(projection: B | undefined, fallback: () => B): B {
     return projection ? { ...projection, id: projection.id ?? PV.i64 } : fallback()
+}
+
+/** A JSON document as the bound text of a `jsonb` column. */
+function jsonb(value: unknown): string {
+    return JSON.stringify(value)
 }
 
 function imageOrNull(image: Uint8Array | null | undefined): Uint8Array | null {
@@ -270,93 +282,52 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
         ])
     }
 
+    /** The conditions of the criteria a relation carries (`cq.criteria`), when they are of the entity's type. */
     const childConditions =
         <C, T extends EnUser | EnProduct | EnPurchase | EnPurchaseitem>(
             type: new () => C,
             conditions: (t: T, c: C) => Condition
         ) =>
         (cq: JsonChildQueryBuilder<unknown, T>): Condition =>
-            cq.criteria instanceof type ? conditions(cq.getChildTable(), cq.criteria) : noCondition()
+            cq.criteria instanceof type ? conditions(cq.child, cq.criteria) : noCondition()
 
-    // :: Queries
+    // :: Queries — each one with the target of its relations: the query and the conditions of the criteria it carries
 
+    // prettier-ignore
     const USER = new JsonQueryBuilder<User, EnUser>()
         .setAlias('u')
         .setBeanFactory(() => ({}))
         .setTableFactory((alias) => EN_USER.as(alias))
         .setExecutor(exec)
         .setOrdering(userOrdering)
-        .addI64(
-            'id',
-            (b) => b.id,
-            (b, v) => (b.id = v),
-            (t) => t.ID
-        )
-        .addStr(
-            'userName',
-            (b) => b.userName,
-            (b, v) => (b.userName = v),
-            (t) => t.USERNAME
-        )
-        .addStr(
-            'password',
-            (b) => b.password,
-            (b, v) => (b.password = v),
-            (t) => t.PASSWORD
-        )
-        .addStr(
-            'name',
-            (b) => b.name,
-            (b, v) => (b.name = v),
-            (t) => t.NAME
-        )
-        .addStr(
-            'roles',
-            (b) => b.roles,
-            (b, v) => (b.roles = v),
-            (t) => t.ROLES
-        )
+        .addI64('id',       (t) => t.ID)
+        .addStr('userName', (t) => t.USERNAME)
+        .addStr('password', (t) => t.PASSWORD)
+        .addStr('name',     (t) => t.NAME)
+        .addStr('roles',    (t) => t.ROLES)
         .build()
+    const USERS = { QUERY: USER, applyConditions: childConditions(UserCriteria, userConditions) }
 
-    const PRODUCT = new JsonQueryBuilder<Product, EnProduct>()
+    // prettier-ignore
+    const PRODUCT: JsonQuery<Product, EnProduct> = new JsonQueryBuilder<Product, EnProduct>()
         .setAlias('p')
         .setBeanFactory(() => ({}))
         .setTableFactory((alias) => EN_PRODUCT.as(alias))
         .setExecutor(exec)
         .setOrdering(productOrdering)
-        .addI64(
-            'id',
-            (b) => b.id,
-            (b, v) => (b.id = v),
-            (t) => t.ID
-        )
-        .addStr(
-            'name',
-            (b) => b.name,
-            (b, v) => (b.name = v),
-            (t) => t.NAME
-        )
-        .addF64(
-            'price',
-            (b) => b.price,
-            (b, v) => (b.price = v),
-            (t) => t.PRICE
-        )
-        .addStr(
-            'description',
-            (b) => b.description,
-            (b, v) => (b.description = v),
-            (t) => t.DESCRIPTION
-        )
-        .addBin(
-            'image',
-            (b) => b.image,
-            (b, v) => (b.image = v ?? undefined),
-            (t) => t.IMAGE
-        )
+        .addI64 ('id',          (t) => t.ID)
+        .addStr ('name',        (t) => t.NAME)
+        .addF64 ('price',       (t) => t.PRICE)
+        .addStr ('description', (t) => t.DESCRIPTION)
+        .addBin ('image',       (t) => t.IMAGE)
+        .addJson('details',     (t) => t.DETAILS)
+        .lazy((qb) => qb
+            .addBeanField('replacement', PRODUCTS, (cq) => cq.child.ID.eq(cq.parent.REPLACEMENTID), (k) => k.addI64('id', (t) => t.REPLACEMENTID)))
         .build()
+    const PRODUCTS = { QUERY: PRODUCT, applyConditions: childConditions(ProductCriteria, productConditions) }
 
-    const ITEM = new JsonQueryBuilder<PurchaseItem, EnPurchaseitem>()
+    // prettier-ignore
+    const ITEM: JsonQuery<PurchaseItem, EnPurchaseitem> = new JsonQueryBuilder<PurchaseItem, EnPurchaseitem>()
         .setAlias('pi')
         .setBeanFactory(() => ({}))
         .setTableFactory((alias) => EN_PURCHASEITEM.as(alias))
@@ -368,53 +339,17 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
                 throw new InvalidRequestException("An item's purchase does not bring the purchase's items")
             }
         })
-        .addI64(
-            'id',
-            (b) => b.id,
-            (b, v) => (b.id = v),
-            (t) => t.ID
-        )
-        .addI32(
-            'amount',
-            (b) => b.amount,
-            (b, v) => (b.amount = v),
-            (t) => t.AMOUNT
-        )
-        .addF64(
-            'price',
-            (b) => b.price,
-            (b, v) => (b.price = v),
-            (t) => t.PRICE
-        )
-        .lazy((qb) => {
-            qb.addBeanField(
-                'purchase',
-                (b) => b.purchase,
-                (b, v) => (b.purchase = v),
-                PURCHASE,
-                (cq) =>
-                    cq.where(
-                        cq.getChildTable().ID.eq(cq.getSuperTable().PURCHASEID),
-                        childConditions(PurchaseCriteria, purchaseConditions)(cq)
-                    ),
-                (key) => key.addI64('id', (t) => t.PURCHASEID)
-            )
-            qb.addBeanField(
-                'product',
-                (b) => b.product,
-                (b, v) => (b.product = v),
-                PRODUCT,
-                (cq) =>
-                    cq.where(
-                        cq.getChildTable().ID.eq(cq.getSuperTable().PRODUCTID),
-                        childConditions(ProductCriteria, productConditions)(cq)
-                    ),
-                (key) => key.addI64('id', (t) => t.PRODUCTID)
-            )
-        })
+        .addI64('id',     (t) => t.ID)
+        .addI32('amount', (t) => t.AMOUNT)
+        .addF64('price',  (t) => t.PRICE)
+        .lazy((qb) => qb
+            .addBeanField('purchase', PURCHASES, (cq) => cq.child.ID.eq(cq.parent.PURCHASEID), (k) => k.addI64('id', (t) => t.PURCHASEID))
+            .addBeanField('product',  PRODUCTS,  (cq) => cq.child.ID.eq(cq.parent.PRODUCTID),  (k) => k.addI64('id', (t) => t.PRODUCTID)))
         .build()
+    const ITEMS = { QUERY: ITEM, applyConditions: childConditions(PurchaseItemCriteria, itemConditions) }
 
-    const PURCHASE = new JsonQueryBuilder<Purchase, EnPurchase>()
+    // prettier-ignore
+    const PURCHASE: JsonQuery<Purchase, EnPurchase> = new JsonQueryBuilder<Purchase, EnPurchase>()
         .setAlias('p')
         .setBeanFactory(() => ({}))
         .setTableFactory((alias) => EN_PURCHASE.as(alias))
@@ -430,44 +365,14 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
                 }
             }
         })
-        .addI64(
-            'id',
-            (b) => b.id,
-            (b, v) => (b.id = v),
-            (t) => t.ID
-        )
-        .addLdt(
-            'buyDate',
-            (b) => b.buyDate,
-            (b, v) => (b.buyDate = v),
-            (t) => t.BUYDATE
-        )
-        .lazy((qb) => {
-            qb.addBeanField(
-                'user',
-                (b) => b.user,
-                (b, v) => (b.user = v),
-                USER,
-                (cq) =>
-                    cq.where(
-                        cq.getChildTable().ID.eq(cq.getSuperTable().USERID),
-                        childConditions(UserCriteria, userConditions)(cq)
-                    ),
-                (key) => key.addI64('id', (t) => t.USERID)
-            )
-            qb.addBeanListField(
-                'items',
-                (b) => b.items,
-                (b, v) => (b.items = v),
-                ITEM,
-                (cq) =>
-                    cq.where(
-                        cq.getChildTable().PURCHASEID.eq(cq.getSuperTable().ID),
-                        childConditions(PurchaseItemCriteria, itemConditions)(cq)
-                    )
-            )
-        })
+        .addI64('id',      (t) => t.ID)
+        .addLdt('buyDate', (t) => t.BUYDATE)
+        .addValueListField('productIds', { table: EN_PURCHASEITEM, value: (i) => i.PRODUCTID, kind: 'i64', where: (cq) => cq.child.PURCHASEID.eq(cq.parent.ID), orderBy: (i) => i.ID })
+        .lazy((qb) => qb
+            .addBeanField    ('user',  USERS, (cq) => cq.child.ID.eq(cq.parent.USERID), (k) => k.addI64('id', (t) => t.USERID))
+            .addBeanListField('items', ITEMS, (cq) => cq.child.PURCHASEID.eq(cq.parent.ID)))
         .build()
+    const PURCHASES = { QUERY: PURCHASE, applyConditions: childConditions(PurchaseCriteria, purchaseConditions) }
 
     // :: Repositories
 
@@ -562,6 +467,8 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
             if (product.description != null) step.set(EN_PRODUCT.DESCRIPTION, product.description)
             const image = imageOrNull(product.image)
             if (image != null) step.set(EN_PRODUCT.IMAGE, image)
+            if (product.details != null) step.set(EN_PRODUCT.DETAILS, jsonb(product.details))
+            if (product.replacement?.id != null) step.set(EN_PRODUCT.REPLACEMENTID, product.replacement.id)
             // the price as the column keeps it (2.675 is recorded as 2.68)
             const inserted = await step.returning(EN_PRODUCT.PRICE).fetchOne(executor)
             if (inserted === null) return false
@@ -571,7 +478,7 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
         async update(newBean: Product, oldBean?: Product | null, projection?: Product | null) {
             const id = requireKey(newBean?.id, 'update of Product')
             if (projection == null) {
-                projection = { ...this.newProjection(), image: PV.bin }
+                projection = { ...this.newProjection(), image: PV.bin, details: {}, replacement: { id: PV.i64 } }
                 oldBean ??= {}
             }
             const step = update(EN_PRODUCT).set(EN_PRODUCT.ID, id)
@@ -590,6 +497,14 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
             }
             if (changed(newBean, oldBean, projection, (p) => p.image)) {
                 step.set(EN_PRODUCT.IMAGE, imageOrNull(newBean.image))
+                hasChanges = true
+            }
+            if (changed(newBean, oldBean, projection, (p) => p.details)) {
+                step.set(EN_PRODUCT.DETAILS, newBean.details == null ? null : jsonb(newBean.details))
+                hasChanges = true
+            }
+            if (changed(newBean, oldBean, projection, (p) => p.replacement?.id)) {
+                step.set(EN_PRODUCT.REPLACEMENTID, newBean.replacement?.id ?? null)
                 hasChanges = true
             }
             if (!hasChanges) return false
@@ -671,6 +586,34 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
             }
             return inserted
         }
+        async replaceItems(purchaseId: number, items: readonly PurchaseItem[]) {
+            requireKey(purchaseId, 'items of a purchase')
+            for (const item of items) {
+                decimal(item.price)
+                requireAtLeastOne(item.amount)
+            }
+            const stored = await ITEM.fetch(
+                { id: PV.i64, amount: PV.i32, product: { id: PV.i64 } },
+                (t, q) => q.where(t.PURCHASEID.eq(purchaseId)),
+                { orderBy: (t) => [t.ID.asc()] }
+            )
+            // the stored items in key order are the positions; each one is rewritten by its key
+            return diffChildren(executor, {
+                table: EN_PURCHASEITEM,
+                ownerColumn: EN_PURCHASEITEM.PURCHASEID,
+                ownerKey: purchaseId,
+                key: { column: EN_PURCHASEITEM.ID, of: (item) => item.id },
+                oldItems: stored,
+                newItems: items,
+                changed: (item, old) => item.product?.id !== old.product?.id || item.amount !== old.amount,
+                write: (row, item, old) => {
+                    if (old === undefined) row.set(EN_PURCHASEITEM.ID, SQ_PURCHASEITEM.nextval())
+                    row.set(EN_PURCHASEITEM.PRODUCTID, item.product?.id ?? null)
+                    row.set(EN_PURCHASEITEM.AMOUNT, item.amount ?? null)
+                    row.set(EN_PURCHASEITEM.PRICE, productPrice(val(item.product?.id as number)))
+                }
+            })
+        }
         async update(newBean: Purchase, oldBean?: Purchase | null, projection?: Purchase | null) {
             const id = requireKey(newBean?.id, 'update of Purchase')
             if (projection == null) {
@@ -720,6 +663,27 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
         }
         insert(item: PurchaseItem) {
             return insertItem(item)
+        }
+        async totalsByProduct(criteria: PurchaseItemCriteria) {
+            const rows = await ITEM.aggregate({
+                groupBy: { productId: (t) => t.PRODUCTID },
+                measures: {
+                    items: Measure.count(),
+                    amount: Measure.sum('amount'),
+                    total: Measure.sum((t) => sql`${t.PRICE} * ${t.AMOUNT}`, { kind: 'f64', scale: 2 }),
+                    minPrice: Measure.min('price'),
+                    maxPrice: Measure.max('price')
+                },
+                where: (t, q) => q.where(itemConditions(t, criteria))
+            })
+            return rows as unknown as ProductTotals[]
+        }
+        async grandTotal(criteria: PurchaseItemCriteria) {
+            const [total] = await ITEM.aggregate({
+                measures: { items: Measure.count(), amount: Measure.sum('amount') },
+                where: (t, q) => q.where(itemConditions(t, criteria))
+            })
+            return total as unknown as ItemsTotal
         }
         async update(newBean: PurchaseItem, oldBean?: PurchaseItem | null, projection?: PurchaseItem | null) {
             const id = requireKey(newBean?.id, 'update of PurchaseItem')

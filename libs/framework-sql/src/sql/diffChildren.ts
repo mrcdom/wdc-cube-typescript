@@ -6,6 +6,7 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
+import { and, type Condition } from './Field.js'
 import { deleteFrom, insertInto, update, type ColumnSetter, type SqlExecutor } from './Statement.js'
 import type { Column, Table } from './Table.js'
 
@@ -23,8 +24,17 @@ export interface ChildListSpec<T extends Table, I, K> {
     readonly ownerColumn: Column<K>
     /** The owner's key. */
     readonly ownerKey: K
-    /** The column of the child holding the item's position in the list, from 1. */
-    readonly positionColumn: Column<number>
+    /**
+     * The column of the child holding the item's position in the list, from 1: the stored row of a position is found
+     * by the owner's key and the position. Give this or {@link key}.
+     */
+    readonly positionColumn?: Column<number>
+    /**
+     * For a list without a position column (the rows ordered by a key of their own): the stored row of a position is
+     * found by its key, `of(oldItems[i])` — as the memory `diffChildren` writes by each stored row's key. A new row's
+     * key is the `write`'s to set (or the column's default).
+     */
+    readonly key?: { readonly column: Column<unknown>; readonly of: (old: I) => unknown }
     /**
      * The list as stored (as last read). `null`/`undefined`: not known — every row of the owner is deleted and the new
      * list inserted again.
@@ -33,11 +43,12 @@ export interface ChildListSpec<T extends Table, I, K> {
     /** The list to store; `null`/`undefined` stores an empty list. */
     readonly newItems: readonly I[] | null | undefined
     /**
-     * Writes the item's columns (the owner key and the position are written by the helper). On an insert `old` is
-     * `undefined`: write everything; on an update it is the item stored at that position: write what changed — a
-     * column left alone keeps its value (a translation of another language, say).
+     * Writes the item's columns (the owner key and the position are written by the helper) — the memory `write`
+     * returns the whole row instead. On an insert `old` is `undefined`: write everything; on an update it is the item
+     * stored at that position: write what changed — a column left alone keeps its value (a translation of another
+     * language, say). `index` is the item's position, from 0.
      */
-    readonly write: (row: ColumnSetter, item: I, old: I | undefined) => void
+    readonly write: (row: ColumnSetter, item: I, old: I | undefined, index: number) => void
     /** Whether the item at a position changed; a structural comparison by default. */
     readonly changed?: (newItem: I, oldItem: I) => boolean
     /** At most this many rows per `INSERT` (the bound parameters of one statement are limited); 1000 by default. */
@@ -106,9 +117,17 @@ export async function diffChildren<T extends Table, I, K>(
     executor: SqlExecutor,
     spec: ChildListSpec<T, I, K>
 ): Promise<ChildListDiff> {
-    const { table, ownerColumn, ownerKey, positionColumn } = spec
+    const { table, ownerColumn, ownerKey, positionColumn, key } = spec
+    if ((positionColumn === undefined) === (key === undefined)) {
+        throw new Error('diffChildren: give either the positionColumn or the key')
+    }
     const newItems = spec.newItems ?? []
     const changed = spec.changed ?? ((a: I, b: I) => !sameValue(a, b))
+    /** The stored row of position `i` (0-based), holding `old`. */
+    const at = (i: number, old: I): Condition =>
+        positionColumn !== undefined
+            ? and(ownerColumn.eq(ownerKey), positionColumn.eq(i + 1))
+            : and(ownerColumn.eq(ownerKey), key!.column.eq(key!.of(old)))
 
     let deleted = 0
     let oldItems: readonly I[]
@@ -118,9 +137,11 @@ export async function diffChildren<T extends Table, I, K>(
     } else {
         oldItems = spec.oldItems
         if (oldItems.length > newItems.length) {
-            deleted = await deleteFrom(table)
-                .where(ownerColumn.eq(ownerKey), positionColumn.gt(newItems.length))
-                .execute(executor)
+            const beyond =
+                positionColumn !== undefined
+                    ? positionColumn.gt(newItems.length)
+                    : key!.column.in(oldItems.slice(newItems.length).map((old) => key!.of(old)))
+            deleted = await deleteFrom(table).where(ownerColumn.eq(ownerKey), beyond).execute(executor)
         }
     }
 
@@ -131,9 +152,9 @@ export async function diffChildren<T extends Table, I, K>(
         const old = oldItems[i]
         if (!changed(item, old)) continue
         const step = update(table)
-        spec.write(step, item, old)
+        spec.write(step, item, old, i)
         if (!step.hasValues()) continue
-        updated += await step.where(ownerColumn.eq(ownerKey), positionColumn.eq(i + 1)).execute(executor)
+        updated += await step.where(at(i, old)).execute(executor)
     }
 
     let inserted = 0
@@ -142,8 +163,9 @@ export async function diffChildren<T extends Table, I, K>(
         const rows = newItems.slice(from, Math.min(from + batch, newItems.length))
         inserted += await insertInto(table)
             .values(rows, (row, item, index) => {
-                row.set(ownerColumn, ownerKey).set(positionColumn, from + index + 1)
-                spec.write(row, item, undefined)
+                row.set(ownerColumn, ownerKey)
+                if (positionColumn !== undefined) row.set(positionColumn, from + index + 1)
+                spec.write(row, item, undefined, from + index)
             })
             .execute(executor)
     }

@@ -19,7 +19,7 @@ import { JsonQueryBuilder } from '../json/JsonQueryBuilder.js'
 import type { QueryContext } from '../json/QueryContext.js'
 import { ComparableCriterion, TextCriterion, type Criteria, type Criterion } from 'wdc-framework-domain'
 
-declare module '../json/QueryContext.js' {
+declare module 'wdc-framework-domain' {
     interface QueryAmbient {
         /** The language of the translatable columns. */
         readonly locale?: 'en' | 'pt'

@@ -13,9 +13,10 @@ import type { QueryContext } from './QueryContext.js'
 
 /**
  * Picks a column (or builds an expression) of a table instance. The context gives the ambient values of the query
- * ({@link QueryContext.ambient}: language, reference day…), for expressions that depend on them.
+ * ({@link QueryContext.ambient}: language, reference day…), for expressions that depend on them. A nullable column
+ * fits (`Column<number | null>`): a null reads as an absent field.
  */
-export type ColumnOf<T, V> = (table: T, ctx: QueryContext) => Field<V>
+export type ColumnOf<T, V> = (table: T, ctx: QueryContext) => Field<V | null>
 
 /**
  * The mapping between the key of an associated entity and the column that holds it on this side.
@@ -78,6 +79,11 @@ export class RelationKey<T extends Table> {
     /** Date-time field without time zone of the child key, stored in this column. */
     addLdt(fn: string, column: ColumnOf<T, Date | string>): this {
         return this.#add(fn, column, 'DATETIME')
+    }
+
+    /** Date field (ISO text) of the child key, stored in this column. */
+    addDate(fn: string, column: ColumnOf<T, string>): this {
+        return this.#add(fn, column, 'STRING')
     }
 
     /** Binary field of the child key, stored in this column. */

@@ -8,13 +8,15 @@
 
 import type { Condition } from '../sql/Field.js'
 import type { Select } from '../sql/Statement.js'
-import type { QueryAmbient, QueryContext } from './QueryContext.js'
+import type { QueryAmbient } from 'wdc-framework-domain'
+
+import type { QueryContext } from './QueryContext.js'
 
 /**
  * WHERE clause builder for child queries (1:N and 1:1 relations).
  *
- * Gives access to the parent table ({@link superTable}) and to the child table ({@link childTable}) so that the
- * caller defines the correlation condition.
+ * Gives access to the parent table ({@link parent}) and to the child table ({@link child}) so that the caller
+ * defines the correlation condition: `cq.where(cq.child.PURCHASE_ID.eq(cq.parent.ID))`.
  *
  * When the parent projection bean holds a collection with criteria (`HasCriteria`, as `ProjectionList`), the embedded
  * criteria is propagated via {@link criteria} / {@link criteriaAs} so that the child where clause can apply it to the
@@ -45,6 +47,16 @@ export class JsonChildQueryBuilder<S, C> {
     /** Adds conditions to the child query (joined by `AND`), answering it for more. */
     where(...conditions: (Condition | null | undefined)[]): Select {
         return this.dsl().where(...conditions)
+    }
+
+    /** The parent table instance (the row the child is correlated with) — short for {@link getSuperTable}. */
+    get parent(): S {
+        return this.superTable
+    }
+
+    /** The child table instance, with the alias of this subquery — short for {@link getChildTable}. */
+    get child(): C {
+        return this.childTableRef as C
     }
 
     /** The parent table instance (the row the child is correlated with). */

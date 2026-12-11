@@ -8,8 +8,8 @@
 
 import { Param, quoteName, quoteText, RawSql, SqlTemplate, type RenderContext, type SqlNode } from './Sql.js'
 
-/** A value or an expression of the same type. */
-export type FieldOrValue<T> = T | Field<T>
+/** A value or an expression of the same type (a nullable column included: comparing with `NULL` is never true). */
+export type FieldOrValue<T> = T | Field<T | null>
 
 function arg(value: unknown): SqlNode {
     return value instanceof Field ? value : new Param(value)

@@ -60,6 +60,8 @@ export const JsonValueKinds = {
     odt: kind<Date>('DATETIME', timestamp),
     /** TIMESTAMP read as UTC, as a `Date`. */
     ldt: kind<Date>('DATETIME', timestamp),
+    /** DATE, as its ISO text (`'2024-01-10'`). */
+    date: kind<string>('STRING', textOf),
     /** BYTEA, as bytes (Base64 in the JSON). */
     bin: kind<Uint8Array>('BINARY', (v) => (typeof v === 'string' ? fromBase64(v) : undefined)),
     /** `json` / `jsonb`, as the plain value `JSON.parse` would answer. */

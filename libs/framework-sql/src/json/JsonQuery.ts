@@ -11,7 +11,9 @@ import type { Select, SqlExecutor } from '../sql/Statement.js'
 import type { Table } from '../sql/Table.js'
 import type { AggregateRow, AggregateSpec } from './JsonAggregate.js'
 import type { JsonText } from './JsonText.js'
-import type { QueryAmbient, QueryContext } from './QueryContext.js'
+import type { QueryAmbient } from 'wdc-framework-domain'
+
+import type { QueryContext } from './QueryContext.js'
 
 /**
  * Adds the conditions (and, in the older style, ordering and slice) of a query, given the instance of its table. The
@@ -176,16 +178,20 @@ export interface JsonQuery<B, T extends Table> {
     fetchCount(whereClause: WhereClause<T>, options?: CountOptions<B>): Promise<number>
 
     /**
-     * Aggregates the rows the where clause selects: grouped by fields of the mapping, with one value per measure.
+     * Aggregates the rows the where clause selects: grouped by keys (fields of the mapping or expressions), with one
+     * value per measure — one flat result per group, as the memory `MemoryQuery.aggregate` answers.
      *
      * ```ts
      * const totals = await SALES.aggregate({
-     *     groupBy: ['unitId', 'day'],
+     *     groupBy: { unitId: 'unitId', day: (t) => isoDate(t.AT) },
      *     measures: { count: Measure.count(), total: Measure.sum('total') },
-     *     where: (t) => SaleRepositoryImpl.conditions(t, criteria)
+     *     where: (t, q) => q.where(SaleRepositoryImpl.conditions(t, criteria))
      * }, { ambient })
-     * // [{ group: Sale { unitId: 3, day: '2024-01-10' }, values: { count: 3, total: 120.5 } }, …]
+     * // [{ unitId: 3, day: '2024-01-10', count: 3, total: 120.5 }, …]
      * ```
      */
-    aggregate<M extends string>(spec: AggregateSpec<B, T, M>, options?: QueryOptions): Promise<AggregateRow<B, M>[]>
+    aggregate<G extends string = never, M extends string = never>(
+        spec: AggregateSpec<B, T, G, M>,
+        options?: QueryOptions
+    ): Promise<AggregateRow<G | M>[]>
 }

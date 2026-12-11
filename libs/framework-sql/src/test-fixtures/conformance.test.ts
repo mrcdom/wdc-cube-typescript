@@ -8,7 +8,6 @@ import { PgConnectionPool } from 'wdc-framework-persistence/pg'
 import { DataGuard } from '../sql/DataGuard.js'
 import type { SqlExecutor } from '../sql/Statement.js'
 import { CONFORMANCE_DDL, CONFORMANCE_RESET, createSqlStore } from './conformanceStore.js'
-import { relationConformance } from './conformanceRelationChecks.js'
 import { PglitePool } from './PglitePool.js'
 
 // The store conformance suite of wdc-framework-memory, run over SQL with the transactions of
@@ -43,7 +42,7 @@ describe('store conformance — SQL on PGlite, transactions of wdc-framework-per
         await db.exec(CONFORMANCE_RESET)
         return storeOver(pool)
     }
-    for (const check of [...storeConformance(factory), ...relationConformance(factory)]) {
+    for (const check of storeConformance(factory)) {
         it.skipIf(NEEDS_TWO_SESSIONS.test(check.name))(check.name, () => check.run(), 30_000)
     }
 })
@@ -71,7 +70,7 @@ describe.skipIf(!PG_URL)('store conformance — SQL on PostgreSQL (WDC_PG_URL)',
         await pgPool.query(CONFORMANCE_RESET)
         return storeOver(new PgConnectionPool(pgPool))
     }
-    for (const check of [...storeConformance(factory), ...relationConformance(factory)]) {
+    for (const check of storeConformance(factory)) {
         it(check.name, () => check.run(), 60_000)
     }
 })

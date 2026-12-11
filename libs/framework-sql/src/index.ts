@@ -85,7 +85,14 @@ export type {
     CountOptions,
     LateralJoin
 } from './json/JsonQuery.js'
-export { JsonQueryBuilder, type Getter, type Setter, type ValueListSpec } from './json/JsonQueryBuilder.js'
+export {
+    JsonQueryBuilder,
+    type Getter,
+    type Setter,
+    type ValueListSpec,
+    type RelationTarget,
+    type RelationJoin
+} from './json/JsonQueryBuilder.js'
 export {
     JsonValueKinds,
     enumKind,
@@ -100,7 +107,9 @@ export {
     type AggregateRow,
     type AggregateSpec,
     type AggregateValue,
-    type MeasureExpression
+    type GroupKey,
+    type MeasureExpression,
+    type MeasureOptions
 } from './json/JsonAggregate.js'
 export { CriterionTranslator, type Converter } from './json/CriterionTranslator.js'
 export { JsonSqlUtils, type JsonPair } from './json/JsonSqlUtils.js'

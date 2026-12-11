@@ -322,8 +322,10 @@ describe('JsonQueryBuilder', () => {
         const noDerived: JsonDialect = {
             jsonObject: (e) => pg.jsonObject(e),
             jsonArrayAgg: (e, o) => pg.jsonArrayAgg(e, o),
+            jsonValue: (e, t) => pg.jsonValue(e, t),
             supportsOrderedAggregation: () => true,
-            supportsCorrelatedDerivedTable: () => false
+            supportsCorrelatedDerivedTable: () => false,
+            supportsLateralJoin: () => pg.supportsLateralJoin()
         }
         const query = new JsonQueryBuilder<Purchase, EnPurchase>()
             .setAlias('x')

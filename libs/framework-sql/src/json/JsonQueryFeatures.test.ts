@@ -2,7 +2,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProjectionList, ProjectionValues } from 'wdc-framework-domain'
 
-import { count, type Field } from '../sql/Field.js'
+import { count, sql, type Field } from '../sql/Field.js'
 import { select, type SqlExecutor, type SqlRow } from '../sql/Statement.js'
 import {
     CLINIC_DDL,
@@ -57,7 +57,14 @@ function customers(prj: Customer, options?: Parameters<typeof CUSTOMERS.fetch>[2
 
 describe('JSON fields, decimals and value lists', () => {
     it('reads a jsonb column as plain JSON, a decimal exactly, value lists in their order', async () => {
-        const all = await customers(CUSTOMERS.newProjectionBean())
+        // the value lists are not in the projection bean (as the collections): asked with a non-empty list
+        expect(CUSTOMERS.newProjectionBean().tags).toBeUndefined()
+        const all = await customers(
+            CUSTOMERS.newProjectionBean((c) => {
+                c.phoneNumbers = [PV.str]
+                c.tags = [PV.str]
+            })
+        )
         expect(all[0]).toEqual(
             Object.assign(new Customer(), {
                 id: 1,
@@ -86,7 +93,7 @@ describe('JSON fields, decimals and value lists', () => {
         const parse = vi.spyOn(JSON, 'parse')
         try {
             const rowsParsed = () => parse.mock.calls.filter(([text]) => String(text).startsWith('{"id"')).length
-            await customers({ id: PV.i64, name: PV.str, phoneNumbers: [] })
+            await customers({ id: PV.i64, name: PV.str, phoneNumbers: [PV.str] })
             expect(rowsParsed()).toBe(5)
             parse.mockClear()
             const exact = await customers({ id: PV.i64, balance: '0' })
@@ -303,22 +310,21 @@ describe('aggregates over a mapping', () => {
         lastName: Measure.max('name')
     }
 
-    it('groups by fields of the mapping, reading each value as its field reads', async () => {
-        const rows = await CUSTOMERS.aggregate({ groupBy: ['unitId'], measures }, { executor })
-        expect(rows.map((r) => [r.group.unitId, r.values.count, r.values.total, r.values.lastName])).toEqual([
+    it('groups by fields of the mapping, reading each value as its field reads; one flat result per group', async () => {
+        const rows = await CUSTOMERS.aggregate({ groupBy: { unitId: 'unitId' }, measures }, { executor })
+        expect(rows.map((r) => [r.unitId, r.count, r.total, r.lastName])).toEqual([
             [1, 2, '10.30', 'Ben'],
             [2, 1, '1234567890.12', 'Cid'],
             [99, 1, '5.55', 'Eve'],
-            [undefined, 1, '0.00', 'Dee']
+            [null, 1, '0.00', 'Dee']
         ])
-        expect(rows[0].group).toBeInstanceOf(Customer)
-        expect(rows[0].values.firstSince).toEqual(new Date('2024-01-10T08:00:00Z'))
+        expect(rows[0].firstSince).toEqual(new Date('2024-01-10T08:00:00Z'))
     })
 
     it('takes a where clause, a having, an order, a filtered projection and expressions', async () => {
         const rich = await CUSTOMERS.aggregate(
             {
-                groupBy: ['unitId'],
+                groupBy: { unitId: 'unitId' },
                 measures,
                 where: (t, q) => q.where(t.BALANCE.gt('1')),
                 having: (m) => m.count.ge(1),
@@ -326,29 +332,42 @@ describe('aggregates over a mapping', () => {
             },
             { executor }
         )
-        expect(rich.map((r) => r.group.unitId)).toEqual([2, 1, 99])
-        expect(rich.map((r) => r.values.count)).toEqual([1, 1, 1])
+        expect(rich.map((r) => r.unitId)).toEqual([2, 1, 99])
+        expect(rich.map((r) => r.count)).toEqual([1, 1, 1])
 
         const many = await CUSTOMERS.aggregate(
-            { groupBy: ['unitId'], measures, having: (m) => m.count.gt(1) },
+            { groupBy: { unitId: 'unitId' }, measures, having: (m) => m.count.gt(1) },
             { executor }
         )
-        expect(many.map((r) => r.group.unitId)).toEqual([1])
+        expect(many.map((r) => r.unitId)).toEqual([1])
 
         const downtown = await CUSTOMERS.aggregate(
             {
                 measures: {
                     count: Measure.count(),
-                    ids: Measure.sum((t: EnCustomer) => t.ID),
-                    distinctUnits: Measure.countDistinct('unitId')
+                    ids: Measure.sum((t) => t.ID),
+                    distinctUnits: Measure.countDistinct('unitId'),
+                    average: Measure.avg('balance', { scale: 2 })
                 },
                 projection: { unit: PV.filtered({ id: PV.i64 }, new UnitCriteria().name().eq('Downtown')) }
             },
             { executor }
         )
-        expect(downtown).toEqual([{ group: new Customer(), values: { count: 2, ids: 3, distinctUnits: 1 } }])
+        expect(downtown).toEqual([{ count: 2, ids: 3, distinctUnits: 1, average: 5.15 }])
 
-        await expect(CUSTOMERS.aggregate({ groupBy: ['unit'], measures }, { executor })).rejects.toThrow(/not a scalar/)
+        const byYear = await CUSTOMERS.aggregate(
+            {
+                groupBy: { year: { over: (t) => sql`extract(year FROM ${t.SINCE})::int`, kind: 'i32' } },
+                measures: { total: Measure.sum('balance', { kind: 'f64', scale: 1 }) },
+                orderBy: [{ by: 'year', desc: true }]
+            },
+            { executor }
+        )
+        expect(byYear).toEqual([{ year: 2024, total: 1234567906 }])
+
+        await expect(CUSTOMERS.aggregate({ groupBy: { unit: 'unit' }, measures }, { executor })).rejects.toThrow(
+            /not a scalar/
+        )
     })
 })
 

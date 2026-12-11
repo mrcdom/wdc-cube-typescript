@@ -38,6 +38,10 @@ export class EnProduct extends Table {
     readonly PRICE = this.column<number>('PRICE')
     readonly DESCRIPTION = this.column<string>('DESCRIPTION')
     readonly IMAGE = this.column<Uint8Array>('IMAGE')
+    /** JSONB (the conformance store only): free details of the product. */
+    readonly DETAILS = this.column<unknown>('DETAILS')
+    /** BIGINT, nullable, no foreign key (the conformance store only): the product that replaces this one. */
+    readonly REPLACEMENTID = this.column<number | null>('REPLACEMENTID')
 }
 
 export class EnPurchase extends Table {

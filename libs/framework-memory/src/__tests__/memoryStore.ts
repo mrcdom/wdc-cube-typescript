@@ -403,7 +403,7 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
 
     class MemoryUserRepository extends UserRepository {
         async count(criteria: UserCriteria) {
-            return USER.count(criteria)
+            return USER.count(criteria, { projection: criteria?.projection })
         }
         async fetch(criteria: UserCriteria, offset = 0, limit = 0) {
             return USER.fetch(
@@ -455,7 +455,7 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
 
     class MemoryProductRepository extends ProductRepository {
         async count(criteria: ProductCriteria) {
-            return PRODUCT.count(criteria)
+            return PRODUCT.count(criteria, { projection: criteria?.projection })
         }
         async fetch(criteria: ProductCriteria, offset = 0, limit = 0) {
             const projection = projectionFrom(criteria?.projection, () => this.newProjection())
@@ -540,7 +540,7 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
 
     class MemoryPurchaseItemRepository extends PurchaseItemRepository {
         async count(criteria: PurchaseItemCriteria) {
-            return ITEM.count(criteria)
+            return ITEM.count(criteria, { projection: criteria?.projection })
         }
         async fetch(criteria: PurchaseItemCriteria, offset = 0, limit = 0) {
             const projection = projectionFrom(criteria?.projection, () => this.newProjection())
@@ -589,7 +589,7 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
 
     class MemoryPurchaseRepository extends PurchaseRepository {
         async count(criteria: PurchaseCriteria) {
-            return PURCHASE.count(criteria)
+            return PURCHASE.count(criteria, { projection: criteria?.projection })
         }
         async fetch(criteria: PurchaseCriteria, offset = 0, limit = 0) {
             const projection = projectionFrom(criteria?.projection, () => this.newProjection())

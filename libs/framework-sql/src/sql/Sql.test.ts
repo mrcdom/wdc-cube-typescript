@@ -11,7 +11,15 @@ describe('Table', () => {
         expect(p).toBeInstanceOf(EnProduct)
         expect(p).not.toBe(EN_PRODUCT)
         expect(p.alias).toBe('p')
-        expect(p.fields().map((c) => c.name)).toEqual(['ID', 'NAME', 'PRICE', 'DESCRIPTION', 'IMAGE'])
+        expect(p.fields().map((c) => c.name)).toEqual([
+            'ID',
+            'NAME',
+            'PRICE',
+            'DESCRIPTION',
+            'IMAGE',
+            'DETAILS',
+            'REPLACEMENTID'
+        ])
         expect(p.primaryKey()).toEqual([p.ID])
         expect(p.field(EN_PRODUCT.NAME)).toBe(p.NAME)
         expect(renderSql(p.NAME).sql).toBe('"p"."NAME"')

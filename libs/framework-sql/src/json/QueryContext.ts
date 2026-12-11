@@ -6,30 +6,28 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
+import type { QueryAmbient } from 'wdc-framework-domain'
+
 import type { JsonDialect } from './JsonDialect.js'
 import { PostgresJsonDialect } from './PostgresJsonDialect.js'
 
 /**
- * The ambient values of a query: what a static mapping needs to build its expressions and that changes from one
- * request to the next — the language of a translatable column, the reference day of a derived field, the tenant…
- *
- * Empty here; an application declares its own by augmenting the interface, and passes the values with each query
- * (`fetch(prj, where, { ambient })`). Column getters, orderings, relation clauses and where clauses read them from the
- * {@link QueryContext} they receive:
+ * The ambient values of a query — `QueryAmbient` of `wdc-framework-domain`, declared once by the application for both
+ * backends (augment `'wdc-framework-domain'`), passed with each query (`fetch(prj, where, { ambient })`) and read by
+ * the column getters, orderings, relation clauses and where clauses from the {@link QueryContext} they receive:
  *
  * ```ts
- * declare module 'wdc-framework-sql' {
+ * declare module 'wdc-framework-domain' {
  *     interface QueryAmbient {
  *         readonly locale: 'en-US' | 'pt-BR'
  *         readonly day: string
  *     }
  * }
  *
- * qb.addStr('name', (b) => b.name, (b, v) => (b.name = v), (t, ctx) => translated(t.NAME, ctx.ambient.locale))
+ * qb.addStr('name', (t, ctx) => translated(t.NAME, ctx.ambient.locale))
  * ```
  */
-// oxlint-disable-next-line typescript/no-empty-object-type -- an interface to be augmented by the application
-export interface QueryAmbient {}
+export type { QueryAmbient }
 
 /**
  * Building context of a query: manages unique aliases, gives the {@link JsonDialect} in use and the {@link ambient}

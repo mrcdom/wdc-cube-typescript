@@ -45,7 +45,11 @@ describe('diffChildren', () => {
             ['1:3', 'C', null, undefined],
             ['1:4', 'd', null, undefined]
         ])
-        expect(journal.at(-1)?.map((c) => `${c.op} ${String(c.key)}`)).toEqual(['update 1:2', 'update 1:3', 'insert 1:4'])
+        expect(journal.at(-1)?.map((c) => `${c.op} ${String(c.key)}`)).toEqual([
+            'update 1:2',
+            'update 1:3',
+            'insert 1:4'
+        ])
         expect(await tx.required(async () => diff([{ kind: 'a' }]))).toEqual({ inserted: 0, updated: 0, deleted: 3 })
         expect(current().map((r) => r.id)).toEqual(['1:1'])
         expect(diff([])).toEqual({ inserted: 0, updated: 0, deleted: 1 })
@@ -72,7 +76,12 @@ describe('MemoryTable.insertAll', () => {
         expect(() => events.insertAll([r('2:1'), r('1:1')])).toThrow(ConstraintViolationException)
         expect(events.has('2:1')).toBe(false)
         events.unique('kind', (row) => row.kind)
-        expect(() => events.insertAll([{ ...r('2:1'), kind: 'q' }, { ...r('2:2'), kind: 'q' }])).toThrow(/kind/)
+        expect(() =>
+            events.insertAll([
+                { ...r('2:1'), kind: 'q' },
+                { ...r('2:2'), kind: 'q' }
+            ])
+        ).toThrow(/kind/)
         expect(() => events.insertAll([{ ...r('2:1'), kind: 'a' }])).toThrow(/kind/)
         expect(events.insertAll([{ ...r('2:1'), kind: 'q' }])).toBe(1)
     })

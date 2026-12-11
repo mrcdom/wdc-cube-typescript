@@ -90,10 +90,7 @@ describe('MemoryAggregate', () => {
         const none = new SaleCriteria()
         none.amount.gt(100)
         expect(totals.fetch(none)).toEqual([{ n: 0, amount: null, price: null }])
-        const grouped = SALE.aggregate()
-            .groupBy('id', 'id')
-            .count('n')
-            .build()
+        const grouped = SALE.aggregate().groupBy('id', 'id').count('n').build()
         expect(grouped.fetch(none)).toEqual([])
     })
 

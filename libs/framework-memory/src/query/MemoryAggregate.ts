@@ -237,7 +237,8 @@ export class MemoryAggregate<Out extends object, Ctx = unknown> {
                         case 'sum': {
                             const v = read!(row)
                             if (v == null) return
-                            acc.value = (acc.value as number | null) == null ? Number(v) : (acc.value as number) + Number(v)
+                            acc.value =
+                                (acc.value as number | null) == null ? Number(v) : (acc.value as number) + Number(v)
                             return
                         }
                         case 'min':
@@ -271,7 +272,9 @@ export class MemoryAggregate<Out extends object, Ctx = unknown> {
                             return
                         case 'sum':
                             result[column.alias] =
-                                column.scale == null ? acc.value : roundDecimal(acc.value as number | null, column.scale)
+                                column.scale == null
+                                    ? acc.value
+                                    : roundDecimal(acc.value as number | null, column.scale)
                             return
                         default:
                             result[column.alias] = cloneValue(acc.value)

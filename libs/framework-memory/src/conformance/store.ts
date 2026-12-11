@@ -116,13 +116,26 @@ export abstract class UserRepository extends AbstractRepository<User, UserCriter
 
 // :: Product
 
-/** A product. `price` is a decimal with two places; `image` is not in the default projection. */
+/** Free details of a product, kept as a JSON document (`jsonb`). */
+export interface ProductDetails {
+    origin?: string
+    grades?: number[]
+    roast?: { level?: number; notes?: string | null }
+}
+
+/**
+ * A product. `price` is a decimal with two places. Not in the default projection: `image`, `details` (a JSON
+ * document) and `replacement` (the product that replaces it: a loose reference — nullable, no foreign key, so it may
+ * point to a product that was deleted).
+ */
 export interface Product {
     id?: number
     name?: string
     price?: number
     description?: string
     image?: Uint8Array
+    details?: ProductDetails
+    replacement?: Product
 }
 
 export const ProductOrderBy = {
@@ -189,7 +202,8 @@ export class ProductCriteria implements Criteria {
 /**
  * Products.
  *
- * - `insert` assigns the id when absent; a price that is not finite throws `InvalidRequestException`.
+ * - `insert` assigns the id when absent; a price that is not finite throws `InvalidRequestException`. It writes the
+ *   `details` (as `jsonb`) and the key of the `replacement`.
  * - `update` without a projection writes the fields with a value, the image included.
  * - `delete` requires the `productId` criterion.
  * - `fetchImage` throws `NotFoundException` for an unknown product; `updateImage` returns whether a row changed.
@@ -212,12 +226,13 @@ export abstract class ProductRepository extends AbstractRepository<Product, Prod
 
 // :: Purchase
 
-/** A purchase: when, by whom, and its items. */
+/** A purchase: when, by whom, and its items. `productIds` (read only): its items' products, in item order. */
 export interface Purchase {
     id?: number
     buyDate?: Date
     user?: User
     items?: PurchaseItem[]
+    productIds?: number[]
 }
 
 export const PurchaseOrderBy = {
@@ -285,11 +300,23 @@ export class PurchaseCriteria implements Criteria {
     }
 }
 
+/** What {@link PurchaseRepository.replaceItems} wrote. */
+export interface ItemsDiff {
+    inserted: number
+    updated: number
+    deleted: number
+}
+
 /**
  * Purchases.
  *
  * - `insert` assigns the id when absent, dates the purchase now when `buyDate` is absent, and inserts the `items` it
  *   carries (each one as `PurchaseItemRepository.insert` does).
+ * - `productIds` in a projection (`[PV.i64]`) lists the product of each item, in the items' key order (`[]` without
+ *   items).
+ * - `replaceItems` makes the purchase's items be `items`, by position (the stored items in key order): a position
+ *   whose product or amount changed is updated in place (same key; the price recomputed from the product), the new
+ *   positions are inserted, the missing ones deleted.
  * - A projection with `items` must give them a limit of at most {@link PurchaseRepository.MAX_ITEMS}, and an item's
  *   `purchase` there may not ask for the purchase's items again (`InvalidRequestException`).
  * - `delete` requires some criterion, and deletes the items of the purchases it deletes.
@@ -308,6 +335,7 @@ export abstract class PurchaseRepository extends AbstractRepository<Purchase, Pu
         )
         return found[0] ?? null
     }
+    abstract replaceItems(purchaseId: number, items: readonly PurchaseItem[]): Promise<ItemsDiff>
 }
 
 // :: Purchase item
@@ -403,6 +431,26 @@ export class PurchaseItemCriteria implements Criteria {
     }
 }
 
+/** The totals of the items of one product (see {@link PurchaseItemRepository.totalsByProduct}). */
+export interface ProductTotals {
+    productId: number
+    /** Number of items. */
+    items: number
+    /** Sum of the amounts. */
+    amount: number
+    /** Sum of price × amount, as `NUMERIC(20, 2)`. */
+    total: number
+    minPrice: number
+    maxPrice: number
+}
+
+/** The totals of all the items (see {@link PurchaseItemRepository.grandTotal}). */
+export interface ItemsTotal {
+    items: number
+    /** `null` when there is no item. */
+    amount: number | null
+}
+
 /**
  * Purchase items.
  *
@@ -411,7 +459,11 @@ export class PurchaseItemCriteria implements Criteria {
  *   throws `InvalidRequestException`.
  * - `update` that touches the product or the price recomputes the price from the row's product.
  * - An item's `purchase` in a projection may not ask for the purchase's items (`InvalidRequestException`).
+ * - The `product` of a projection may carry a `ProductCriteria` (`ProjectionValues.filtered`): only the items whose
+ *   product matches it are fetched.
  * - `delete` requires some criterion.
+ * - `totalsByProduct` aggregates the items of the criteria by product, ordered by the product's key; `grandTotal`
+ *   over all of them (one result, also when no item matches).
  */
 export abstract class PurchaseItemRepository extends AbstractRepository<PurchaseItem, PurchaseItemCriteria, number> {
     newProjection(): PurchaseItem {
@@ -425,6 +477,8 @@ export abstract class PurchaseItemRepository extends AbstractRepository<Purchase
         )
         return found[0] ?? null
     }
+    abstract totalsByProduct(criteria: PurchaseItemCriteria): Promise<ProductTotals[]>
+    abstract grandTotal(criteria: PurchaseItemCriteria): Promise<ItemsTotal>
 }
 
 // :: The store

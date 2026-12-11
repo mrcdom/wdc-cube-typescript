@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { ComparableCriterion, ProjectionList, ProjectionValues, TextCriterion, type Criterion } from 'wdc-framework-domain'
+import {
+    ComparableCriterion,
+    ProjectionList,
+    ProjectionValues,
+    TextCriterion,
+    type Criterion
+} from 'wdc-framework-domain'
 
 import { MemoryTable } from '../table/MemoryTable.js'
 import { jsonCopy } from '../util/values.js'

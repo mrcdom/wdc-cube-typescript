@@ -19,6 +19,8 @@ import {
 } from 'wdc-framework-domain'
 
 import {
+    diffChildren,
+    jsonCopy,
     type MemoryChange,
     MemoryCriterionTranslator,
     MemoryOrder,
@@ -28,8 +30,11 @@ import {
     type SortKey
 } from '../index.js'
 import {
+    type ItemsTotal,
     type Product,
     ProductCriteria,
+    type ProductDetails,
+    type ProductTotals,
     ProductRepository,
     type Purchase,
     PurchaseCriteria,
@@ -61,6 +66,8 @@ interface ProductRow {
     price: number | null
     description: string | null
     image: Uint8Array | null
+    details: ProductDetails | null
+    replacementId: number | null
 }
 interface PurchaseRow {
     id: number
@@ -152,7 +159,7 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
             (b, v) => (b.roles = v),
             (r) => r.roles
         )
-        .addCriterion('userId', (r) => r.id)
+        .addKeyCriterion('userId', (r) => r.id)
         .addCriterion('userName', (r) => r.userName)
         .addCriterion('name', (r) => r.name)
         .addCriterion('roles', (r) => r.roles)
@@ -204,10 +211,26 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
             (b, v) => (b.image = v),
             (r) => r.image
         )
-        .addCriterion('productId', (r) => r.id)
+        .addJson(
+            'details',
+            (b) => b.details,
+            (b, v) => (b.details = v),
+            (r) => r.details
+        )
+        .addKeyCriterion('productId', (r) => r.id)
         .addCriterion('name', (r) => r.name)
         .addCriterion('price', (r) => r.price)
         .addCriterion('description', (r) => r.description)
+        .lazy((qb) =>
+            qb.addBeanField(
+                'replacement',
+                (b) => b.replacement,
+                (b, v) => (b.replacement = v),
+                PRODUCT,
+                { parent: (r) => r.replacementId, child: (r) => r.id },
+                (key) => key.addI64('id', (r) => r.replacementId)
+            )
+        )
         .build()
 
     // Purchases and items refer to each other: the relations are registered lazily, on first use.
@@ -249,7 +272,7 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
             (b, v) => (b.price = v),
             (r) => r.price
         )
-        .addCriterion('purchaseItemId', (r) => r.id)
+        .addKeyCriterion('purchaseItemId', (r) => r.id)
         .addCriterion('purchaseId', (r) => r.purchaseId)
         .addCriterion('productId', (r) => r.productId)
         .addCriterion('amount', (r) => r.amount)
@@ -316,7 +339,7 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
             (b, v) => (b.buyDate = v),
             (r) => r.buyDate
         )
-        .addCriterion('purchaseId', (r) => r.id)
+        .addKeyCriterion('purchaseId', (r) => r.id)
         .addCriterion('userId', (r) => r.userId)
         .addCriterion('buyDate', (r) => r.buyDate)
         .addCriterionCondition('productId', (criterion) => {
@@ -343,8 +366,27 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
                         child: (r) => r.purchaseId
                     }
                 )
+                .addValueListField(
+                    'productIds',
+                    (b) => b.productIds,
+                    (b, v) => (b.productIds = v),
+                    items,
+                    { parent: (r) => r.id, child: (r) => r.purchaseId },
+                    (r) => r.productId,
+                    [asc((r) => r.id)]
+                )
         )
         .build()
+
+    const TOTALS_BY_PRODUCT = ITEM.aggregate()
+        .groupBy('productId', (r) => r.productId)
+        .count('items')
+        .sum('amount', 'amount')
+        .sum('total', (r) => (r.price == null || r.amount == null ? null : r.price * r.amount), { scale: 2 })
+        .min('minPrice', 'price')
+        .max('maxPrice', 'price')
+        .build()
+    const GRAND_TOTAL = ITEM.aggregate().count('items').sum('amount', 'amount').build()
 
     // :: Repositories
 
@@ -417,7 +459,9 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
                 name: product.name ?? null,
                 price,
                 description: product.description ?? null,
-                image: product.image != null && product.image.length > 0 ? product.image : null
+                image: product.image != null && product.image.length > 0 ? product.image : null,
+                details: jsonCopy(product.details ?? null),
+                replacementId: product.replacement?.id ?? null
             })
             product.price = price ?? undefined
             return true
@@ -425,7 +469,7 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
         async update(newBean: Product, oldBean?: Product | null, projection?: Product | null) {
             const id = requireKey(newBean?.id, 'update of Product')
             if (projection == null) {
-                projection = { ...this.newProjection(), image: PV.bin }
+                projection = { ...this.newProjection(), image: PV.bin, details: {}, replacement: { id: PV.i64 } }
                 oldBean ??= {}
             }
             const set: Partial<ProductRow> = {}
@@ -437,6 +481,10 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
             }
             if (changed(newBean, oldBean, projection, (p) => p.image)) {
                 set.image = newBean.image != null && newBean.image.length > 0 ? newBean.image : null
+            }
+            if (changed(newBean, oldBean, projection, (p) => p.details)) set.details = jsonCopy(newBean.details ?? null)
+            if (changed(newBean, oldBean, projection, (p) => p.replacement?.id)) {
+                set.replacementId = newBean.replacement?.id ?? null
             }
             return Object.keys(set).length > 0 && products.patch(id, set)
         }
@@ -490,6 +538,12 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
         async insert(item: PurchaseItem) {
             return insertItem(item)
         }
+        async totalsByProduct(criteria: PurchaseItemCriteria) {
+            return TOTALS_BY_PRODUCT.fetch(criteria) as ProductTotals[]
+        }
+        async grandTotal(criteria: PurchaseItemCriteria) {
+            return GRAND_TOTAL.fetch(criteria)[0] as ItemsTotal
+        }
         async update(newBean: PurchaseItem, oldBean?: PurchaseItem | null, projection?: PurchaseItem | null) {
             const id = requireKey(newBean?.id, 'update of PurchaseItem')
             if (projection == null) {
@@ -539,6 +593,23 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
                 insertItem(item)
             }
             return true
+        }
+        async replaceItems(purchaseId: number, wanted: readonly PurchaseItem[]) {
+            requireKey(purchaseId, 'items of a purchase')
+            for (const item of wanted) {
+                finite(item.price)
+                requireAtLeastOne(item.amount)
+            }
+            const current = items.filter((r) => r.purchaseId === purchaseId).sort((a, b) => a.id - b.id)
+            return diffChildren(items, current, wanted, {
+                row: (item, _i, stored): PurchaseItemRow => ({
+                    id: stored?.id ?? items.nextId(),
+                    purchaseId,
+                    productId: item.product?.id ?? null,
+                    amount: item.amount ?? null,
+                    price: productPrice(item.product?.id)
+                })
+            })
         }
         async update(newBean: Purchase, oldBean?: Purchase | null, projection?: Purchase | null) {
             const id = requireKey(newBean?.id, 'update of Purchase')

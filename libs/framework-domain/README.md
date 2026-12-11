@@ -7,7 +7,12 @@ The domain contracts of the WDC persistence framework, ported from the Java modu
   and a Java server can talk to each other.
 - **Projections**: a projection is a bean whose fields that are set mark what to fetch or write. `ProjectionValues`
   supplies the marker values. `ProjectionList`/`ProjectionSet` carry 1:N children together with their criteria and
-  slice, and `ProjectionCollectionCodec` sends those on the wire.
+  slice, `ProjectionValues.filtered(bean, criteria)` (`criteriaOf`) a to-one relation's criteria, and
+  `ProjectionCollectionCodec` sends those on the wire.
+- **Shared by the backends**: `QueryAmbient`, the ambient values of a query (language, reference day…), which an
+  application augments once (`declare module 'wdc-framework-domain'`) for both `wdc-framework-sql` and
+  `wdc-framework-memory`; and `BeanKeys<B, V>`, the properties of a bean holding a `V`, which type-checks the short
+  form of their field declarations (`addI64('id', column)`).
 - **Repositories**: `ReadOnlyRepository` and `Repository` (all async), their `Abstract*` base classes, `Page`,
   `RowCap` (the row cap and the slice rules) and `Repository.changed`.
 - **Transactions**: `TransactionService` (one method per propagation: `required`, `requiresNew`, `mandatory`,
@@ -80,6 +85,13 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
   })
 }
 ```
+
+## Changelog
+
+### Unreleased
+
+Added: `ProjectionValues.filtered`/`criteriaOf` (criteria of a to-one relation), `QueryAmbient`, `BeanKeys`,
+`beanGetter`/`beanSetter`.
 
 ## License
 

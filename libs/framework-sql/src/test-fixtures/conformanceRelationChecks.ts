@@ -96,12 +96,10 @@ export function relationConformance(factory: StoreFactory): ConformanceCheck[] {
     })
 
     check('relation criteria: combined with the criteria of the root, paged', async (s, d) => {
-        const criteria = new PurchaseCriteria()
-            .withOrderBy('NEWEST_FIRST')
-            .withProjection({
-                id: PV.i64,
-                user: PV.filtered({ id: PV.i64 }, new UserCriteria().userName().eq('alice'))
-            })
+        const criteria = new PurchaseCriteria().withOrderBy('NEWEST_FIRST').withProjection({
+            id: PV.i64,
+            user: PV.filtered({ id: PV.i64 }, new UserCriteria().userName().eq('alice'))
+        })
         assert.equal(
             (await s.purchases.fetch(criteria, 0, 1)).map((p) => p.id),
             [d.purchases.third]

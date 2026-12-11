@@ -39,17 +39,7 @@ import type { JsonChildQueryBuilder } from '../json/JsonChildQueryBuilder.js'
 import { JsonQueryBuilder } from '../json/JsonQueryBuilder.js'
 import { toUtcLdt } from '../json/JsonText.js'
 import { exists, noCondition, subquery, val, type Condition, type Field, type SortField } from '../sql/Field.js'
-import {
-    deleteFrom,
-    fetchCount,
-    insertInto,
-    nextval,
-    select,
-    selectCount,
-    selectOne,
-    update,
-    type SqlExecutor
-} from '../sql/Statement.js'
+import { deleteFrom, insertInto, nextval, select, selectOne, update, type SqlExecutor } from '../sql/Statement.js'
 import {
     EN_PRODUCT,
     EN_PURCHASE,

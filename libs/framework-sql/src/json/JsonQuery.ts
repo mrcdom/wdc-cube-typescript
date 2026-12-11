@@ -35,6 +35,9 @@ export interface QueryOptions {
  * key, in a subquery that reads nothing else (`WHERE key IN (SELECT key … ORDER BY … LIMIT … OFFSET …)`); only they
  * are projected. With the slice in the where clause instead (`q.limit(…)`), the database builds the JSON of every row
  * it reads — the skipped ones included.
+ *
+ * With a slice, the where clause should only add conditions: it is applied to the subquery that picks the keys, where
+ * an `ORDER BY` or `LIMIT` of its own would come before the ones given here.
  */
 export interface FetchOptions<T> extends QueryOptions {
     /** The order of the rows (and of the slice). Break ties by the key, or the pages may overlap. */

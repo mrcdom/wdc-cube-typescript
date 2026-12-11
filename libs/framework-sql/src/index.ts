@@ -68,6 +68,7 @@ export {
     type SqlRow
 } from './sql/Statement.js'
 export { DataGuard } from './sql/DataGuard.js'
+export { diffChildren, sameValue, type ChildListSpec, type ChildListDiff } from './sql/diffChildren.js'
 
 // :: JSON projection
 export { jsonFieldEntry, type JsonDialect, type JsonFieldEntry, type JsonFieldType } from './json/JsonDialect.js'

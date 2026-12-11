@@ -136,12 +136,16 @@ Reading `ctx.ambient` in a query asked without one throws; `ctx.hasAmbient()` te
 
 ## To-one relations
 
-`addBeanField(fn, target, join, key?)` — or the long form `addBeanField(fn, get, set, childQuery, clause, key?)`:
+`addBeanField(fn, query, join, conditions?, key?)` — or the long form `addBeanField(fn, get, set, childQuery, clause,
+key?)`:
 
-- **Target.** The other side's `JsonQuery`, or its repository (class or object) exposing it as `QUERY` and, optionally,
-  `applyConditions(cq)` — the conditions of the criteria the relation carries (`cq.criteria`), which the library adds to
-  the join. The join then only states the correlation, returned (`(cq) => cq.child.ID.eq(cq.parent.UNIT_ID)`) or added
-  (`cq.where(…)`). The same short form serves `addBeanListField` and `addBeanSetField`.
+- **Query, join and conditions.** The other side's `JsonQuery`; the join states the correlation, returned
+  (`(cq) => cq.child.ID.eq(cq.parent.UNIT_ID)`) or added (`cq.where(…)`); `conditions` — typically the related
+  repository's `applyConditions(cq)` — the conditions of the criteria the relation carries (`cq.criteria`), added to
+  the join. They are written on the mapping line, never taken implicitly: **omitted, none of the related entity's
+  criteria apply** (a filtered projection then only requires a related row). Pass `null` to skip them and give a
+  `key`. The same short form serves `addBeanListField` and `addBeanSetField` (`(fn, query, join, conditions?)`; without
+  conditions a collection still takes its ordering and slice).
 - **Key only.** When the relation's projection asks nothing beyond the fields of `key` (`RelationKey`), the object is
   built from this row's columns. A null key column (any of them) reads the relation as absent (JSON `null`: the
   field is not set).
@@ -158,7 +162,7 @@ TRUE`, which PostgreSQL pulls up into an ordinary left join (a hash join for a p
 
 ```ts
 // prettier-ignore
-qb.addBeanField('unit', UnitRepositoryImpl, (cq) => cq.child.ID.eq(cq.parent.UNIT_ID), (k) => k.addI64('id', (t) => t.UNIT_ID))
+qb.addBeanField('unit', UnitRepositoryImpl.QUERY, (cq) => cq.child.ID.eq(cq.parent.UNIT_ID), UnitRepositoryImpl.applyConditions, (k) => k.addI64('id', (t) => t.UNIT_ID))
 
 // the customers of the units named "Downtown", with the unit's name
 new CustomerCriteria().withProjection({
@@ -256,10 +260,10 @@ properties) and who translates the criteria (the SQL repository, in its where cl
 | Enum | `addEnm('status', values, column)`; long: `(fn, get, set, sentinel, parser, column)` | `addEnm('status', values, column)`; long: `(name, get, set, column, sentinel)` |
 | A kind chosen at run time | `addScalar(fn, get, set, JsonValueKinds.x, sentinel, column)` | `addField(name, get, set, column, sentinel)` |
 | Value list | `addValueListField('ids', { table, value, kind, where: (cq) => cq.child.FK.eq(cq.parent.ID), orderBy: (t) => t.POS })` | `addValueListField('ids', { table, value, kind, where: { parent: (r) => r.id, child: (r) => r.fk }, orderBy: (r) => r.pos })` |
-| To-one relation | `addBeanField('user', target, (cq) => cq.child.ID.eq(cq.parent.USER_ID), (k) => k.addI64('id', (t) => t.USER_ID))` | `addBeanField('user', target, { parent: (r) => r.userId, child: (r) => r.id }, (k) => k.addI64('id', (r) => r.userId))` |
-| Collections | `addBeanListField` / `addBeanSetField('items', target, join)` | the same |
-| Relation target | a `JsonQuery`, or `{ QUERY, applyConditions? }` (a repository class or object) | a `MemoryQuery`, or `{ QUERY }` |
-| Criteria of a relation | `applyConditions(cq)` of the target (`cq.criteria`) | the target mapping's own criterion mappings |
+| To-one relation | `addBeanField('user', USER, (cq) => cq.child.ID.eq(cq.parent.USER_ID), applyUserConditions, (k) => k.addI64('id', (t) => t.USER_ID))` | `addBeanField('user', USER, { parent: (r) => r.userId, child: (r) => r.id }, USER.applyConditions, (k) => k.addI64('id', (r) => r.userId))` |
+| Collections | `addBeanListField` / `addBeanSetField('items', ITEM, join, conditions?)` | the same |
+| Relation short form | `(name, query, join, conditions?, key?)`: the related `JsonQuery` | `(name, query, join, conditions?, key?)`: the related `MemoryQuery` |
+| Criteria of a relation | explicit: `conditions` — typically the related repository's `applyConditions(cq)` (`cq.criteria`); omitted, none | explicit: `conditions` — typically the related query's `applyConditions` (its criterion mappings); omitted, none |
 | Criteria of the root | the repository's where clause (`CriterionTranslator`) | `addCriterion`, `addKeyCriterion`, `addCriterionAny`, `addCriterionCondition` |
 | Ambient values | `QueryAmbient` of `wdc-framework-domain`; `{ ambient }` per call; `ctx.ambient` in the callbacks | the same |
 | Fetch | `fetch(prj, where, { orderBy, offset, limit, key, ambient, executor })` | `fetch(criteria, prj, { offset, limit, ambient })` (order: `setOrdering`; `RowCap` applied) |
@@ -312,8 +316,8 @@ static readonly QUERY = new JsonQueryBuilder<Purchase, EnPurchase>()
     .addI64('id',      (t) => t.ID)
     .addLdt('buyDate', (t) => t.BUYDATE)
     .lazy((qb) => qb
-        .addBeanField    ('user',  UserRepositoryImpl,         (cq) => cq.child.ID.eq(cq.parent.USERID), (k) => k.addI64('id', (t) => t.USERID))
-        .addBeanListField('items', PurchaseItemRepositoryImpl, (cq) => cq.child.PURCHASEID.eq(cq.parent.ID)))
+        .addBeanField    ('user',  UserRepositoryImpl.QUERY,         (cq) => cq.child.ID.eq(cq.parent.USERID),     UserRepositoryImpl.applyConditions,         (k) => k.addI64('id', (t) => t.USERID))
+        .addBeanListField('items', PurchaseItemRepositoryImpl.QUERY, (cq) => cq.child.PURCHASEID.eq(cq.parent.ID), PurchaseItemRepositoryImpl.applyConditions))
     .build()
 ```
 
@@ -322,9 +326,9 @@ static readonly QUERY = new JsonQueryBuilder<Purchase, EnPurchase>()
   `addXxx(name, get, set, column)` stays for a property of another name or a computed one.
 - **Enums**: `addEnm(name, values, column)` — the values (`['OPEN', 'CLOSED'] as const`, `Object.values(Status)`); the
   first is the projection sentinel.
-- **Relations**: `addBeanField(name, target, join, key?)`, `addBeanListField(name, target, join)`,
-  `addBeanSetField(name, target, join)` — the target is the other side's query or its repository (`QUERY`, and on SQL
-  `applyConditions(cq)`, which the library adds to the join); the join only states the correlation.
+- **Relations**: `addBeanField(name, query, join, conditions?, key?)`, `addBeanListField(name, query, join,
+  conditions?)`, `addBeanSetField(name, query, join, conditions?)` — the other side's query, the correlation, and the
+  related entity's conditions (the repository's `applyConditions`) written on the same line: omitted, none apply.
 - **`lazy((qb) => qb.addBeanField(…).addBeanListField(…))`** registers the relations of mappings that refer to each
   other on first use. A mapping that refers to itself (directly or through another) needs its type written
   (`const PRODUCT: JsonQuery<Product, EnProduct> = …`), as any self-referring TypeScript constant.
@@ -369,8 +373,9 @@ the server's locale. With the default collation of a server, ordering and `<`/`>
 Added: fetch options (`orderBy`, `offset`/`limit` cut over the key, composite keys, `key`, `ambient`, `executor`), the
 ambient values (`QueryContext.ambient`, typed by the `QueryAmbient` of `wdc-framework-domain`, re-exported here), the
 field short forms (`addXxx(name, column)`, `addEnm(name, values, column)`) and the relation short forms
-(`addBeanField(name, target, join, key?)`, `addBeanListField`/`addBeanSetField(name, target, join)`, with a
-`RelationTarget`: a query or `{ QUERY, applyConditions? }`), `cq.child`/`cq.parent`, `addDate` (and
+(`addBeanField(name, query, join, conditions?, key?)`, `addBeanListField`/`addBeanSetField(name, query, join,
+conditions?)`, the related conditions explicit — `RelationConditions`, typically a repository's `applyConditions`),
+`cq.child`/`cq.parent`, `addDate` (and
 `RelationKey.addDate`, `JsonValueKinds.date`), `addJson`, `addValueListField(fn, spec)`, `addScalar` and
 `JsonValueKinds`, filtered to-one relations (`ProjectionValues.filtered`), `JsonQuery.aggregate(spec)` and `Measure`
 (the memory spec and result), `fetchCount` options, `Select` joins (`join`, `leftJoin`, `leftJoinLateral`), `groupBy`

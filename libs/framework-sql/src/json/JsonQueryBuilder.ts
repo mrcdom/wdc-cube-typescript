@@ -95,20 +95,16 @@ function nonEmpty<E>(collection: Iterable<E> | null | undefined): Iterable<E> | 
     return collection[Symbol.iterator]().next().done === true ? null : collection
 }
 
-/**
- * The other side of a relation, in the short form of `addBeanField`/`addBeanListField`/`addBeanSetField`: its query,
- * or a repository (class or object) exposing it as `QUERY` and, optionally, `applyConditions(cq)` — the conditions of
- * the criteria a filtered relation or a collection carries (`cq.criteria`), which the library then adds to the join.
- */
-export type RelationTarget<C, U extends Table> =
-    | JsonQuery<C, U>
-    | {
-          readonly QUERY: JsonQuery<C, U>
-          applyConditions?(cq: JsonChildQueryBuilder<never, U>): Condition | null | undefined
-      }
-
 /** The join of a relation's short form: returns the correlation (`cq.child.FK.eq(cq.parent.ID)`), or adds it. */
 export type RelationJoin<T, U> = (cq: JsonChildQueryBuilder<T, U>) => Condition | Select | void
+
+/**
+ * The related entity's conditions in a relation's short form — typically the related repository's
+ * `applyConditions(cq)`: the conditions of the criteria the relation carries (`cq.criteria`: a collection's
+ * `ProjectionList.criteria`, a `ProjectionValues.filtered` projection; `null` when it carries none), added to the join.
+ * A relation registered without them applies none of the related entity's criteria.
+ */
+export type RelationConditions<U> = (cq: JsonChildQueryBuilder<never, U>) => Condition | null | undefined
 
 interface RelationArgs<B, T extends Table> {
     readonly getter: Getter<B, unknown>
@@ -118,10 +114,13 @@ interface RelationArgs<B, T extends Table> {
     readonly key?: (key: RelationKey<T>) => void
 }
 
-/** The parts of a relation registration, in the long form or the short one. */
+/**
+ * The parts of a relation registration: the long form `(getter, setter, query, clause, key?)` or the short one
+ * `(query, join, conditions?, key?)`, which reads and writes the bean property `fn`.
+ */
 function relationArgs<B, T extends Table>(fn: string, args: readonly unknown[]): RelationArgs<B, T> {
     const first = args[0]
-    if (typeof first === 'function' && !('QUERY' in first)) {
+    if (typeof first === 'function') {
         return {
             getter: first as Getter<B, unknown>,
             setter: args[1] as Setter<B, unknown>,
@@ -130,20 +129,20 @@ function relationArgs<B, T extends Table>(fn: string, args: readonly unknown[]):
             key: args[4] as ((key: RelationKey<T>) => void) | undefined
         }
     }
-    const target = first as RelationTarget<unknown, Table>
-    const repository = 'QUERY' in target ? target : null
-    const query = repository?.QUERY ?? (target as JsonQuery<unknown, Table>)
     const join = args[1] as RelationJoin<T, Table>
+    const conditions = args[2] as RelationConditions<Table> | null | undefined
     return {
         getter: beanGetter<B, unknown>(fn),
         setter: beanSetter<B, unknown>(fn),
-        query,
+        query: first as JsonQuery<unknown, Table>,
         clause: (cq) => {
             const condition = join(cq)
-            const conditions = repository?.applyConditions?.(cq as JsonChildQueryBuilder<never, Table>)
-            cq.where(condition instanceof Condition ? condition : null, conditions)
+            cq.where(
+                condition instanceof Condition ? condition : null,
+                conditions?.(cq as JsonChildQueryBuilder<never, Table>)
+            )
         },
-        key: args[2] as ((key: RelationKey<T>) => void) | undefined
+        key: args[3] as ((key: RelationKey<T>) => void) | undefined
     }
 }
 
@@ -688,9 +687,10 @@ export class JsonQueryBuilder<B, T extends Table> {
     /**
      * Registers a `Set<ChildBean>` field loaded via correlated subselect.
      *
-     * Short form: `addBeanSetField('tags', TagRepositoryImpl, (cq) => cq.child.OWNER_ID.eq(cq.parent.ID))` — the bean
-     * property of the same name, the target's `QUERY` and its `applyConditions(cq)` (see {@link RelationTarget}); the
-     * join only states the correlation.
+     * Short form: `addBeanSetField('tags', TagRepositoryImpl.QUERY, (cq) => cq.child.OWNER_ID.eq(cq.parent.ID),
+     * TagRepositoryImpl.applyConditions)` — the bean property of the same name; the join states the correlation, and
+     * the optional `conditions` (see {@link RelationConditions}) the related entity's criteria — omitted, none apply
+     * (the collection's ordering and slice still do).
      *
      * @param fn               JSON name of the field
      * @param getter           getter of the set on the parent bean
@@ -700,8 +700,9 @@ export class JsonQueryBuilder<B, T extends Table> {
      */
     addBeanSetField<C, U extends Table>(
         fn: BeanKeys<B, Set<NoInfer<C>>>,
-        target: RelationTarget<C, U>,
-        join: RelationJoin<T, U>
+        query: JsonQuery<C, U>,
+        join: RelationJoin<T, U>,
+        conditions?: RelationConditions<U> | null
     ): this
     addBeanSetField<C, U extends Table>(
         fn: string,
@@ -721,8 +722,9 @@ export class JsonQueryBuilder<B, T extends Table> {
     /** Registers a `ChildBean[]` field loaded via correlated subselect (short form as {@link addBeanSetField}). */
     addBeanListField<C, U extends Table>(
         fn: BeanKeys<B, NoInfer<C>[]>,
-        target: RelationTarget<C, U>,
-        join: RelationJoin<T, U>
+        query: JsonQuery<C, U>,
+        join: RelationJoin<T, U>,
+        conditions?: RelationConditions<U> | null
     ): this
     addBeanListField<C, U extends Table>(
         fn: string,
@@ -782,16 +784,18 @@ export class JsonQueryBuilder<B, T extends Table> {
      * <b>The names declared in the key are those of the child's JSON</b>, not those of this table: that is how the
      * reading on the other side recognizes the object that comes out of here.
      *
-     * <b>Short form:</b> `addBeanField('user', UserRepositoryImpl, (cq) => cq.child.ID.eq(cq.parent.USERID), (k) =>
-     * k.addI64('id', (t) => t.USERID))` — the bean property of the same name, and the target's `QUERY` and
-     * `applyConditions(cq)` (see {@link RelationTarget}): the join only states the correlation.
+     * <b>Short form:</b> `addBeanField('user', UserRepositoryImpl.QUERY, (cq) => cq.child.ID.eq(cq.parent.USERID),
+     * UserRepositoryImpl.applyConditions, (k) => k.addI64('id', (t) => t.USERID))` — the bean property of the same
+     * name; the join states the correlation, and the optional `conditions` (see {@link RelationConditions}) the related
+     * entity's criteria — omitted, none apply (a filtered projection then only asks for a related row).
      *
      * @param key declares the child-field → this-table-column mapping; omitted disables the shortcut
      */
     addBeanField<C, U extends Table>(
         fn: BeanKeys<B, NoInfer<C>>,
-        target: RelationTarget<C, U>,
+        query: JsonQuery<C, U>,
         join: RelationJoin<T, U>,
+        conditions?: RelationConditions<U> | null,
         key?: (key: RelationKey<T>) => void
     ): this
     addBeanField<C, U extends Table>(

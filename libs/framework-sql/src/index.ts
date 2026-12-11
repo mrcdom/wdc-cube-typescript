@@ -90,7 +90,7 @@ export {
     type Getter,
     type Setter,
     type ValueListSpec,
-    type RelationTarget,
+    type RelationConditions,
     type RelationJoin
 } from './json/JsonQueryBuilder.js'
 export {

@@ -67,6 +67,18 @@ export type MemoryJoin<P, R> =
     | { readonly parent: (row: Readonly<P>) => unknown; readonly child: (row: Readonly<R>) => unknown }
 
 /**
+ * The related entity's conditions in a relation — the counterpart of the SQL `applyConditions(cq)`: the row condition
+ * of the criteria the relation carries (a collection's `ProjectionList.criteria`, a `ProjectionValues.filtered`
+ * projection; `null` when it carries none), or `null`/`undefined` when they filter nothing. A query gives its own
+ * criterion mappings as {@link MemoryQuery.applyConditions}. A relation registered without them applies none of the
+ * related entity's criteria.
+ */
+export type MemoryRelationConditions<CR> = (
+    criteria: unknown,
+    ctx: MemoryQueryContext
+) => RowCondition<CR> | null | undefined
+
+/**
  * How a row of the criteria's entity is tested by one criterion: a condition, or `null` when the field is not set.
  * Receives the query's context.
  */
@@ -565,10 +577,15 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
      * unset).
      *
      * - **Criteria.** A projection marked with `ProjectionValues.filtered(bean, criteria)` (`criteriaOf`) carries the
-     *   related entity's criteria: the query then returns only the rows whose related row matches them (with the
-     *   child query's conditions — the SQL `EXISTS`), and the child bean is that row's. A filtered relation in the
+     *   related entity's criteria: the query then returns only the rows that have a related row matching them
+     *   (through `conditions` — the SQL `EXISTS`), and the child bean is that row's. A filtered relation in the
      *   child's own projection filters the child rows the same way.
      *
+     * Short form: `addBeanField('user', USER, { parent: (r) => r.userId, child: (r) => r.id }, USER.applyConditions,
+     * (k) => k.addI64('id', (r) => r.userId))` — the bean property of the same name.
+     *
+     * @param conditions - the related entity's conditions ({@link MemoryRelationConditions}); omitted, none of its
+     *        criteria are applied
      * @param key - declares which columns of this row hold the child's key. A projection of the child that asks for
      *        nothing beyond them (and carries no criteria) is built from this row, without the lookup. A row with a
      *        null key column (any of them, as a composite foreign key with a null column is not enforced) has no child
@@ -577,8 +594,9 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
      */
     addBeanField<CB extends object, CR extends object>(
         name: BeanKeys<Bean, NoInfer<CB>>,
-        target: MemoryRelationTarget<CB, CR>,
+        query: MemoryQuery<CB, CR>,
         join: MemoryJoin<Row, NoInfer<CR>>,
+        conditions?: MemoryRelationConditions<NoInfer<CR>> | null,
         key?: (key: MemoryRelationKey<Row>) => void
     ): this
     addBeanField<CB extends object, CR extends object>(
@@ -587,6 +605,7 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
         set: BeanSetter<Bean, CB>,
         childQuery: MemoryQuery<CB, CR>,
         join: MemoryJoin<Row, CR>,
+        conditions?: MemoryRelationConditions<CR> | null,
         key?: (key: MemoryRelationKey<Row>) => void
     ): this
     addBeanField(name: string, ...args: unknown[]): this {
@@ -595,6 +614,7 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
         const set = r.set as BeanSetter<Bean, object>
         const childQuery = r.query
         const join = r.join
+        const conditions = r.conditions
         const key = r.key
         let keyEntries: { name: string; read: (row: Readonly<Row>) => unknown }[] = []
         if (key) {
@@ -640,7 +660,7 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
             MemoryQueryContext.memo(entry, childProjection, () => {
                 const criteria = criteriaOf(childProjection)
                 return MemoryCriterionTranslator.and([
-                    criteria === undefined ? null : childQuery.condition(criteria),
+                    criteria === undefined ? null : relatedCondition(conditions, criteria),
                     childQuery.projectionCondition(childProjection)
                 ])
             })
@@ -656,24 +676,29 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
     }
 
     /**
-     * A 1:N relation as an array: the child rows `join` relates to this row, filtered by the criteria the projected
-     * collection carries (`ProjectionList.criteria`), ordered by the child mapping's ordering for that criteria, and
-     * cut by the collection's slice (`limit`/`offset`). An empty projected collection asks for nothing.
+     * A 1:N relation as an array: the child rows `join` relates to this row, filtered by `conditions` for the criteria
+     * the projected collection carries (`ProjectionList.criteria`), ordered by the child mapping's ordering for that
+     * criteria, and cut by the collection's slice (`limit`/`offset`). An empty projected collection asks for nothing.
      *
-     * Short form: `addBeanListField('items', ItemRepository, { parent: (r) => r.id, child: (r) => r.purchaseId })` —
-     * the bean property of the same name and the target's `QUERY` (see {@link MemoryRelationTarget}).
+     * Short form: `addBeanListField('items', ITEM, { parent: (r) => r.id, child: (r) => r.purchaseId },
+     * ITEM.applyConditions)` — the bean property of the same name.
+     *
+     * @param conditions - the related entity's conditions ({@link MemoryRelationConditions}); omitted, none of its
+     *        criteria are applied (the ordering and the slice still are)
      */
     addBeanListField<CB extends object, CR extends object>(
         name: BeanKeys<Bean, NoInfer<CB>[]>,
-        target: MemoryRelationTarget<CB, CR>,
-        join: MemoryJoin<Row, NoInfer<CR>>
+        query: MemoryQuery<CB, CR>,
+        join: MemoryJoin<Row, NoInfer<CR>>,
+        conditions?: MemoryRelationConditions<NoInfer<CR>> | null
     ): this
     addBeanListField<CB extends object, CR extends object>(
         name: string,
         get: BeanGetter<Bean, Iterable<CB>>,
         set: BeanSetter<Bean, CB[]>,
         childQuery: MemoryQuery<CB, CR>,
-        join: MemoryJoin<Row, CR>
+        join: MemoryJoin<Row, CR>,
+        conditions?: MemoryRelationConditions<CR> | null
     ): this
     addBeanListField(name: string, ...args: unknown[]): this {
         const r = relationArgs<Bean, Row>(name, args)
@@ -683,22 +708,25 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
             r.get as BeanGetter<Bean, Iterable<object>>,
             (bean, items) => set(bean, items),
             r.query,
-            r.join
+            r.join,
+            r.conditions
         )
     }
 
     /** A 1:N relation as a `Set` — see {@link MemoryQueryBuilder.addBeanListField}. */
     addBeanSetField<CB extends object, CR extends object>(
         name: BeanKeys<Bean, Set<NoInfer<CB>>>,
-        target: MemoryRelationTarget<CB, CR>,
-        join: MemoryJoin<Row, NoInfer<CR>>
+        query: MemoryQuery<CB, CR>,
+        join: MemoryJoin<Row, NoInfer<CR>>,
+        conditions?: MemoryRelationConditions<NoInfer<CR>> | null
     ): this
     addBeanSetField<CB extends object, CR extends object>(
         name: string,
         get: BeanGetter<Bean, Iterable<CB>>,
         set: BeanSetter<Bean, Set<CB>>,
         childQuery: MemoryQuery<CB, CR>,
-        join: MemoryJoin<Row, CR>
+        join: MemoryJoin<Row, CR>,
+        conditions?: MemoryRelationConditions<CR> | null
     ): this
     addBeanSetField(name: string, ...args: unknown[]): this {
         const r = relationArgs<Bean, Row>(name, args)
@@ -708,7 +736,8 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
             r.get as BeanGetter<Bean, Iterable<object>>,
             (bean, items) => set(bean, new Set(items)),
             r.query,
-            r.join
+            r.join,
+            r.conditions
         )
     }
 
@@ -717,7 +746,8 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
         get: BeanGetter<Bean, Iterable<CB>>,
         set: (bean: Bean, items: CB[]) => void,
         childQuery: MemoryQuery<CB, CR>,
-        join: MemoryJoin<Row, CR>
+        join: MemoryJoin<Row, CR>,
+        conditions: MemoryRelationConditions<CR> | null | undefined
     ): this {
         const related = relate(() => childQuery.source(), join)
         const entry: FieldEntry<Bean, Row> = {
@@ -733,7 +763,7 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
                 const criteria = hasCriteria(collection) ? collection.criteria : null
                 const { condition, comparator } = MemoryQueryContext.memo(entry, collection, () => ({
                     condition: MemoryCriterionTranslator.and([
-                        childQuery.condition(criteria),
+                        relatedCondition(conditions, criteria),
                         childQuery.projectionCondition(childProjection)
                     ]),
                     comparator: childQuery.hasOrdering()
@@ -765,43 +795,38 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
     }
 }
 
-/**
- * The other side of a relation, in the short form of `addBeanField`/`addBeanListField`/`addBeanSetField`: its query,
- * or a repository (class or object) exposing it as `QUERY` — as the SQL `RelationTarget`. The criteria a filtered
- * relation or a collection carries are applied by the target query's own criterion mappings (SQL needs the
- * repository's `applyConditions` for that).
- */
-export type MemoryRelationTarget<CB extends object, CR extends object> =
-    MemoryQuery<CB, CR> | { readonly QUERY: MemoryQuery<CB, CR> }
-
 interface RelationArgs<Bean, Row> {
     readonly get: BeanGetter<Bean, unknown>
     readonly set: BeanSetter<Bean, unknown>
     readonly query: MemoryQuery<object, object>
     readonly join: MemoryJoin<Row, object>
+    readonly conditions: MemoryRelationConditions<object> | null | undefined
     readonly key?: (key: MemoryRelationKey<Row>) => void
 }
 
-/** The parts of a relation registration, in the long form or the short one. */
+/**
+ * The parts of a relation registration: the long form `(get, set, query, join, conditions?, key?)` or the short one
+ * `(query, join, conditions?, key?)`, which reads and writes the bean property `name`.
+ */
 function relationArgs<Bean, Row>(name: string, args: readonly unknown[]): RelationArgs<Bean, Row> {
-    const first = args[0]
-    if (typeof first === 'function' && !('QUERY' in first)) {
-        return {
-            get: first as BeanGetter<Bean, unknown>,
-            set: args[1] as BeanSetter<Bean, unknown>,
-            query: args[2] as MemoryQuery<object, object>,
-            join: args[3] as MemoryJoin<Row, object>,
-            key: args[4] as ((key: MemoryRelationKey<Row>) => void) | undefined
-        }
-    }
-    const target = first as MemoryRelationTarget<object, object>
+    const long = typeof args[0] === 'function'
+    const rest = long ? args.slice(2) : args
     return {
-        get: beanGetter<Bean, unknown>(name),
-        set: beanSetter<Bean, unknown>(name),
-        query: 'QUERY' in target ? target.QUERY : target,
-        join: args[1] as MemoryJoin<Row, object>,
-        key: args[2] as ((key: MemoryRelationKey<Row>) => void) | undefined
+        get: long ? (args[0] as BeanGetter<Bean, unknown>) : beanGetter<Bean, unknown>(name),
+        set: long ? (args[1] as BeanSetter<Bean, unknown>) : beanSetter<Bean, unknown>(name),
+        query: rest[0] as MemoryQuery<object, object>,
+        join: rest[1] as MemoryJoin<Row, object>,
+        conditions: rest[2] as MemoryRelationConditions<object> | null | undefined,
+        key: rest[3] as ((key: MemoryRelationKey<Row>) => void) | undefined
     }
+}
+
+/** The related entity's condition for `criteria`: none without `conditions`. */
+function relatedCondition<CR>(
+    conditions: MemoryRelationConditions<CR> | null | undefined,
+    criteria: unknown
+): RowCondition<CR> | null {
+    return conditions == null ? null : (conditions(criteria, MemoryQueryContext.running()) ?? null)
 }
 
 /** The getter, setter and column of a field: the short form `(column)` reads and writes the property `name`. */

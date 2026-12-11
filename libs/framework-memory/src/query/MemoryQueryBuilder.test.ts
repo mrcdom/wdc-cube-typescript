@@ -101,7 +101,8 @@ function fixture() {
                 (b) => b.tags,
                 (b, v) => (b.tags = v),
                 TAG,
-                (note, tag) => tag.noteId === note.id
+                (note, tag) => tag.noteId === note.id,
+                TAG.applyConditions
             )
             qb.addBeanField(
                 'owner',
@@ -109,6 +110,7 @@ function fixture() {
                 (b, v) => (b.owner = v),
                 TAG,
                 (note, tag) => tag.id === note.ownerId,
+                TAG.applyConditions,
                 (key) => key.addI64('id', (r) => r.ownerId)
             )
         })
@@ -139,6 +141,26 @@ describe('MemoryQueryBuilder', () => {
         const [note] = NOTE.fetch(new IdCriteria().id.eq(1), { id: PV.i64, tags })
         expect(note.tags).toBeInstanceOf(Set)
         expect([...note.tags!]).toEqual([{ label: 'c' }])
+    })
+
+    it('a relation without conditions applies none of the related criteria (ordering and slice still apply)', () => {
+        const { notes, TAG } = fixture()
+        // prettier-ignore
+        const N = new MemoryQueryBuilder<Note, NoteRow>()
+            .setTable(notes)
+            .addI64('id', (r) => r.id)
+            .addBeanSetField('tags',  TAG, { parent: (r) => r.id,      child: (r) => r.noteId })
+            .addBeanField   ('owner', TAG, { parent: (r) => r.ownerId, child: (r) => r.id })
+            .build()
+        const criteria = new IdCriteria()
+        criteria.id.ne(10)
+        const [note] = N.fetch(null, {
+            id: PV.i64,
+            tags: new ProjectionSet<Tag>({ label: PV.str }, criteria).withLimit(2),
+            owner: PV.filtered({ label: PV.str }, criteria)
+        })
+        expect([...note.tags!]).toEqual([{ label: 'a' }, { label: 'b' }])
+        expect(note.owner).toEqual({ label: 'b' })
     })
 
     it('a 1:1 relation by key shortcut builds the child, none with a null key; beyond it, looks it up', () => {
@@ -205,7 +227,8 @@ describe('MemoryQueryBuilder', () => {
                 {
                     parent: (r) => r.id,
                     child: (r) => r.noteId
-                }
+                },
+                TAG.applyConditions
             )
             .build()
         const prj: Note = { id: PV.i64, tags: new ProjectionSet<Tag>({ label: PV.str }) }
@@ -243,8 +266,6 @@ describe('MemoryQueryBuilder short forms', () => {
         { id: 1, title: 'a', status: 'DONE', meta: { pages: 3 }, parentId: null },
         { id: 2, title: 'b', status: 'DRAFT', meta: null, parentId: 1 }
     ])
-    const Docs: { readonly QUERY: MemoryQuery<Doc, DocRow> } = { QUERY: null as unknown as MemoryQuery<Doc, DocRow> }
-
     // prettier-ignore
     const DOC: MemoryQuery<Doc, DocRow> = new MemoryQueryBuilder<Doc, DocRow>()
         .setTable(docs)
@@ -255,12 +276,11 @@ describe('MemoryQueryBuilder short forms', () => {
         .addJson('meta',   (r) => r.meta)
         .addValueListField('tagIds', { table: docs, value: (r) => r.id, where: { parent: (r) => r.id, child: (r) => r.parentId } })
         .lazy((qb) => qb
-            .addBeanField    ('parent',   Docs, { parent: (r) => r.parentId, child: (r) => r.id }, (k) => k.addI64('id', (r) => r.parentId))
-            .addBeanListField('children', DOC,  { parent: (r) => r.id, child: (r) => r.parentId }))
+            .addBeanField    ('parent',   DOC, { parent: (r) => r.parentId, child: (r) => r.id }, DOC.applyConditions, (k) => k.addI64('id', (r) => r.parentId))
+            .addBeanListField('children', DOC, { parent: (r) => r.id,       child: (r) => r.parentId }))
         .build()
-    ;(Docs as { QUERY: MemoryQuery<Doc, DocRow> }).QUERY = DOC
 
-    it('read and write the bean property of the same name; relations take a query or a repository', () => {
+    it('read and write the bean property of the same name; relations take the related query, and its conditions when given', () => {
         expect(DOC.newProjectionBean()).toEqual({ id: PV.i64, title: PV.str, status: 'DRAFT', meta: {} })
         const found = DOC.fetch(null, {
             id: PV.i64,

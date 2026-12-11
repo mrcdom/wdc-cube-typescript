@@ -404,13 +404,33 @@ describe('JsonQueryBuilder short forms', () => {
             .setTableFactory((alias) => EN_CUSTOMER.as(alias))
             .addI64('id',     (t) => t.ID)
             .addEnm('status', ['OPEN', 'CLOSED'], (t) => t.NAME)
-            .addBeanField('customer', CUSTOMERS, (cq) => cq.child.ID.eq(cq.parent.ID), (k) => k.addI64('id', (t) => t.ID))
+            .addBeanField('customer', CUSTOMERS, (cq) => cq.child.ID.eq(cq.parent.ID), null, (k) => k.addI64('id', (t) => t.ID))
             .build()
         expect(TICKETS.newProjectionBean()).toEqual(Object.assign(new Ticket(), { id: 0, status: 'OPEN' }))
         expect(TICKETS.fromJson({ id: 3, status: 'CLOSED', customer: { id: 3 } })).toEqual(
             Object.assign(new Ticket(), { id: 3, status: 'CLOSED', customer: Object.assign(new Customer(), { id: 3 }) })
         )
         expect(TICKETS.fromJson({ status: 'LOST' })).toEqual(new Ticket())
+    })
+
+    it('a relation without conditions applies none of the related criteria', async () => {
+        // prettier-ignore
+        const PLAIN = new JsonQueryBuilder<Customer, EnCustomer>()
+            .setAlias('c')
+            .setBeanFactory(() => new Customer())
+            .setTableFactory((alias) => EN_CUSTOMER.as(alias))
+            .addI64('id', (t) => t.ID)
+            .addBeanField('unit', UNITS, (cq) => cq.child.ID.eq(cq.parent.UNIT_ID))
+            .build()
+        const downtown = (): Customer => ({
+            id: PV.i64,
+            unit: PV.filtered({ id: PV.i64 }, new UnitCriteria().name().eq('Downtown'))
+        })
+        const options = { executor, orderBy: (t: EnCustomer) => [t.ID.asc()] }
+        // only a related row is required: every customer whose unit exists
+        expect((await PLAIN.fetch(downtown(), noWhere, options)).map((c) => c.id)).toEqual([1, 2, 3])
+        // with the unit's conditions (CUSTOMERS passes applyUnitConditions), only Downtown's
+        expect((await customers(downtown())).map((c) => c.id)).toEqual([1, 2])
     })
 
     it('type-check the property against the kind of the field', () => {

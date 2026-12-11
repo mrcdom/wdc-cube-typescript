@@ -173,6 +173,13 @@ export class MemoryQuery<Bean extends object, Row extends object> {
     }
 
     /**
+     * This query's criterion mappings as the `conditions` of a relation to it — bound, to be passed as it is:
+     * `addBeanListField('items', ITEM, { parent: (r) => r.id, child: (r) => r.purchaseId }, ITEM.applyConditions)`.
+     * The counterpart of a SQL repository's `applyConditions(cq)`.
+     */
+    readonly applyConditions = (criteria: unknown): RowCondition<Row> | null => this.condition(criteria)
+
+    /**
      * What a projection requires of a row: for each relation projected with criteria (`ProjectionValues.filtered`), a
      * related row that matches them. `null` when the projection filters nothing.
      */

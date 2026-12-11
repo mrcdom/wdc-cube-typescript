@@ -446,8 +446,8 @@ export class PurchaseRepositoryImpl extends AbstractRepository<Purchase, Purchas
         .addI64('id',      (t) => t.ID)
         .addLdt('buyDate', (t) => t.BUYDATE)
         .lazy((qb) => qb
-            .addBeanField    ('user',  UserRepositoryImpl,         (cq) => cq.child.ID.eq(cq.parent.USERID), (k) => k.addI64('id', (t) => t.USERID))
-            .addBeanListField('items', PurchaseItemRepositoryImpl, (cq) => cq.child.PURCHASEID.eq(cq.parent.ID)))
+            .addBeanField    ('user',  UserRepositoryImpl.QUERY,         (cq) => cq.child.ID.eq(cq.parent.USERID),     UserRepositoryImpl.applyConditions,         (k) => k.addI64('id', (t) => t.USERID))
+            .addBeanListField('items', PurchaseItemRepositoryImpl.QUERY, (cq) => cq.child.PURCHASEID.eq(cq.parent.ID), PurchaseItemRepositoryImpl.applyConditions))
         .build()
 
     /**
@@ -639,8 +639,8 @@ export class PurchaseItemRepositoryImpl extends AbstractRepository<PurchaseItem,
         .addI32('amount', (t) => t.AMOUNT)
         .addF64('price',  (t) => t.PRICE)
         .lazy((qb) => qb
-            .addBeanField('purchase', PurchaseRepositoryImpl, (cq) => cq.child.ID.eq(cq.parent.PURCHASEID), (k) => k.addI64('id', (t) => t.PURCHASEID))
-            .addBeanField('product',  ProductRepositoryImpl,  (cq) => cq.child.ID.eq(cq.parent.PRODUCTID),  (k) => k.addI64('id', (t) => t.PRODUCTID)))
+            .addBeanField('purchase', PurchaseRepositoryImpl.QUERY, (cq) => cq.child.ID.eq(cq.parent.PURCHASEID), PurchaseRepositoryImpl.applyConditions, (k) => k.addI64('id', (t) => t.PURCHASEID))
+            .addBeanField('product',  ProductRepositoryImpl.QUERY,  (cq) => cq.child.ID.eq(cq.parent.PRODUCTID),  ProductRepositoryImpl.applyConditions,  (k) => k.addI64('id', (t) => t.PRODUCTID)))
         .build()
 
     /** An item's purchase does not bring the purchase's items: the way back of the way there. */

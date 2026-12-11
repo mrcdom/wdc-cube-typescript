@@ -14,7 +14,7 @@ export {
     type MemoryChange,
     type ChangeTracker
 } from './table/MemoryTable.js'
-export { diffChildren, type ChildDiff, type DiffChildrenOptions } from './table/diffChildren.js'
+export { diffChildren, type ChildListDiff, type ChildListSpec } from './table/diffChildren.js'
 
 // :: Queries
 export {
@@ -31,17 +31,25 @@ export {
     type RowSource,
     type SourceOf,
     type MemoryJoin,
+    type MemoryValueListSpec,
     type MemoryOrdering,
     type CriterionCondition
 } from './query/MemoryQueryBuilder.js'
-export { MemoryQuery } from './query/MemoryQuery.js'
+export { MemoryQuery, type MemoryFetchOptions, type MemoryCountOptions } from './query/MemoryQuery.js'
 export { MemoryRelationKey, type RowColumn } from './query/MemoryRelationKey.js'
-export { MemoryQueryContext } from './query/MemoryQueryContext.js'
+export { MemoryQueryContext, type MemoryQueryOptions } from './query/MemoryQueryContext.js'
+export type { ValueKindName } from './query/ValueKind.js'
+export type { QueryAmbient } from 'wdc-framework-domain'
 export {
-    MemoryAggregateBuilder,
-    MemoryAggregate,
-    type AggregateSource,
-    type SumOptions
+    Measure,
+    type AggregateFunction,
+    type AggregateOrder,
+    type AggregateRow,
+    type AggregateValue,
+    type GroupKey,
+    type MeasureExpression,
+    type MeasureOptions,
+    type MemoryAggregateSpec
 } from './query/MemoryAggregate.js'
 
 // :: Transactions

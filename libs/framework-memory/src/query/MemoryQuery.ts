@@ -10,11 +10,11 @@ import { RowCap } from 'wdc-framework-domain'
 import type { Criteria, Criterion } from 'wdc-framework-domain'
 
 import { valueKey } from '../util/values.js'
-import { MemoryAggregateBuilder } from './MemoryAggregate.js'
+import { runAggregate, type AggregateRow, type MemoryAggregateSpec } from './MemoryAggregate.js'
 import { MemoryCriterionTranslator, type RowCondition, type ValueConverter } from './MemoryCriterionTranslator.js'
 import { MemoryOrder, type SortKey } from './MemoryOrder.js'
 import type { MemoryQueryBuilder, RowSource } from './MemoryQueryBuilder.js'
-import { MemoryQueryContext, resolveSource } from './MemoryQueryContext.js'
+import { ambientOf, MemoryQueryContext, resolveSource, type MemoryQueryOptions } from './MemoryQueryContext.js'
 
 /** `true` when `criteria` looks like a `Criteria` (has `criterions()`). */
 function isCriteria(criteria: unknown): criteria is Criteria {
@@ -45,43 +45,41 @@ function boundingValues(
 }
 
 /**
+ * The slice of a fetch, and its ambient values — the counterpart of the SQL `FetchOptions` (the order is the mapping's
+ * ordering of the criteria; the slice follows the {@link RowCap} rules).
+ */
+export interface MemoryFetchOptions extends MemoryQueryOptions {
+    readonly offset?: number | null
+    /** `0`/absent: no limit, but at most {@link RowCap} rows. */
+    readonly limit?: number | null
+}
+
+/** The options of a count — the counterpart of the SQL `CountOptions`. */
+export interface MemoryCountOptions<Bean> extends MemoryQueryOptions {
+    /** A projection whose filtered relations (`ProjectionValues.filtered`) restrict the rows, as the fetch does. */
+    readonly projection?: Bean | null
+}
+
+/**
  * A built query over memory rows: projection, criteria, ordering, slices and the row cap — see
  * {@link MemoryQueryBuilder}. Every method is synchronous: memory needs no waiting; repositories wrap the results in
  * their promises.
  *
+ * Every method that starts a query takes, last, its options (`{ ambient }`: the values the mapping's callbacks read
+ * as `ctx.ambient`). Called without them inside another query (a relation, a criterion condition), it runs with the
+ * ambient of that query.
+ *
  * Results are **copies**: a caller that changes a fetched bean changes nothing stored.
  */
-export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown> {
-    readonly #builder: MemoryQueryBuilder<Bean, Row, Ctx>
-    readonly #context: Ctx | typeof MemoryQueryContext.INHERIT
+export class MemoryQuery<Bean extends object, Row extends object> {
+    readonly #builder: MemoryQueryBuilder<Bean, Row>
 
     /** @internal Built by {@link MemoryQueryBuilder.build}. */
-    constructor(
-        builder: MemoryQueryBuilder<Bean, Row, Ctx>,
-        context: Ctx | typeof MemoryQueryContext.INHERIT = MemoryQueryContext.INHERIT
-    ) {
+    constructor(builder: MemoryQueryBuilder<Bean, Row>) {
         this.#builder = builder
-        this.#context = context
     }
 
-    /**
-     * The same query run with `context`: what its column getters, row source, criterion conditions and ordering
-     * receive as their last argument — and so do the queries of its relations. A query without a context runs with
-     * the one of the query that reached it (or `undefined`).
-     *
-     * ```ts
-     * const found = CustomerRepositoryImpl.QUERY.withContext({ db, locale: 'pt-BR', day }).fetch(criteria, projection)
-     * ```
-     */
-    withContext(context: Ctx): MemoryQuery<Bean, Row, Ctx> {
-        return new MemoryQuery(this.#builder, context)
-    }
-
-    #run<T>(work: () => T): T {
-        return MemoryQueryContext.run(this.#context, work)
-    }
-
-    #init(): MemoryQueryBuilder<Bean, Row, Ctx> {
+    #init(): MemoryQueryBuilder<Bean, Row> {
         const builder = this.#builder
         if (!builder.initialized) {
             builder.initialized = true
@@ -91,12 +89,12 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
     }
 
     /** The row source (of the running context, when it is a function of the context). */
-    source(): RowSource<Row> {
+    source(options?: MemoryQueryOptions): RowSource<Row> {
         const source = this.#builder.source
         if (source == null) {
             throw new Error('MemoryQueryBuilder: setTable(...) was not configured')
         }
-        return this.#run(() => resolveSource(source))
+        return MemoryQueryContext.run(ambientOf(options), () => resolveSource(source))
     }
 
     /** A new, empty bean. */
@@ -119,10 +117,10 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
     }
 
     /** The sort keys for the criteria (`[]` when there is no ordering or it does not recognize the criteria). */
-    orderingOf(criteria: unknown): readonly SortKey<Row>[] {
+    orderingOf(criteria: unknown, options?: MemoryQueryOptions): readonly SortKey<Row>[] {
         const ordering = this.#builder.ordering
         if (ordering == null) return []
-        return this.#run(() => ordering(criteria, MemoryQueryContext.current<Ctx>()) ?? [])
+        return MemoryQueryContext.run(ambientOf(options), () => ordering(criteria, MemoryQueryContext.running()) ?? [])
     }
 
     /** Whether `projection` asks for any field beyond `names`. */
@@ -139,13 +137,13 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
         this.#init().fields.get(name)?.assign?.(bean, value)
     }
 
-    /** @internal The column of the scalar field `name`, read in the running context (the aggregates). */
-    fieldColumn(name: string): (row: Readonly<Row>) => unknown {
-        const column = this.#init().fields.get(name)?.column
-        if (column == null) {
+    /** @internal The scalar field `name`: its column, read in the running context, and its kind (the aggregates). */
+    scalarField(name: string): { readonly column: (row: Readonly<Row>) => unknown; readonly decimal: boolean } {
+        const field = this.#init().fields.get(name)
+        if (field?.column == null) {
             throw new Error(`MemoryQuery: '${name}' is not a scalar field of the mapping`)
         }
-        return column
+        return { column: field.column, decimal: field.decimal === true }
     }
 
     /**
@@ -153,13 +151,13 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
      *
      * @throws Error if a set criterion has no mapping — ignoring it would answer the whole table as filtered
      */
-    condition(criteria: unknown): RowCondition<Row> | null {
+    condition(criteria: unknown, options?: MemoryQueryOptions): RowCondition<Row> | null {
         if (!isCriteria(criteria)) {
             return null
         }
-        return this.#run(() => {
+        return MemoryQueryContext.run(ambientOf(options), () => {
             const mappings = this.#init().criterions
-            const context = MemoryQueryContext.current<Ctx>()
+            const ctx = MemoryQueryContext.running()
             const conditions: (RowCondition<Row> | null)[] = []
             for (const criterion of criteria.criterions()) {
                 if (criterion == null || !criterion.isSet()) continue
@@ -167,7 +165,7 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
                 if (mapping == null) {
                     throw new Error(`MemoryQuery: criterion '${criterion.name()}' has no mapping`)
                 }
-                conditions.push(mapping(criterion, context))
+                conditions.push(mapping(criterion, ctx))
             }
             conditions.push(MemoryCriterionTranslator.anyOf(criteria.anyOf(), (group) => this.condition(group)))
             return MemoryCriterionTranslator.and(conditions)
@@ -178,9 +176,9 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
      * What a projection requires of a row: for each relation projected with criteria (`ProjectionValues.filtered`), a
      * related row that matches them. `null` when the projection filters nothing.
      */
-    projectionCondition(projection: Bean | null | undefined): RowCondition<Row> | null {
+    projectionCondition(projection: Bean | null | undefined, options?: MemoryQueryOptions): RowCondition<Row> | null {
         if (projection == null) return null
-        return this.#run(() =>
+        return MemoryQueryContext.run(ambientOf(options), () =>
             MemoryQueryContext.memo(this.#builder, projection, () => {
                 const conditions: (RowCondition<Row> | null)[] = []
                 for (const field of this.#init().fields.values()) {
@@ -192,8 +190,8 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
     }
 
     /** `true` when the row matches the criteria. */
-    matches(row: Readonly<Row>, criteria: unknown): boolean {
-        return this.#run(() => {
+    matches(row: Readonly<Row>, criteria: unknown, options?: MemoryQueryOptions): boolean {
+        return MemoryQueryContext.run(ambientOf(options), () => {
             const condition = this.condition(criteria)
             return condition == null || condition(row)
         })
@@ -227,28 +225,28 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
         return null
     }
 
+    /** The rows that match the condition, looked up by key when the criteria allow it. */
+    #matching(criteria: unknown, condition: RowCondition<Row> | null, ordered: boolean): Readonly<Row>[] {
+        const candidates = this.#candidates(criteria, ordered)
+        if (candidates != null) return condition == null ? candidates : candidates.filter(condition)
+        const rows: Readonly<Row>[] = []
+        for (const row of this.source().rows()) if (condition == null || condition(row)) rows.push(row)
+        return rows
+    }
+
     /**
      * The stored rows that match — the criteria and, when given, what the projection requires
      * ({@link MemoryQuery.projectionCondition}) — in the criteria's order: **read-only**, for the repository's writes
      * and for joins.
      */
-    rows(criteria: unknown, projection?: Bean | null): Readonly<Row>[] {
-        return this.#run(() => {
+    rows(criteria: unknown, projection?: Bean | null, options?: MemoryQueryOptions): Readonly<Row>[] {
+        return MemoryQueryContext.run(ambientOf(options), () => {
             const condition = MemoryCriterionTranslator.and([
                 this.condition(criteria),
                 this.projectionCondition(projection)
             ])
             const ordered = this.hasOrdering()
-            const candidates = this.#candidates(criteria, ordered)
-            let rows: Readonly<Row>[]
-            if (candidates != null) {
-                rows = condition == null ? candidates : candidates.filter(condition)
-            } else {
-                rows = []
-                for (const row of this.source().rows()) {
-                    if (condition == null || condition(row)) rows.push(row)
-                }
-            }
+            const rows = this.#matching(criteria, condition, ordered)
             if (ordered) {
                 rows.sort(MemoryOrder.comparator(this.orderingOf(criteria)))
             }
@@ -256,21 +254,22 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
         })
     }
 
-    /** @internal The rows that match the criteria, in no particular order (the aggregates). */
-    unorderedRows(criteria: unknown): Readonly<Row>[] {
-        return this.#run(() => {
-            const condition = this.condition(criteria)
-            const candidates = this.#candidates(criteria, true)
-            if (candidates != null) return condition == null ? candidates : candidates.filter(condition)
-            const rows: Readonly<Row>[] = []
-            for (const row of this.source().rows()) if (condition == null || condition(row)) rows.push(row)
-            return rows
-        })
+    /**
+     * @internal The rows that match the criteria (or a row condition) and the projection's filters, in no particular
+     * order (the aggregates).
+     */
+    unorderedRows(where: unknown, projection?: Bean | null): Readonly<Row>[] {
+        const byCondition = typeof where === 'function'
+        const condition = MemoryCriterionTranslator.and([
+            byCondition ? (where as RowCondition<Row>) : this.condition(where),
+            this.projectionCondition(projection)
+        ])
+        return this.#matching(byCondition ? null : where, condition, true)
     }
 
     /** The bean of a row, with the fields `projection` asks for (all scalars when `null`). A copy. */
-    project(row: Readonly<Row>, projection?: Bean | null): Bean {
-        return this.#run(() => {
+    project(row: Readonly<Row>, projection?: Bean | null, options?: MemoryQueryOptions): Bean {
+        return MemoryQueryContext.run(ambientOf(options), () => {
             const builder = this.#init()
             const prj = projection ?? this.newProjectionBean()
             const bean = builder.beanFactory()
@@ -281,21 +280,15 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
 
     /**
      * How many rows match — the criteria and, when given, what the projection requires (a relation projected with
-     * criteria).
+     * criteria) — as the SQL `fetchCount(where, { projection })`.
      */
-    count(criteria: unknown, projection?: Bean | null): number {
-        return this.#run(() => {
+    count(criteria: unknown, options?: MemoryCountOptions<Bean>): number {
+        return MemoryQueryContext.run(ambientOf(options), () => {
             const condition = MemoryCriterionTranslator.and([
                 this.condition(criteria),
-                this.projectionCondition(projection)
+                this.projectionCondition(options?.projection)
             ])
-            const candidates = this.#candidates(criteria, true)
-            if (candidates != null) {
-                return condition == null ? candidates.length : candidates.filter(condition).length
-            }
-            let n = 0
-            for (const row of this.source().rows()) if (condition == null || condition(row)) n++
-            return n
+            return this.#matching(criteria, condition, true).length
         })
     }
 
@@ -305,11 +298,26 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
      * relation projected with criteria (`ProjectionValues.filtered`) leaves out the rows whose related row does not
      * match them. The slice is cut before projecting: the rows it skips are never projected.
      *
+     * ```ts
+     * QUERY.fetch(criteria, projection, { offset: 20, limit: 10, ambient })
+     * ```
+     *
      * @param projection - the fields to fetch; `null` fetches every scalar. Checked by the projection check.
+     * @param options - the slice and the ambient values; a number is the offset, followed by the limit (the older,
+     *        positional form)
      * @throws InvalidRequestException for a refused slice, an over-the-cap result, or a refused projection
      */
-    fetch(criteria: unknown, projection?: Bean | null, offset = 0, limit = 0): Bean[] {
-        return this.#run(() => {
+    fetch(
+        criteria: unknown,
+        projection?: Bean | null,
+        options?: MemoryFetchOptions | number,
+        positionalLimit?: number
+    ): Bean[] {
+        const opts: MemoryFetchOptions =
+            typeof options === 'number' ? { offset: options, limit: positionalLimit } : (options ?? {})
+        const offset = opts.offset ?? 0
+        const limit = opts.limit ?? 0
+        return MemoryQueryContext.run(ambientOf(opts), () => {
             const builder = this.#init()
             if (projection != null && builder.projectionCheck) {
                 builder.projectionCheck(projection)
@@ -324,15 +332,27 @@ export class MemoryQuery<Bean extends object, Row extends object, Ctx = unknown>
     }
 
     /** The first bean that matches, or `null` (projection checked as in {@link MemoryQuery.fetch}). */
-    fetchOne(criteria: unknown, projection?: Bean | null): Bean | null {
-        return this.fetch(criteria, projection, 0, 1)[0] ?? null
+    fetchOne(criteria: unknown, projection?: Bean | null, options?: MemoryQueryOptions): Bean | null {
+        return this.fetch(criteria, projection, { ...options, offset: 0, limit: 1 })[0] ?? null
     }
 
     /**
-     * An aggregate over this mapping (`GROUP BY`): group keys and aggregates over its fields or columns, filtered by
-     * the criteria's conditions — see {@link MemoryAggregateBuilder}.
+     * Aggregates the rows the criteria select (`GROUP BY`) — the same spec as the SQL `JsonQuery.aggregate`: group keys
+     * and measures over the mapping's fields (by name) or over expressions of the row, one flat result per group.
+     *
+     * ```ts
+     * ITEM.aggregate({
+     *     groupBy: { productId: (r) => r.productId },
+     *     measures: { items: Measure.count(), amount: Measure.sum('amount') },
+     *     where: criteria
+     * })
+     * // [{ productId: 1, items: 2, amount: 3 }, …]
+     * ```
      */
-    aggregate(): MemoryAggregateBuilder<Row, Ctx> {
-        return new MemoryAggregateBuilder<Row, Ctx>(this as unknown as MemoryQuery<object, Row, Ctx>)
+    aggregate<G extends string = never, M extends string = never>(
+        spec: MemoryAggregateSpec<Bean, Row, G, M>,
+        options?: MemoryQueryOptions
+    ): AggregateRow<G | M>[] {
+        return MemoryQueryContext.run(ambientOf(options), () => runAggregate(this, spec))
     }
 }

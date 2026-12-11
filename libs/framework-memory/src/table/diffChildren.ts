@@ -10,80 +10,93 @@ import { deepEquals } from 'wdc-framework-domain'
 
 import type { MemoryTable } from './MemoryTable.js'
 
-/** What {@link diffChildren} wrote. */
-export interface ChildDiff {
+/** What {@link diffChildren} wrote — the same result as the SQL `diffChildren`. */
+export interface ChildListDiff {
     readonly inserted: number
     readonly updated: number
     readonly deleted: number
 }
 
-/** How {@link diffChildren} turns the items into rows. */
-export interface DiffChildrenOptions<Row, Item> {
+/**
+ * An owned list stored as child rows, one per position: what {@link diffChildren} needs to write it — the counterpart
+ * of the SQL `ChildListSpec`. SQL addresses the stored rows by the owner's key and the position column; memory is
+ * given them (`oldRows`), and writes by each one's key.
+ *
+ * @typeParam Row the child row
+ * @typeParam I the item type
+ */
+export interface ChildListSpec<Row extends object, K, I> {
+    /** The child table. */
+    readonly table: MemoryTable<Row, K>
     /**
-     * The row the item stands for at `index` (0-based): its columns, with the parent's key and the position. `current`
-     * is the row stored at that position, when there is one — keep its key (an owned list keyed by an id of its own),
-     * or derive the key from the parent and the position.
+     * The list as stored: the owner's rows, **in position order** (SQL: `oldItems`, the rows found by the owner's key
+     * and ordered by the position column).
      */
-    row(item: Item, index: number, current: Readonly<Row> | undefined): Row
+    readonly oldRows: readonly Readonly<Row>[]
+    /** The list to store; `null`/`undefined` stores an empty list. */
+    readonly newItems: Iterable<I> | null | undefined
     /**
-     * Whether the stored row already is the wanted one. Default: every column of the wanted row equals the stored one
-     * (by content; `null` and `undefined` alike) — columns the wanted row does not have are not compared.
+     * The row the item stands for at `index` (0-based): its columns, with the owner's key and the position (the SQL
+     * helper writes those two itself). On an insert `old` is `undefined`; on an update it is the row stored at that
+     * position — keep its key (an owned list keyed by an id of its own), or derive it from the owner and the position.
+     * On an update the row is a patch: a column it does not have keeps its value (a translation of another language).
      */
-    same?(current: Readonly<Row>, wanted: Row): boolean
+    readonly write: (item: I, index: number, old: Readonly<Row> | undefined) => Row
+    /**
+     * Whether the row at a position changed. Default: some column of the new row differs from the stored one (by
+     * content; `null` and `undefined` alike) — columns the new row does not have are not compared.
+     */
+    readonly changed?: (newRow: Row, oldRow: Readonly<Row>) => boolean
 }
 
-function sameColumns<Row extends object>(current: Readonly<Row>, wanted: Row): boolean {
-    for (const [name, value] of Object.entries(wanted)) {
-        if (!deepEquals((current as Record<string, unknown>)[name] ?? null, value ?? null)) return false
+function changedColumns<Row extends object>(newRow: Row, oldRow: Readonly<Row>): boolean {
+    for (const [name, value] of Object.entries(newRow)) {
+        if (!deepEquals((oldRow as Record<string, unknown>)[name] ?? null, value ?? null)) return true
     }
-    return true
+    return false
 }
 
 /**
- * Writes an **owned list** (the child rows of one parent, ordered by position) as a positional diff, instead of
- * deleting the parent's rows and inserting them again:
+ * Writes an **owned list** (the child rows of one owner, ordered by position) as a positional diff, instead of
+ * deleting the owner's rows and inserting them again — the same rules as the SQL `diffChildren`:
  *
- * - the position that exists on both sides and changed is **updated** (a patch: the columns the wanted row does not
- *   have — a translation column of another language — are kept);
- * - a position that holds the same row is left alone;
+ * - the position that exists on both sides and changed is **updated** (a patch: the columns the new row does not have
+ *   — a translation column of another language — are kept);
+ * - a position whose row did not change is left alone;
  * - the positions beyond the stored ones are **inserted**; the stored ones beyond the items are **deleted** (first, so
  *   that their keys are free).
  *
  * Every write goes through the table, so inside a transaction it is journaled and undone on rollback.
  *
  * ```ts
- * const current = events.filter((r) => r.visitId === visit.id).sort((a, b) => a.pos - b.pos)
- * diffChildren(events, current, visit.events, {
- *     row: (event, i) => ({ id: `${visit.id}:${i + 1}`, visitId: visit.id, pos: i + 1, kind: event.kind })
+ * diffChildren({
+ *     table: events,
+ *     oldRows: events.filter((r) => r.visitId === visit.id).sort((a, b) => a.pos - b.pos),
+ *     newItems: visit.events,
+ *     write: (event, i) => ({ id: `${visit.id}:${i + 1}`, visitId: visit.id, pos: i + 1, kind: event.kind })
  * })
  * ```
- *
- * @param current - the parent's stored rows, **in position order**
- * @param items - the list as it must be (`null`/`undefined` is empty)
  */
-export function diffChildren<Row extends object, K, Item>(
-    table: MemoryTable<Row, K>,
-    current: readonly Readonly<Row>[],
-    items: Iterable<Item> | null | undefined,
-    options: DiffChildrenOptions<Row, Item>
-): ChildDiff {
-    const wanted = items == null ? [] : [...items]
-    const same = options.same ?? sameColumns
+export function diffChildren<Row extends object, K, I>(spec: ChildListSpec<Row, K, I>): ChildListDiff {
+    const { table, oldRows } = spec
+    const newItems = spec.newItems == null ? [] : [...spec.newItems]
+    const changed = spec.changed ?? changedColumns
     let deleted = 0
-    for (let i = wanted.length; i < current.length; i++) {
-        if (table.delete(table.keyOf(current[i] as Row))) deleted++
+    for (let i = newItems.length; i < oldRows.length; i++) {
+        if (table.delete(table.keyOf(oldRows[i] as Row))) deleted++
     }
     let updated = 0
     let inserted = 0
-    wanted.forEach((item, i) => {
-        const stored = i < current.length ? current[i] : undefined
-        const row = options.row(item, i, stored)
-        if (stored === undefined) {
-            table.insert(row)
-            inserted++
-        } else if (!same(stored, row)) {
-            if (table.patch(table.keyOf(stored as Row), row)) updated++
+    const fresh: Row[] = []
+    newItems.forEach((item, i) => {
+        const old = i < oldRows.length ? oldRows[i] : undefined
+        const row = spec.write(item, i, old)
+        if (old === undefined) {
+            fresh.push(row)
+        } else if (changed(row, old)) {
+            if (table.patch(table.keyOf(old as Row), row)) updated++
         }
     })
+    if (fresh.length > 0) inserted = table.insertAll(fresh)
     return { inserted, updated, deleted }
 }

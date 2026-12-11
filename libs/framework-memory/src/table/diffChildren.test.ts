@@ -28,7 +28,12 @@ function fixture() {
     events.insertAll([row('a', 0), { ...row('b', 1, 'x'), note_it: 'ics' }, row('c', 2)])
     const current = () => events.filter((r) => r.visitId === 1).sort((a, b) => a.pos - b.pos)
     const diff = (items: { kind: string; note?: string }[]) =>
-        diffChildren(events, current(), items, { row: (item, i) => row(item.kind, i, item.note ?? null) })
+        diffChildren({
+            table: events,
+            oldRows: current(),
+            newItems: items,
+            write: (item, i) => row(item.kind, i, item.note ?? null)
+        })
     return { tx, events, current, diff, journal }
 }
 

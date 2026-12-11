@@ -119,10 +119,13 @@ function fixture() {
             'tagIds',
             (b) => b.tagIds,
             (b, v) => (b.tagIds = v),
-            tags,
-            { parent: (r) => r.id, child: (r) => r.petId },
-            (r) => r.tagId,
-            [MemoryOrder.asc((r) => r.pos)]
+            {
+                table: tags,
+                value: (r) => r.tagId,
+                kind: 'i64',
+                where: { parent: (r) => r.id, child: (r) => r.petId },
+                orderBy: (r) => r.pos
+            }
         )
         .addBeanField(
             'owner',
@@ -170,10 +173,10 @@ describe('JSON field', () => {
 })
 
 describe('value list field', () => {
-    it('lists the child values in the given order, nulls kept; none is []; not in the default projection', () => {
+    it('lists the child values in the given order, nulls left out (as SQL); none is []; not in the default projection', () => {
         const { PET } = fixture()
         const found = PET.fetch(null, { id: PV.i64, tagIds: [PV.i64] })
-        expect(found.map((p) => p.tagIds)).toEqual([[5, 7, null], [], []])
+        expect(found.map((p) => p.tagIds)).toEqual([[5, 7], [], []])
         expect(PET.fetch(null, { id: PV.i64, tagIds: [] })[0].tagIds).toBeUndefined()
         expect(PET.newProjectionBean().tagIds).toBeUndefined()
     })
@@ -213,7 +216,7 @@ describe('relation criteria (ProjectionValues.filtered)', () => {
             ])
         expect(named({ name: PV.str })).toEqual([[11, { name: 'Bob' }]])
         expect(named({ id: PV.i64 })).toEqual([[11, { id: 2 }]])
-        expect(PET.count(null, { owner: PV.filtered({ id: PV.i64 }, ownersNamed('%')) })).toBe(2)
+        expect(PET.count(null, { projection: { owner: PV.filtered({ id: PV.i64 }, ownersNamed('%')) } })).toBe(2)
         // An empty criteria still needs a related row; a loose reference has none.
         expect(PET.rows(null, { owner: PV.filtered({ id: PV.i64 }, new OwnerCriteria()) }).length).toBe(2)
         expect(PET.fetch(null, { id: PV.i64, vet: PV.filtered({ id: PV.i64 }, new OwnerCriteria()) }).length).toBe(1)

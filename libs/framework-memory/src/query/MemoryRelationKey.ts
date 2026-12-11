@@ -6,8 +6,13 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-/** Reads a column of a stored row — the in-memory "column" of the SQL mapping — in the query's context. */
-export type RowColumn<Row, V, Ctx = unknown> = (row: Readonly<Row>, context: Ctx) => V | null | undefined
+import type { MemoryQueryContext } from './MemoryQueryContext.js'
+
+/**
+ * Reads a column of a stored row — the in-memory "column" of the SQL mapping (`ColumnOf`). The context gives the
+ * ambient values of the query (`ctx.ambient`: the request's database, language, reference day…).
+ */
+export type RowColumn<Row, V> = (row: Readonly<Row>, ctx: MemoryQueryContext) => V | null | undefined
 
 /**
  * The key of an associated entity that the parent row already holds (its foreign key column) — the in-memory
@@ -16,13 +21,13 @@ export type RowColumn<Row, V, Ctx = unknown> = (row: Readonly<Row>, context: Ctx
  *
  * - a projection of the child that asks for nothing beyond these fields is built from the parent row, without looking
  *   the child up;
- * - a parent row whose key columns are all null has no related bean (the field stays unset, never `{}`);
+ * - a parent row with a null key column (any of them) has no related bean (the field stays unset, never `{}`);
  * - a related row that is missing (a loose reference) still gives the child bean with its key.
  *
  * The method names are those of the field kinds (as the SQL `RelationKey`); in memory they all do the same.
  */
-export class MemoryRelationKey<Row, Ctx = unknown> {
-    readonly #entries: { name: string; column: RowColumn<Row, unknown, Ctx> }[] = []
+export class MemoryRelationKey<Row> {
+    readonly #entries: { name: string; column: RowColumn<Row, unknown> }[] = []
 
     /** @internal Created by {@link MemoryQueryBuilder.addBeanField}. */
     constructor() {
@@ -30,41 +35,41 @@ export class MemoryRelationKey<Row, Ctx = unknown> {
     }
 
     /** The child field `name` is the value of `column` in this row. */
-    add(name: string, column: RowColumn<Row, unknown, Ctx>): this {
+    add(name: string, column: RowColumn<Row, unknown>): this {
         if (!this.#entries.some((e) => e.name === name)) this.#entries.push({ name, column })
         return this
     }
-    addI64(name: string, column: RowColumn<Row, number, Ctx>): this {
+    addI64(name: string, column: RowColumn<Row, number>): this {
         return this.add(name, column)
     }
-    addI32(name: string, column: RowColumn<Row, number, Ctx>): this {
+    addI32(name: string, column: RowColumn<Row, number>): this {
         return this.add(name, column)
     }
-    addF64(name: string, column: RowColumn<Row, number, Ctx>): this {
+    addF64(name: string, column: RowColumn<Row, number>): this {
         return this.add(name, column)
     }
-    addDec(name: string, column: RowColumn<Row, string | number, Ctx>): this {
+    addDec(name: string, column: RowColumn<Row, string | number>): this {
         return this.add(name, column)
     }
-    addStr(name: string, column: RowColumn<Row, string, Ctx>): this {
+    addStr(name: string, column: RowColumn<Row, string>): this {
         return this.add(name, column)
     }
-    addEnm(name: string, column: RowColumn<Row, string, Ctx>): this {
+    addEnm(name: string, column: RowColumn<Row, string>): this {
         return this.add(name, column)
     }
-    addBit(name: string, column: RowColumn<Row, boolean, Ctx>): this {
+    addBit(name: string, column: RowColumn<Row, boolean>): this {
         return this.add(name, column)
     }
-    addOdt(name: string, column: RowColumn<Row, Date, Ctx>): this {
+    addOdt(name: string, column: RowColumn<Row, Date>): this {
         return this.add(name, column)
     }
-    addLdt(name: string, column: RowColumn<Row, Date, Ctx>): this {
+    addLdt(name: string, column: RowColumn<Row, Date>): this {
         return this.add(name, column)
     }
-    addDate(name: string, column: RowColumn<Row, string, Ctx>): this {
+    addDate(name: string, column: RowColumn<Row, string>): this {
         return this.add(name, column)
     }
-    addBin(name: string, column: RowColumn<Row, Uint8Array, Ctx>): this {
+    addBin(name: string, column: RowColumn<Row, Uint8Array>): this {
         return this.add(name, column)
     }
 
@@ -73,7 +78,7 @@ export class MemoryRelationKey<Row, Ctx = unknown> {
         return this.#entries.map((e) => e.name)
     }
     /** @internal */
-    get entries(): readonly { name: string; column: RowColumn<Row, unknown, Ctx> }[] {
+    get entries(): readonly { name: string; column: RowColumn<Row, unknown> }[] {
         return this.#entries
     }
 }

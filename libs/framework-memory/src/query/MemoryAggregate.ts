@@ -6,285 +6,297 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { cloneValue, compareValues, roundDecimal } from '../util/values.js'
+import type { Criteria } from 'wdc-framework-domain'
+
+import { cloneValue, compareValues, roundDecimal, valueKey } from '../util/values.js'
+import type { RowCondition } from './MemoryCriterionTranslator.js'
 import type { MemoryQuery } from './MemoryQuery.js'
 import { MemoryQueryContext } from './MemoryQueryContext.js'
 import type { RowColumn } from './MemoryRelationKey.js'
+import type { ValueKindName } from './ValueKind.js'
 
-/** What an aggregate reads: the name of a scalar field of the mapping, or a column (any expression of the row). */
-export type AggregateSource<Row, V, Ctx = unknown> = string | RowColumn<Row, V, Ctx>
+/** The aggregate functions of a {@link Measure} — the same as the SQL ones. */
+export type AggregateFunction = 'count' | 'countDistinct' | 'sum' | 'avg' | 'min' | 'max'
 
-/** Options of a sum. */
-export interface SumOptions {
+/** An expression of the row, for a group key or a measure over something that is not a field of the mapping. */
+export type MeasureExpression<Row> = RowColumn<Row, unknown>
+
+/** How a measure answers. */
+export interface MeasureOptions {
     /**
-     * The scale of a `NUMERIC` column: the sum is rounded to it (as `roundDecimal`), so that a sum of decimals is what
-     * SQL's exact sum gives (`0.1 + 0.2` is `0.3`, not `0.30000000000000004`).
+     * The kind the value reads as. In memory only `'dec'` changes something: a sum answers the exact decimal text,
+     * as SQL reads a `NUMERIC` (a sum over an `addDec` field does so by itself).
+     */
+    readonly kind?: ValueKindName
+    /**
+     * Rounds a `sum`/`avg` to this many decimal places (SQL: `round(…, scale)`), so that a sum of decimals held as
+     * numbers is what SQL's exact sum gives (`0.1 + 0.2` is `0.3`).
      */
     readonly scale?: number
 }
 
-type Kind = 'group' | 'count' | 'sum' | 'min' | 'max'
-
-interface Column<Row> {
-    readonly alias: string
-    readonly kind: Kind
-    readonly source?: AggregateSource<Row, unknown, never>
+/**
+ * One value computed per group: a function over a field of the mapping (by its name: `'price'`) or over an
+ * expression of the row (`(r) => r.price * r.amount`).
+ */
+export interface Measure<X> {
+    readonly fn: AggregateFunction
+    /** The field (by name) or the expression; absent for `count()`. */
+    readonly over?: string | X
+    readonly kind?: ValueKindName
     readonly scale?: number
 }
 
-type Empty = Record<never, never>
-
-/** The key of a group: its values, compared by content. */
-function groupKey(values: readonly unknown[]): string {
-    let key = ''
-    for (const v of values) {
-        if (v == null) key += '\u0000z'
-        else if (v instanceof Date) key += `\u0000d${v.getTime()}`
-        else if (v instanceof Uint8Array) key += `\u0000b${[...v].join(',')}`
-        else if (typeof v === 'string') key += `\u0000s${v}`
-        else if (typeof v === 'number' || typeof v === 'bigint' || typeof v === 'boolean') {
-            key += `\u0000${typeof v}${String(v)}`
-        } else key += `\u0000j${JSON.stringify(v)}`
+/** The measures of an aggregate — the same names, arguments and answers as the SQL `Measure`. */
+export const Measure = {
+    /** `count(*)`: the rows of the group. */
+    count<X = never>(): Measure<X> {
+        return { fn: 'count' }
+    },
+    /** `count(DISTINCT x)`: the distinct non-null values in the group. */
+    countDistinct<X = never>(over: string | NoInfer<X>): Measure<X> {
+        return { fn: 'countDistinct', over }
+    },
+    /** `sum(x)` of the non-null values: a number, or the exact text for a decimal. `null` over none. */
+    sum<X = never>(over: string | NoInfer<X>, options?: MeasureOptions): Measure<X> {
+        return { fn: 'sum', over, kind: options?.kind, scale: options?.scale }
+    },
+    /** `avg(x)` of the non-null values, as a number. `null` over none. */
+    avg<X = never>(over: string | NoInfer<X>, options?: MeasureOptions): Measure<X> {
+        return { fn: 'avg', over, kind: options?.kind, scale: options?.scale }
+    },
+    /** `min(x)` of the non-null values, read as the field reads (a date stays a `Date`). `null` over none. */
+    min<X = never>(over: string | NoInfer<X>, options?: MeasureOptions): Measure<X> {
+        return { fn: 'min', over, kind: options?.kind }
+    },
+    /** `max(x)` of the non-null values. `null` over none. */
+    max<X = never>(over: string | NoInfer<X>, options?: MeasureOptions): Measure<X> {
+        return { fn: 'max', over, kind: options?.kind }
     }
-    return key
+} as const
+
+/** A group key: a field of the mapping (by name), an expression, or either with the kind it reads as. */
+export type GroupKey<X> = string | X | { readonly over: string | X; readonly kind?: ValueKindName }
+
+/** One key of the order of an aggregate: a group key or a measure, by name. */
+export interface AggregateOrder<N extends string = string> {
+    readonly by: N
+    readonly desc?: boolean
 }
 
-/** Ascending, nulls last — PostgreSQL's `ORDER BY` of the group keys. */
-function compareGroups(a: readonly unknown[], b: readonly unknown[]): number {
-    for (let i = 0; i < a.length; i++) {
-        const x = a[i]
-        const y = b[i]
-        if (x == null || y == null) {
-            if (x == null && y == null) continue
-            return x == null ? 1 : -1
-        }
-        const c = compareValues(x, y)
-        if (c !== 0) return c
-    }
-    return 0
-}
+/** A value of an aggregate. */
+export type AggregateValue = number | string | boolean | Date | Uint8Array | null
+
+/** One result of an aggregate: the group keys and the measures, by name. */
+export type AggregateRow<K extends string> = { readonly [P in K]: AggregateValue }
 
 /**
- * Declares an aggregate over a mapping — the in-memory `SELECT keys, count(*), sum(…) … WHERE <criteria> GROUP BY keys
- * ORDER BY keys`. Created by {@link MemoryQuery.aggregate}; each declaration names the result's property (`alias`) and
- * what it reads: a scalar field of the mapping by name, or a column of the row (any expression: `(r) => r.price *
- * r.amount`, a foreign key that is not a field).
+ * What to aggregate over a mapping ({@link MemoryQuery.aggregate}) — the shape of the SQL `AggregateSpec`.
  *
- * The SQL rules:
- *
- * - The rows are those of the criteria's conditions (the mapping's criteria, `anyOf` included).
- * - `count(alias)` counts the rows (`count(*)`); `count(alias, column)` the rows where the column is not null.
- * - `sum`, `min` and `max` ignore nulls; over no value they are `null`.
- * - With group keys, one result per group (a null key is a group of its own), ordered by the keys, ascending, nulls
- *   last; no row, no result. Without group keys, one result, also over no row (`count` 0, the others `null`).
- *
- * ```ts
- * const TOTALS = ITEM_QUERY.aggregate()
- *     .groupBy('productId', (r) => r.productId)
- *     .count('items')
- *     .sum('amount', 'amount')
- *     .sum('total', (r) => r.price * r.amount, { scale: 2 })
- *     .build()
- * TOTALS.fetch(criteria) // [{ productId: 1, items: 2, amount: 3, total: 31.5 }, …]
- * ```
+ * @typeParam G the names of the group keys
+ * @typeParam M the names of the measures
  */
-export class MemoryAggregateBuilder<Row extends object, Ctx = unknown, Out extends object = Empty> {
-    readonly #query: MemoryQuery<object, Row, Ctx>
-    readonly #columns: Column<Row>[]
-    readonly #having: ((result: Out) => boolean) | null
+export interface MemoryAggregateSpec<Bean, Row, G extends string, M extends string> {
+    /** The values that make a group, by name; none: one group of every row (also over no row). */
+    readonly groupBy?: { readonly [K in G]: GroupKey<MeasureExpression<Row>> }
+    /** The values computed per group, by name. */
+    readonly measures?: { readonly [K in M]: Measure<MeasureExpression<Row>> }
+    /** The rows: the criteria (translated by the mapping, as a fetch does) or a condition of the row. */
+    readonly where?: Criteria | RowCondition<Row> | null
+    /** A projection whose filtered relations (`ProjectionValues.filtered`) restrict the rows, as a fetch would. */
+    readonly projection?: Bean | null
+    /** SQL's `HAVING`: keeps the results that satisfy it. */
+    readonly having?: (result: AggregateRow<NoInfer<G | M>>) => boolean
+    /** The order of the results; by default, by the group keys in their order, ascending (nulls last). */
+    readonly orderBy?: readonly AggregateOrder<NoInfer<G | M>>[]
+}
 
-    /** @internal Created by {@link MemoryQuery.aggregate}. */
-    constructor(
-        query: MemoryQuery<object, Row, Ctx>,
-        columns: Column<Row>[] = [],
-        having: ((result: Out) => boolean) | null = null
-    ) {
-        this.#query = query
-        this.#columns = columns
-        this.#having = having
-    }
-
-    #with<O extends object>(column: Column<Row>): MemoryAggregateBuilder<Row, Ctx, O> {
-        if (this.#columns.some((c) => c.alias === column.alias)) {
-            throw new Error(`MemoryAggregate: '${column.alias}' is declared twice`)
-        }
-        return new MemoryAggregateBuilder<Row, Ctx, O>(this.#query, [...this.#columns, column])
-    }
-
-    /** A group key. */
-    groupBy<K extends string, V = unknown>(
-        alias: K,
-        source: AggregateSource<Row, V, Ctx>
-    ): MemoryAggregateBuilder<Row, Ctx, Out & { [P in K]: V | null }> {
-        return this.#with({ alias, kind: 'group', source: source as AggregateSource<Row, unknown, never> })
-    }
-
-    /** `count(*)`, or — with a column — the count of its non-null values. */
-    count<K extends string>(
-        alias: K,
-        source?: AggregateSource<Row, unknown, Ctx>
-    ): MemoryAggregateBuilder<Row, Ctx, Out & { [P in K]: number }> {
-        return this.#with({ alias, kind: 'count', source: source as AggregateSource<Row, unknown, never> })
-    }
-
-    /** The sum of the non-null values (`null` over none). */
-    sum<K extends string>(
-        alias: K,
-        source: AggregateSource<Row, number, Ctx>,
-        options?: SumOptions
-    ): MemoryAggregateBuilder<Row, Ctx, Out & { [P in K]: number | null }> {
-        return this.#with({
-            alias,
-            kind: 'sum',
-            source: source as AggregateSource<Row, unknown, never>,
-            scale: options?.scale
-        })
-    }
-
-    /** The smallest non-null value (`null` over none). */
-    min<K extends string, V = unknown>(
-        alias: K,
-        source: AggregateSource<Row, V, Ctx>
-    ): MemoryAggregateBuilder<Row, Ctx, Out & { [P in K]: V | null }> {
-        return this.#with({ alias, kind: 'min', source: source as AggregateSource<Row, unknown, never> })
-    }
-
-    /** The largest non-null value (`null` over none). */
-    max<K extends string, V = unknown>(
-        alias: K,
-        source: AggregateSource<Row, V, Ctx>
-    ): MemoryAggregateBuilder<Row, Ctx, Out & { [P in K]: V | null }> {
-        return this.#with({ alias, kind: 'max', source: source as AggregateSource<Row, unknown, never> })
-    }
-
-    /** Keeps the results that satisfy `predicate` — SQL's `HAVING`, over the aggregated values. */
-    having(predicate: (result: Out) => boolean): MemoryAggregateBuilder<Row, Ctx, Out> {
-        return new MemoryAggregateBuilder<Row, Ctx, Out>(this.#query, this.#columns, predicate)
-    }
-
-    /** The aggregate, ready to run. */
-    build(): MemoryAggregate<Out, Ctx> {
-        if (this.#columns.length === 0) {
-            throw new Error('MemoryAggregate: nothing to select')
-        }
-        return new MemoryAggregate<Out, Ctx>(
-            this.#query as unknown as MemoryQuery<object, object, Ctx>,
-            this.#columns as unknown as Column<object>[],
-            this.#having
-        )
-    }
+interface Reader {
+    readonly read: (row: Readonly<object>) => unknown
+    readonly decimal: boolean
 }
 
 interface Accumulator {
     count: number
     value: unknown
+    distinct?: Set<unknown>
 }
 
-/** A built aggregate — see {@link MemoryAggregateBuilder}. */
-export class MemoryAggregate<Out extends object, Ctx = unknown> {
-    readonly #query: MemoryQuery<object, object, Ctx>
-    readonly #columns: Column<object>[]
-    readonly #having: ((result: Out) => boolean) | null
-    readonly #context: Ctx | typeof MemoryQueryContext.INHERIT
+/** Compares two values as SQL orders them: decimals (text) by number. */
+function compareAggregate(a: unknown, b: unknown, decimal: boolean): number {
+    return decimal ? Number(a) - Number(b) : compareValues(a, b)
+}
 
-    /** @internal Built by {@link MemoryAggregateBuilder.build}. */
-    constructor(
-        query: MemoryQuery<object, object, Ctx>,
-        columns: Column<object>[],
-        having: ((result: Out) => boolean) | null,
-        context: Ctx | typeof MemoryQueryContext.INHERIT = MemoryQueryContext.INHERIT
-    ) {
-        this.#query = query
-        this.#columns = columns
-        this.#having = having
-        this.#context = context
+/** The number of decimal places of a decimal text. */
+function scaleOf(text: string): number {
+    const dot = text.indexOf('.')
+    return dot < 0 ? 0 : text.length - dot - 1
+}
+
+/** `a + b`, exact, for decimal texts (and numbers): the scale is the larger one, as SQL's `NUMERIC` sum. */
+function addDecimal(a: string, b: unknown): string {
+    const bText = typeof b === 'string' ? b : String(b)
+    const scale = Math.max(scaleOf(a), scaleOf(bText))
+    const units = (text: string) => {
+        const negative = text.startsWith('-')
+        const [int, frac = ''] = (negative ? text.slice(1) : text).split('.')
+        const n = BigInt(int + frac.padEnd(scale, '0'))
+        return negative ? -n : n
+    }
+    const sum = units(a) + units(bText)
+    const negative = sum < 0n
+    const digits = (negative ? -sum : sum).toString().padStart(scale + 1, '0')
+    const text = scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`
+    return negative ? `-${text}` : text
+}
+
+/** @internal Runs an aggregate over the rows of a query (in the running context). */
+export function runAggregate<Bean extends object, Row extends object, G extends string, M extends string>(
+    query: MemoryQuery<Bean, Row>,
+    spec: MemoryAggregateSpec<Bean, Row, G, M>
+): AggregateRow<G | M>[] {
+    const readerOf = (over: unknown): Reader => {
+        if (typeof over === 'string') {
+            const field = query.scalarField(over)
+            return { read: field.column as Reader['read'], decimal: field.decimal }
+        }
+        const expression = over as MeasureExpression<object>
+        return { read: (row) => expression(row, MemoryQueryContext.running()), decimal: false }
+    }
+    const groups = (Object.keys(spec.groupBy ?? {}) as G[]).map((name) => {
+        const key = (spec.groupBy as Record<string, GroupKey<unknown>>)[name]
+        const over = typeof key === 'object' && key !== null && 'over' in key ? key.over : key
+        return { name, reader: readerOf(over) }
+    })
+    const measures = (Object.keys(spec.measures ?? {}) as M[]).map((name) => {
+        const measure = (spec.measures as Record<string, Measure<unknown>>)[name]
+        if (measure.fn !== 'count' && measure.over === undefined) {
+            throw new Error(`aggregate: ${measure.fn} needs a field or an expression`)
+        }
+        const reader = measure.over === undefined ? null : readerOf(measure.over)
+        return { name, measure, reader, decimal: reader?.decimal === true || measure.kind === 'dec' }
+    })
+    if (groups.length === 0 && measures.length === 0) {
+        throw new Error('aggregate: nothing to select')
+    }
+    const names = [...groups.map((g) => g.name), ...measures.map((m) => m.name)] as string[]
+    if (new Set(names).size !== names.length) {
+        throw new Error('aggregate: a name is declared twice')
     }
 
-    /** The same aggregate run with `context` (see {@link MemoryQuery.withContext}). */
-    withContext(context: Ctx): MemoryAggregate<Out, Ctx> {
-        return new MemoryAggregate<Out, Ctx>(this.#query, this.#columns, this.#having, context)
-    }
+    const buckets = new Map<string, { keys: unknown[]; accumulators: Accumulator[] }>()
+    const fresh = () =>
+        measures.map((m): Accumulator => ({
+            count: 0,
+            value: null,
+            distinct: m.measure.fn === 'countDistinct' ? new Set() : undefined
+        }))
+    if (groups.length === 0) buckets.set(JSON.stringify([]), { keys: [], accumulators: fresh() })
 
-    /** The results over the rows that match `criteria`, ordered by the group keys. */
-    fetch(criteria: unknown): Out[] {
-        return MemoryQueryContext.run(this.#context, () => {
-            const query = this.#query
-            const readers = this.#columns.map((column) => {
-                const source = column.source
-                if (source == null) return null
-                if (typeof source === 'string') return query.fieldColumn(source)
-                const read = source as RowColumn<object, unknown, Ctx>
-                return (row: Readonly<object>) => read(row, MemoryQueryContext.current<Ctx>())
-            })
-            const groupAt = this.#columns.flatMap((c, i) => (c.kind === 'group' ? [i] : []))
-            const groups = new Map<string, { keys: unknown[]; accumulators: Accumulator[] }>()
-            const fresh = () => this.#columns.map((): Accumulator => ({ count: 0, value: null }))
-            if (groupAt.length === 0) groups.set('', { keys: [], accumulators: fresh() })
-
-            for (const row of query.unorderedRows(criteria)) {
-                const keys = groupAt.map((i) => readers[i]!(row) ?? null)
-                const id = groupKey(keys)
-                let found = groups.get(id)
-                if (found == null) groups.set(id, (found = { keys, accumulators: fresh() }))
-                const group = found
-                this.#columns.forEach((column, i) => {
-                    const acc = group.accumulators[i]
-                    const read = readers[i]
-                    switch (column.kind) {
-                        case 'group':
-                            return
-                        case 'count':
-                            if (read == null || read(row) != null) acc.count++
-                            return
-                        case 'sum': {
-                            const v = read!(row)
-                            if (v == null) return
-                            acc.value =
-                                (acc.value as number | null) == null ? Number(v) : (acc.value as number) + Number(v)
-                            return
-                        }
-                        case 'min':
-                        case 'max': {
-                            const v = read!(row)
-                            if (v == null) return
-                            if (acc.value == null) acc.value = v
-                            else {
-                                const c = compareValues(v, acc.value)
-                                if (column.kind === 'min' ? c < 0 : c > 0) acc.value = v
-                            }
-                            return
-                        }
-                    }
-                })
+    for (const row of query.unorderedRows(spec.where, spec.projection)) {
+        const keys = groups.map((g) => g.reader.read(row) ?? null)
+        const id = JSON.stringify(keys.map((k) => valueKey(k)))
+        let bucket = buckets.get(id)
+        if (bucket == null) buckets.set(id, (bucket = { keys, accumulators: fresh() }))
+        const accumulators = bucket.accumulators
+        measures.forEach(({ measure, reader, decimal }, i) => {
+            const acc = accumulators[i]
+            if (reader == null) {
+                acc.count++
+                return
             }
-
-            const ordered = [...groups.values()].sort((a, b) => compareGroups(a.keys, b.keys))
-            const results: Out[] = []
-            for (const group of ordered) {
-                const result: Record<string, unknown> = {}
-                let k = 0
-                this.#columns.forEach((column, i) => {
-                    const acc = group.accumulators[i]
-                    switch (column.kind) {
-                        case 'group':
-                            result[column.alias] = cloneValue(group.keys[k++])
-                            return
-                        case 'count':
-                            result[column.alias] = acc.count
-                            return
-                        case 'sum':
-                            result[column.alias] =
-                                column.scale == null
-                                    ? acc.value
-                                    : roundDecimal(acc.value as number | null, column.scale)
-                            return
-                        default:
-                            result[column.alias] = cloneValue(acc.value)
+            const v = reader.read(row)
+            if (v == null) return
+            acc.count++
+            switch (measure.fn) {
+                case 'count':
+                    return
+                case 'countDistinct':
+                    acc.distinct!.add(valueKey(v))
+                    return
+                case 'sum':
+                case 'avg':
+                    if (decimal && measure.fn === 'sum') {
+                        acc.value = addDecimal(acc.value == null ? '0' : (acc.value as string), v)
+                    } else {
+                        acc.value = ((acc.value as number | null) ?? 0) + Number(v)
                     }
-                })
-                if (this.#having == null || this.#having(result as Out)) results.push(result as Out)
+                    return
+                case 'min':
+                case 'max': {
+                    if (acc.value == null) acc.value = v
+                    else {
+                        const c = compareAggregate(v, acc.value, reader.decimal)
+                        if (measure.fn === 'min' ? c < 0 : c > 0) acc.value = v
+                    }
+                    return
+                }
             }
-            return results
         })
     }
+
+    const results: { keys: unknown[]; result: Record<string, AggregateValue> }[] = []
+    for (const bucket of buckets.values()) {
+        const result: Record<string, AggregateValue> = {}
+        groups.forEach((g, i) => (result[g.name] = cloneValue(bucket.keys[i]) as AggregateValue))
+        measures.forEach(({ name, measure, decimal }, i) => {
+            const acc = bucket.accumulators[i]
+            let value: unknown
+            switch (measure.fn) {
+                case 'count':
+                    value = acc.count
+                    break
+                case 'countDistinct':
+                    value = acc.distinct!.size
+                    break
+                case 'sum':
+                    value = acc.value
+                    if (value != null && measure.scale != null) {
+                        const rounded = roundDecimal(Number(value), measure.scale)
+                        value = decimal ? rounded!.toFixed(measure.scale) : rounded
+                    } else if (value != null && decimal && typeof value !== 'string') {
+                        value = String(value)
+                    }
+                    break
+                case 'avg':
+                    value = acc.count === 0 ? null : (acc.value as number) / acc.count
+                    if (value != null && measure.scale != null) value = roundDecimal(value as number, measure.scale)
+                    break
+                default:
+                    value = cloneValue(acc.value)
+            }
+            result[name] = value as AggregateValue
+        })
+        if (spec.having == null || spec.having(result as AggregateRow<G | M>)) {
+            results.push({ keys: bucket.keys, result })
+        }
+    }
+
+    const order: readonly AggregateOrder[] = spec.orderBy ?? groups.map((g) => ({ by: g.name }))
+    const sort = order.map((o) => {
+        const group = groups.find((g) => g.name === o.by)
+        const measure = measures.find((m) => m.name === o.by)
+        if (group == null && measure == null) {
+            throw new Error(`aggregate: cannot order by ${o.by}, which is neither a group key nor a measure`)
+        }
+        const decimal = group != null ? group.reader.decimal : measure!.decimal
+        return { name: o.by, desc: o.desc === true, decimal }
+    })
+    results.sort((a, b) => {
+        for (const { name, desc, decimal } of sort) {
+            const x = a.result[name]
+            const y = b.result[name]
+            let c: number
+            // PostgreSQL: a null is larger than any value — last ascending, first descending
+            if (x == null || y == null) {
+                if (x == null && y == null) continue
+                c = x == null ? 1 : -1
+            } else {
+                c = compareAggregate(x, y, decimal)
+            }
+            if (c !== 0) return desc ? -c : c
+        }
+        return 0
+    })
+    return results.map((r) => r.result as AggregateRow<G | M>)
 }

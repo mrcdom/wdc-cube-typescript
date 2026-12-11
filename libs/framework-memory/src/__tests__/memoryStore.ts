@@ -20,6 +20,7 @@ import {
 
 import {
     diffChildren,
+    Measure,
     jsonCopy,
     type MemoryChange,
     MemoryCriterionTranslator,
@@ -370,23 +371,33 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
                     'productIds',
                     (b) => b.productIds,
                     (b, v) => (b.productIds = v),
-                    items,
-                    { parent: (r) => r.id, child: (r) => r.purchaseId },
-                    (r) => r.productId,
-                    [asc((r) => r.id)]
+                    {
+                        table: items,
+                        value: (r) => r.productId,
+                        kind: 'i64',
+                        where: { parent: (r) => r.id, child: (r) => r.purchaseId },
+                        orderBy: (r) => r.id
+                    }
                 )
         )
         .build()
 
-    const TOTALS_BY_PRODUCT = ITEM.aggregate()
-        .groupBy('productId', (r) => r.productId)
-        .count('items')
-        .sum('amount', 'amount')
-        .sum('total', (r) => (r.price == null || r.amount == null ? null : r.price * r.amount), { scale: 2 })
-        .min('minPrice', 'price')
-        .max('maxPrice', 'price')
-        .build()
-    const GRAND_TOTAL = ITEM.aggregate().count('items').sum('amount', 'amount').build()
+    const totalsByProduct = (criteria: PurchaseItemCriteria) =>
+        ITEM.aggregate({
+            groupBy: { productId: (r) => r.productId },
+            measures: {
+                items: Measure.count(),
+                amount: Measure.sum('amount'),
+                total: Measure.sum((r) => (r.price == null || r.amount == null ? null : r.price * r.amount), {
+                    scale: 2
+                }),
+                minPrice: Measure.min('price'),
+                maxPrice: Measure.max('price')
+            },
+            where: criteria
+        })
+    const grandTotal = (criteria: PurchaseItemCriteria) =>
+        ITEM.aggregate({ measures: { items: Measure.count(), amount: Measure.sum('amount') }, where: criteria })[0]
 
     // :: Repositories
 
@@ -539,10 +550,10 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
             return insertItem(item)
         }
         async totalsByProduct(criteria: PurchaseItemCriteria) {
-            return TOTALS_BY_PRODUCT.fetch(criteria) as ProductTotals[]
+            return totalsByProduct(criteria) as ProductTotals[]
         }
         async grandTotal(criteria: PurchaseItemCriteria) {
-            return GRAND_TOTAL.fetch(criteria)[0] as ItemsTotal
+            return grandTotal(criteria) as ItemsTotal
         }
         async update(newBean: PurchaseItem, oldBean?: PurchaseItem | null, projection?: PurchaseItem | null) {
             const id = requireKey(newBean?.id, 'update of PurchaseItem')
@@ -601,9 +612,12 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
                 requireAtLeastOne(item.amount)
             }
             const current = items.filter((r) => r.purchaseId === purchaseId).sort((a, b) => a.id - b.id)
-            return diffChildren(items, current, wanted, {
-                row: (item, _i, stored): PurchaseItemRow => ({
-                    id: stored?.id ?? items.nextId(),
+            return diffChildren({
+                table: items,
+                oldRows: current,
+                newItems: wanted,
+                write: (item, _i, old): PurchaseItemRow => ({
+                    id: old?.id ?? items.nextId(),
                     purchaseId,
                     productId: item.product?.id ?? null,
                     amount: item.amount ?? null,

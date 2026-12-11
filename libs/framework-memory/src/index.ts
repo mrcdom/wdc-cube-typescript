@@ -14,6 +14,7 @@ export {
     type MemoryChange,
     type ChangeTracker
 } from './table/MemoryTable.js'
+export { diffChildren, type ChildDiff, type DiffChildrenOptions } from './table/diffChildren.js'
 
 // :: Queries
 export {
@@ -25,16 +26,23 @@ export {
 export { MemoryOrder, type SortKey, type RowComparator } from './query/MemoryOrder.js'
 export {
     MemoryQueryBuilder,
-    MemoryQuery,
-    MemoryRelationKey,
     type BeanGetter,
     type BeanSetter,
-    type RowColumn,
     type RowSource,
+    type SourceOf,
     type MemoryJoin,
     type MemoryOrdering,
     type CriterionCondition
 } from './query/MemoryQueryBuilder.js'
+export { MemoryQuery } from './query/MemoryQuery.js'
+export { MemoryRelationKey, type RowColumn } from './query/MemoryRelationKey.js'
+export { MemoryQueryContext } from './query/MemoryQueryContext.js'
+export {
+    MemoryAggregateBuilder,
+    MemoryAggregate,
+    type AggregateSource,
+    type SumOptions
+} from './query/MemoryAggregate.js'
 
 // :: Transactions
 export {
@@ -45,4 +53,4 @@ export {
 } from './transaction/MemoryTransactionService.js'
 
 // :: Values
-export { cloneValue, cloneRow, compareValues, sameValue, roundDecimal } from './util/values.js'
+export { cloneValue, cloneRow, compareValues, sameValue, roundDecimal, jsonCopy, valueKey } from './util/values.js'

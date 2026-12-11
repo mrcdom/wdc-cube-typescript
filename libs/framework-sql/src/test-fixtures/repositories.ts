@@ -271,12 +271,16 @@ export class UserRepositoryImpl extends AbstractRepository<User, UserCriteria, n
         const queryLimit = RowCap.queryLimit(offset, limit)
         const prj = criteria?.projection ?? this.newProjection()
         prj.id ??= PV.i64 // always include id
-        const rows = await UserRepositoryImpl.QUERY.fetch(prj, (t, q) => {
-            q.where(UserRepositoryImpl.conditions(t, criteria))
-            q.orderBy(UserRepositoryImpl.orderingOf(t, criteria))
-            q.limit(queryLimit)
-            if (offset > 0) q.offset(offset)
-        })
+        // the slice is cut over the key: only the rows of the page are projected
+        const rows = await UserRepositoryImpl.QUERY.fetch(
+            prj,
+            (t, q) => q.where(UserRepositoryImpl.conditions(t, criteria)),
+            {
+                orderBy: (t) => UserRepositoryImpl.orderingOf(t, criteria),
+                limit: queryLimit,
+                offset
+            }
+        )
         return RowCap.fetched(limit, rows)
     }
 }
@@ -449,12 +453,16 @@ export class ProductRepositoryImpl extends AbstractRepository<Product, ProductCr
         const queryLimit = RowCap.queryLimit(offset, limit)
         const prj = criteria?.projection ?? this.newProjection()
         prj.id ??= PV.i64
-        const rows = await ProductRepositoryImpl.QUERY.fetch(prj, (t, q) => {
-            q.where(ProductRepositoryImpl.conditions(t, criteria))
-            q.orderBy(ProductRepositoryImpl.orderingOf(t, criteria))
-            q.limit(queryLimit)
-            if (offset > 0) q.offset(offset)
-        })
+        // the slice is cut over the key: only the rows of the page are projected
+        const rows = await ProductRepositoryImpl.QUERY.fetch(
+            prj,
+            (t, q) => q.where(ProductRepositoryImpl.conditions(t, criteria)),
+            {
+                orderBy: (t) => ProductRepositoryImpl.orderingOf(t, criteria),
+                limit: queryLimit,
+                offset
+            }
+        )
         return RowCap.fetched(limit, rows)
     }
 
@@ -684,12 +692,16 @@ export class PurchaseRepositoryImpl extends AbstractRepository<Purchase, Purchas
         const queryLimit = RowCap.queryLimit(offset, limit)
         const prj = criteria?.projection ?? this.newProjection()
         prj.id ??= PV.i64
-        const rows = await PurchaseRepositoryImpl.QUERY.fetch(prj, (t, q) => {
-            q.where(PurchaseRepositoryImpl.conditions(t, criteria))
-            q.orderBy(PurchaseRepositoryImpl.orderingOf(t, criteria))
-            q.limit(queryLimit)
-            if (offset > 0) q.offset(offset)
-        })
+        // the slice is cut over the key: only the rows of the page are projected
+        const rows = await PurchaseRepositoryImpl.QUERY.fetch(
+            prj,
+            (t, q) => q.where(PurchaseRepositoryImpl.conditions(t, criteria)),
+            {
+                orderBy: (t) => PurchaseRepositoryImpl.orderingOf(t, criteria),
+                limit: queryLimit,
+                offset
+            }
+        )
         return RowCap.fetched(limit, rows)
     }
 }
@@ -921,12 +933,16 @@ export class PurchaseItemRepositoryImpl extends AbstractRepository<PurchaseItem,
         const queryLimit = RowCap.queryLimit(offset, limit)
         const prj = criteria?.projection ?? this.newProjection()
         prj.id ??= PV.i64
-        const rows = await PurchaseItemRepositoryImpl.QUERY.fetch(prj, (t, q) => {
-            q.where(PurchaseItemRepositoryImpl.conditions(t, criteria))
-            q.orderBy(PurchaseItemRepositoryImpl.orderingOf(t, criteria))
-            q.limit(queryLimit)
-            if (offset > 0) q.offset(offset)
-        })
+        // the slice is cut over the key: only the rows of the page are projected
+        const rows = await PurchaseItemRepositoryImpl.QUERY.fetch(
+            prj,
+            (t, q) => q.where(PurchaseItemRepositoryImpl.conditions(t, criteria)),
+            {
+                orderBy: (t) => PurchaseItemRepositoryImpl.orderingOf(t, criteria),
+                limit: queryLimit,
+                offset
+            }
+        )
         return RowCap.fetched(limit, rows)
     }
 }

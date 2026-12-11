@@ -9,7 +9,7 @@
 import { InvalidRequestException, Operator, TextCriterion } from 'wdc-framework-domain'
 import type { Criterion, Predicate } from 'wdc-framework-domain'
 
-import { compareValues, sameValue } from '../util/values.js'
+import { compareValues, sameValue, valueKey } from '../util/values.js'
 
 /**
  * A condition on a row: `true` when the row matches. The in-memory counterpart of a SQL condition.
@@ -78,6 +78,30 @@ function text(op: Operator, value: unknown): string {
     return value
 }
 
+/** The kind of a value for the `IN` lookup: values of one kind compare by their {@link valueKey}. */
+function kindOf(value: unknown): string {
+    if (value instanceof Date) return 'date'
+    if (value instanceof Uint8Array) return 'bytes'
+    return typeof value
+}
+
+const LOOKUP_KINDS = new Set(['number', 'string', 'boolean', 'bigint', 'date', 'bytes'])
+
+/**
+ * The lookup of an `IN` list: a `Set` of the values' keys when they are all of one kind, answering `true`/`false` for a
+ * row value of that kind — a hash lookup instead of a scan of the list. `undefined` sends the value to the linear
+ * comparison, which keeps its rules (a number and a bigint are equal; a number and a text do not compare, and throw).
+ */
+function inLookup(given: readonly unknown[]): (value: unknown) => boolean | undefined {
+    if (given.length === 0) return () => false
+    const kind = kindOf(given[0])
+    if (!LOOKUP_KINDS.has(kind) || given.some((g) => kindOf(g) !== kind)) {
+        return () => undefined
+    }
+    const keys = new Set(given.map(valueKey))
+    return (value) => (kindOf(value) === kind ? keys.has(valueKey(value)) : undefined)
+}
+
 function predicateCondition<A, B>(
     column: (row: never) => B | null | undefined,
     predicate: Predicate<A>,
@@ -144,10 +168,12 @@ function predicateCondition<A, B>(
             // An empty list matches no row; a null in the list matches the rows where the column is null.
             const given = values.filter((v): v is B => v != null)
             const withNull = given.length !== values.length
+            const lookup = inLookup(given)
             return (row) => {
                 const v = column(row)
                 if (v == null) return withNull
-                return given.some((g) => sameValue(v, g))
+                const found = lookup(v)
+                return found ?? given.some((g) => sameValue(v, g))
             }
         }
         default:

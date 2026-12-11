@@ -8,7 +8,7 @@
 
 import { ConstraintViolationException } from 'wdc-framework-domain'
 
-import { cloneRow } from '../util/values.js'
+import { cloneRow, valueKey } from '../util/values.js'
 
 /**
  * One write to a table, as the journal receives it: what was written, under which key, and what was there before.
@@ -48,17 +48,7 @@ export interface MemoryTableOptions<Row, K> {
 }
 
 /** Key a value is indexed by: its content, so that two equal dates or byte arrays meet. */
-function indexKey(value: unknown): unknown {
-    if (value instanceof Date) {
-        return `d:${value.getTime()}`
-    }
-    if (value instanceof Uint8Array) {
-        let hex = 'b:'
-        for (const byte of value) hex += byte.toString(16).padStart(2, '0')
-        return hex
-    }
-    return value
-}
+const indexKey = valueKey
 
 /**
  * Index of a {@link MemoryTable} on a computed value, built on demand and rebuilt on the first lookup after the table
@@ -237,6 +227,49 @@ export class MemoryTable<Row extends object, K = number> {
             throw new ConstraintViolationException(`${this.name}: duplicate key ${String(key)}`)
         }
         this.#checkUnique(stored, key)
+        this.#insertStored(stored, key)
+    }
+
+    /**
+     * Inserts copies of `rows` — the counterpart of a multi-row `INSERT`: every row is checked (keys present and new,
+     * also among the rows given; unique constraints, also among them) before any is written, so a refused batch
+     * writes nothing, in a transaction or not.
+     *
+     * @returns how many rows were inserted
+     * @throws ConstraintViolationException as {@link MemoryTable.insert}, for the first row that breaks a rule
+     */
+    insertAll(rows: Iterable<Row>): number {
+        const batch: { stored: Row; key: K }[] = []
+        const keys = new Set<K>()
+        for (const row of rows) {
+            const stored = cloneRow(row)
+            const key = this.#keyOf(stored)
+            if (key == null) {
+                throw new ConstraintViolationException(`${this.name}: a row needs its key`)
+            }
+            if (this.#rows.has(key) || keys.has(key)) {
+                throw new ConstraintViolationException(`${this.name}: duplicate key ${String(key)}`)
+            }
+            keys.add(key)
+            batch.push({ stored, key })
+        }
+        for (const unique of this.#uniques) {
+            const seen = new Set<unknown>()
+            for (const { stored, key } of batch) {
+                const value = unique.valueOf(stored)
+                if (value == null) continue
+                const k = valueKey(value)
+                if (seen.has(k) || unique.index.keys(value).some((other) => other !== key)) {
+                    throw new ConstraintViolationException(`${this.name}: ${unique.name} already exists`)
+                }
+                seen.add(k)
+            }
+        }
+        for (const { stored, key } of batch) this.#insertStored(stored, key)
+        return batch.length
+    }
+
+    #insertStored(stored: Row, key: K): void {
         this.#write(
             { table: this.name, op: 'insert', key, row: cloneRow(stored) },
             () => this.#set(key, stored),

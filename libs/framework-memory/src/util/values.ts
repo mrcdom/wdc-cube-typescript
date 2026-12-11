@@ -37,6 +37,38 @@ export function cloneValue<V>(value: V): V {
     return value
 }
 
+/**
+ * Copy of a JSON document as a `jsonb` column gives it back: a deep copy through `JSON.stringify` / `JSON.parse`, so
+ * the value read is what SQL would return — a `Date` becomes its ISO text, an `undefined` property disappears (in an
+ * array it becomes `null`), a number that is not finite becomes `null`, a class instance becomes a plain object.
+ * `undefined` (and `null`) give `null`.
+ */
+export function jsonCopy<V>(value: V): V {
+    if (value === undefined || value === null) {
+        return null as V
+    }
+    if (typeof value !== 'object') {
+        return (typeof value === 'number' && !Number.isFinite(value) ? null : value) as V
+    }
+    return JSON.parse(JSON.stringify(value)) as V
+}
+
+/**
+ * The key a value is grouped, indexed and looked up by: its content, so that two equal dates or byte arrays meet
+ * (`d:<instant>`, `b:<hex>`); any other value is its own key.
+ */
+export function valueKey(value: unknown): unknown {
+    if (value instanceof Date) {
+        return `d:${value.getTime()}`
+    }
+    if (value instanceof Uint8Array) {
+        let hex = 'b:'
+        for (const byte of value) hex += byte.toString(16).padStart(2, '0')
+        return hex
+    }
+    return value
+}
+
 /** Copy of a row: a shallow copy of its own properties, each value through {@link cloneValue}. */
 export function cloneRow<R extends object>(row: R): R {
     return cloneValue(row as unknown as Record<string, unknown>) as unknown as R

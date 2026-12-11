@@ -140,10 +140,10 @@ describe('MemoryQueryBuilder', () => {
         expect([...note.tags!]).toEqual([{ label: 'c' }])
     })
 
-    it('a 1:1 relation by key shortcut builds the child even with a null key; beyond it, looks it up', () => {
+    it('a 1:1 relation by key shortcut builds the child, none with a null key; beyond it, looks it up', () => {
         const { NOTE } = fixture()
         const byKey = NOTE.fetch(null, { id: PV.i64, owner: { id: PV.i64 } })
-        expect(byKey.map((n) => n.owner)).toEqual([{ id: 10 }, {}])
+        expect(byKey.map((n) => n.owner)).toEqual([{ id: 10 }, undefined])
         const looked = NOTE.fetch(null, { id: PV.i64, owner: { label: PV.str } })
         expect(looked.map((n) => n.owner)).toEqual([{ label: 'b' }, undefined])
     })

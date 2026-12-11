@@ -22,6 +22,7 @@ import { assert } from './assert.js'
 import {
     type Product,
     ProductCriteria,
+    type ProductDetails,
     type Purchase,
     PurchaseCriteria,
     type PurchaseItem,
@@ -290,6 +291,165 @@ export function storeConformance(factory: StoreFactory): ConformanceCheck[] {
         purchase!.buyDate!.setTime(0)
         assert.equal((await s.purchases.fetchById(d.purchases.first))?.buyDate, day('2024-01-10'))
     })
+
+    // :: JSON fields, value lists, relation criteria, null relations
+
+    check('json: a JSON field round-trips as jsonb; not in the default projection; results are copies', async (s) => {
+        const details: ProductDetails = { origin: 'Brazil', grades: [3, 1, 2], roast: { level: 2, notes: null } }
+        const bean: Product = { name: 'Beans', price: 9, description: 'Whole', details }
+        await s.products.insert(bean)
+        details.grades!.push(9)
+        const projection: Product = { id: PV.i64, details: {} }
+        const found = await s.products.fetchById(bean.id!, projection)
+        assert.equal(found?.details, { origin: 'Brazil', grades: [3, 1, 2], roast: { level: 2, notes: null } })
+        assert.absent((await s.products.fetchById(bean.id!))?.details, 'not in the default projection')
+        found!.details!.roast!.level = 5
+        assert.equal((await s.products.fetchById(bean.id!, projection))?.details?.roast?.level, 2)
+        await s.products.update({ id: bean.id, details: { origin: 'Peru' } })
+        assert.equal((await s.products.fetchById(bean.id!, projection))?.details, { origin: 'Peru' })
+        await s.products.update({ id: bean.id }, null, { details: {} })
+        assert.absent((await s.products.fetchById(bean.id!, projection))?.details, 'cleared')
+    })
+
+    check('value list: the product ids of a purchase, in item order; none is an empty list', async (s, d) => {
+        const p = d.products
+        const projection: Purchase = { id: PV.i64, productIds: [PV.i64] }
+        const all = await s.purchases.fetch(
+            new PurchaseCriteria().withProjection(projection).withOrderBy('OLDEST_FIRST')
+        )
+        assert.equal(
+            all.map((x) => x.productIds),
+            [[p.coffee, p.tea], [p.cocoa, p.coffee, p.cake], [p.juice]]
+        )
+        const empty: Purchase = { user: { id: d.users.carol }, buyDate: day('2024-04-01') }
+        await s.purchases.insert(empty)
+        assert.equal((await s.purchases.fetchById(empty.id!, projection))?.productIds, [])
+        assert.absent((await s.purchases.fetchById(empty.id!))?.productIds, 'not in the default projection')
+    })
+
+    check('relation criteria: a filtered 1:1 relation keeps the rows whose related row matches', async (s, d) => {
+        const named = (pattern: string) => products((c) => c.name().like(pattern))
+        const fetch = (product: Product) =>
+            s.purchaseItems.fetch(
+                new PurchaseItemCriteria()
+                    .withOrderBy('OLDEST_FIRST')
+                    .withProjection({ id: PV.i64, amount: PV.i32, product })
+            )
+        const co = await fetch(PV.filtered({ id: PV.i64, name: PV.str }, named('Co%')))
+        assert.equal(
+            co.map((i) => [i.amount, i.product?.name]),
+            [
+                [2, 'Coffee'],
+                [5, 'Cocoa'],
+                [1, 'Coffee']
+            ]
+        )
+        const byKey = await fetch(PV.filtered({ id: PV.i64 }, named('T%')))
+        assert.equal(
+            byKey.map((i) => i.product),
+            [{ id: d.products.tea }],
+            'asked only by its key, still filtered'
+        )
+        assert.equal((await fetch(PV.filtered({ id: PV.i64 }, named('Nothing%')))).length, 0)
+        assert.equal((await fetch(PV.filtered({ id: PV.i64 }, new ProductCriteria()))).length, 6, 'no condition')
+    })
+
+    check('relation key: a null reference is no bean; a missing row keeps the key', async (s, d) => {
+        const gone: Product = { name: 'Gone', price: 1, description: 'deleted' }
+        await s.products.insert(gone)
+        await s.products.update({ id: d.products.tea, replacement: { id: d.products.cake } })
+        await s.products.update({ id: d.products.cocoa, replacement: { id: gone.id } })
+        await s.products.delete(new ProductCriteria().withProductId(gone.id))
+        const replaced = async (replacement: Product) =>
+            (
+                await s.products.fetch(
+                    products((c) => c.productId().in([d.products.coffee, d.products.tea, d.products.cocoa]))
+                        .withOrderBy('OLDEST_FIRST')
+                        .withProjection({ id: PV.i64, replacement })
+                )
+            ).map((p) => p.replacement ?? null)
+        assert.equal(await replaced({ id: PV.i64 }), [null, { id: d.products.cake }, { id: gone.id }], 'by key')
+        assert.equal(
+            await replaced({ id: PV.i64, name: PV.str }),
+            [null, { id: d.products.cake, name: 'Cake' }, { id: gone.id }],
+            'beyond the key'
+        )
+        await s.products.update({ id: d.products.tea }, null, { replacement: { id: PV.i64 } })
+        assert.absent(
+            (await s.products.fetchById(d.products.tea, { id: PV.i64, replacement: { id: PV.i64 } }))?.replacement
+        )
+    })
+
+    // :: Aggregates
+
+    check('aggregate: totals by product over the criteria, ordered by product; a grand total', async (s, d) => {
+        const p = d.products
+        const all = await s.purchaseItems.totalsByProduct(new PurchaseItemCriteria())
+        assert.equal(all, [
+            { productId: p.coffee, items: 2, amount: 3, total: 31.5, minPrice: 10.5, maxPrice: 10.5 },
+            { productId: p.tea, items: 1, amount: 1, total: 4.25, minPrice: 4.25, maxPrice: 4.25 },
+            { productId: p.cocoa, items: 1, amount: 5, total: 35, minPrice: 7, maxPrice: 7 },
+            { productId: p.cake, items: 1, amount: 3, total: 31.5, minPrice: 10.5, maxPrice: 10.5 },
+            { productId: p.juice, items: 1, amount: 10, total: 30, minPrice: 3, maxPrice: 3 }
+        ])
+        const alice = new PurchaseItemCriteria()
+        alice.userId().eq(d.users.alice)
+        assert.equal(
+            (await s.purchaseItems.totalsByProduct(alice)).map((t) => [t.productId, t.amount, t.total]),
+            [
+                [p.coffee, 2, 21],
+                [p.tea, 1, 4.25],
+                [p.juice, 10, 30]
+            ]
+        )
+        const none = new PurchaseItemCriteria()
+        none.amount().gt(100)
+        assert.equal(await s.purchaseItems.totalsByProduct(none), [])
+        assert.equal(await s.purchaseItems.grandTotal(new PurchaseItemCriteria()), { items: 6, amount: 22 })
+        assert.equal(await s.purchaseItems.grandTotal(none), { items: 0, amount: null })
+    })
+
+    // :: Owned lists
+
+    check(
+        'child diff: replaceItems updates by position, inserts, deletes; undone with its transaction',
+        async (s, d) => {
+            const p = d.products
+            const second = d.purchases.second
+            const itemsOf = async () =>
+                (
+                    await s.purchaseItems.fetch(
+                        new PurchaseItemCriteria()
+                            .withPurchaseId(second)
+                            .withOrderBy('OLDEST_FIRST')
+                            .withProjection({ id: PV.i64, amount: PV.i32, price: PV.f64, product: { id: PV.i64 } })
+                    )
+                ).map((i) => [i.id, i.product?.id, i.amount, i.price])
+            const [cocoa, coffee] = await itemsOf()
+            const item = (productId: number, amount: number): PurchaseItem => ({ amount, product: { id: productId } })
+            assert.equal(
+                await s.transactions.required(() =>
+                    s.purchases.replaceItems(second, [item(p.cocoa, 5), item(p.tea, 2)])
+                ),
+                { inserted: 0, updated: 1, deleted: 1 }
+            )
+            assert.equal(await itemsOf(), [cocoa, [coffee[0], p.tea, 2, 4.25]], 'same keys, price recomputed')
+            const grown = await s.transactions.required(() =>
+                s.purchases.replaceItems(second, [item(p.cocoa, 5), item(p.tea, 2), item(p.juice, 1), item(p.cake, 1)])
+            )
+            assert.equal(grown, { inserted: 2, updated: 0, deleted: 0 })
+            const before = await itemsOf()
+            assert.equal(before.length, 4)
+            await assert.rejects(
+                s.transactions.required(async () => {
+                    await s.purchases.replaceItems(second, [item(p.coffee, 9)])
+                    throw new Error('rollback')
+                }),
+                Error
+            )
+            assert.equal(await itemsOf(), before, 'rolled back')
+        }
+    )
 
     // :: Operators
 

@@ -8,7 +8,7 @@
 
 import type { Condition } from '../sql/Field.js'
 import type { Select } from '../sql/Statement.js'
-import type { QueryContext } from './QueryContext.js'
+import type { QueryAmbient, QueryContext } from './QueryContext.js'
 
 /**
  * WHERE clause builder for child queries (1:N and 1:1 relations).
@@ -77,6 +77,15 @@ export class JsonChildQueryBuilder<S, C> {
             throw new TypeError(`the criteria is not a ${type.name}`)
         }
         return this.criteriaRef
+    }
+
+    /**
+     * The ambient values of the query (language, reference day…), for conditions that depend on them.
+     *
+     * @throws Error when the query was asked without them
+     */
+    get ambient(): QueryAmbient {
+        return this.ctx.ambient
     }
 
     /** A name unique in the statement. */

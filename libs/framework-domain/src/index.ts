@@ -37,6 +37,7 @@ export {
 export { type HasSlice, type HasCriteria, hasSlice, hasCriteria } from './projection/HasSlice.js'
 export { ProjectionList, ProjectionSet } from './projection/ProjectionList.js'
 export { ProjectionValues } from './projection/ProjectionValues.js'
+export { criteriaOf, filteredBean } from './projection/FilteredBean.js'
 export {
     ProjectionCollectionCodec,
     type ProjectionEnvelope,

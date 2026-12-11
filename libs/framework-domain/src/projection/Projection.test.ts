@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ComparableCriterion } from '../criteria/Criterion.js'
 import { CriterionCodec, type JsonObject, type JsonValue } from '../criteria/CriterionCodec.js'
 import { InvalidRequestException } from '../exception/BusinessException.js'
+import { criteriaOf as criteriaOfBean } from './FilteredBean.js'
 import { hasCriteria, hasSlice } from './HasSlice.js'
 import { ProjectionCollectionCodec } from './ProjectionCollectionCodec.js'
 import { ProjectionList, ProjectionSet } from './ProjectionList.js'
@@ -125,5 +126,17 @@ describe('ProjectionCollectionCodec', () => {
         expect(() => read({ shape: {}, offset: '1' })).toThrow(InvalidRequestException)
         expect(() => read({ where: {} })).toThrow(InvalidRequestException)
         expect(() => read([])).toThrow(InvalidRequestException)
+    })
+})
+
+describe('filtered bean', () => {
+    it('keeps the bean unchanged and the criteria aside', () => {
+        const bean = { id: 1 }
+        const criteria = { kind: 'c' }
+        expect(PV.filtered(bean, criteria)).toBe(bean)
+        expect(Object.keys(bean)).toEqual(['id'])
+        expect(criteriaOfBean(bean)).toBe(criteria)
+        expect(criteriaOfBean({ id: 2 })).toBeUndefined()
+        expect(criteriaOfBean(undefined)).toBeUndefined()
     })
 })

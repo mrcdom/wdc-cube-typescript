@@ -6,6 +6,7 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
+import { filteredBean } from './FilteredBean.js'
 import { ProjectionList, ProjectionSet } from './ProjectionList.js'
 
 /**
@@ -56,5 +57,10 @@ export class ProjectionValues {
     /** A projected 1:N collection as a set: the item's projection plus the child criteria. */
     singletonSet<T>(bean: T, criteria?: unknown): ProjectionSet<T> {
         return new ProjectionSet(bean, criteria)
+    }
+
+    /** The projection of a to-one relation carrying the related entity's criteria (see {@link filteredBean}). */
+    filtered<T extends object>(bean: T, criteria: unknown): T {
+        return filteredBean(bean, criteria)
     }
 }

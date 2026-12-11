@@ -46,6 +46,24 @@ describe('MemoryCriterionTranslator', () => {
         expect(pick(none as never)).toEqual([])
     })
 
+    it('IN looks values up by content, keeps the mixed-kind rules', () => {
+        const at = (v: unknown) => ({ v })
+        const isIn = (values: unknown[]) => {
+            const c = num()
+            c.restore('IN', values as number[])
+            return T.translate<Row, unknown>(col, c as never)!
+        }
+        expect(isIn([new Date(5), new Date(7)])(at(new Date(7)))).toBe(true)
+        expect(isIn([new Date(5)])(at(new Date(6)))).toBe(false)
+        expect(isIn([new Uint8Array([1, 2])])(at(new Uint8Array([1, 2])))).toBe(true)
+        expect(isIn(['a', 'b'])(at('b'))).toBe(true)
+        expect(isIn([1n, 2n])(at(2))).toBe(true)
+        expect(isIn([1, 2n])(at(2))).toBe(true)
+        expect(isIn([1, 2])(at(2n))).toBe(true)
+        expect(() => isIn([1, 2])(at('2'))).toThrow(TypeError)
+        expect(isIn([false])(at(false))).toBe(true)
+    })
+
     it('refuses an ordered comparison with null, or a wrong value count', () => {
         const c = num()
         // bypass restore's checks through a subclass, as a buggy transport could

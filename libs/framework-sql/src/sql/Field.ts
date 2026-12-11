@@ -372,3 +372,29 @@ export function subquery<T = unknown>(query: SqlNode): Field<T> {
 export function count(): Field<number> {
     return inline<number>('count(*)')
 }
+
+class RowField extends Field<readonly unknown[]> {
+    constructor(readonly fields: readonly Field<unknown>[]) {
+        super()
+    }
+
+    render(ctx: RenderContext): string {
+        return '(' + this.fields.map((f) => f.render(ctx)).join(', ') + ')'
+    }
+}
+
+/**
+ * A row value: `(a, b)`. Compares as a whole, which is how a composite key is matched against a subquery:
+ *
+ * ```ts
+ * row(t.PRODUCT_ID, t.UNIT_ID).in(select(k.PRODUCT_ID, k.UNIT_ID).from(k).where(...))
+ * ```
+ *
+ * A single field is returned as it is (no parentheses).
+ */
+export function row(...fields: Field<unknown>[]): Field<readonly unknown[]> {
+    if (fields.length === 0) {
+        throw new Error('row(): at least one field')
+    }
+    return fields.length === 1 ? (fields[0] as Field<readonly unknown[]>) : new RowField(fields)
+}

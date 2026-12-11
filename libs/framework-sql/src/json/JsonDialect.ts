@@ -20,8 +20,10 @@ export type JsonFieldType =
     | 'DATETIME'
     /** BINARY/BLOB — serialized as a Base64 string. */
     | 'BINARY'
-    /** Already valid JSON (relation subqueries). Included without further formatting. */
+    /** Already valid JSON text (relation subqueries). Included without further formatting. */
     | 'RAW_JSON'
+    /** A JSON value of the database (`json`/`jsonb` column or expression), included as its JSON text. */
+    | 'JSON'
 
 /**
  * Field entry used by {@link JsonDialect} to build a JSON object.
@@ -54,6 +56,9 @@ export interface JsonDialect {
      */
     jsonObject(entries: readonly JsonFieldEntry[]): Field<string>
 
+    /** The JSON text of one value of the given logical type (`null` included): an element of a value list. */
+    jsonValue(field: Field<unknown>, type: JsonFieldType): Field<string>
+
     /**
      * Builds an aggregation expression that produces a JSON array from multiple rows. Used for 1:N relations
      * (correlated subselect).
@@ -74,4 +79,11 @@ export interface JsonDialect {
      * (H2 answers that the outer column is not found), the slice is an `IN` over the primary key.
      */
     supportsCorrelatedDerivedTable(): boolean
+
+    /**
+     * Whether to-one relations may be read through a lateral join (`LEFT JOIN LATERAL (…) ON TRUE`) instead of a
+     * correlated scalar subquery per row. Where it may, the database plans the relation as a join (PostgreSQL pulls a
+     * simple lateral subquery up into the join tree, so a hash or merge join can serve a whole page at once).
+     */
+    supportsLateralJoin(): boolean
 }

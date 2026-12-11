@@ -8,7 +8,7 @@
 
 import { fieldOf, inline, type Field, type SortField } from '../sql/Field.js'
 import { SqlList, type RenderContext } from '../sql/Sql.js'
-import type { JsonDialect, JsonFieldEntry } from './JsonDialect.js'
+import type { JsonDialect, JsonFieldEntry, JsonFieldType } from './JsonDialect.js'
 
 function escapeKey(key: string): string {
     return key.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll("'", "''")
@@ -16,13 +16,18 @@ function escapeKey(key: string): string {
 
 /** The JSON value expression of an entry. */
 function valueExpr(e: JsonFieldEntry, ctx: RenderContext): string {
-    const value = e.field.render(ctx)
-    switch (e.type) {
+    return valueOf(e.field.render(ctx), e.type)
+}
+
+function valueOf(value: string, type: JsonFieldType): string {
+    switch (type) {
         // encode() breaks lines every 76 chars (RFC 2045); the reader skips them
         case 'BINARY':
             return `coalesce(to_json(encode(${value}, 'base64'))::text, 'null')`
         case 'RAW_JSON':
             return `coalesce(${value}, 'null')`
+        case 'JSON':
+            return `coalesce((${value})::text, 'null')`
         default:
             return `coalesce(to_json(${value})::text, 'null')`
     }
@@ -73,6 +78,10 @@ export class PostgresJsonDialect implements JsonDialect {
         })
     }
 
+    jsonValue(field: Field<unknown>, type: JsonFieldType): Field<string> {
+        return fieldOf<string>({ render: (ctx) => valueOf(field.render(ctx), type) })
+    }
+
     jsonArrayAgg(jsonElement: Field<string>, order?: readonly SortField[] | null): Field<string> {
         if (order == null || order.length === 0) {
             return fieldOf<string>({
@@ -91,6 +100,10 @@ export class PostgresJsonDialect implements JsonDialect {
     }
 
     supportsOrderedAggregation(): boolean {
+        return true
+    }
+
+    supportsLateralJoin(): boolean {
         return true
     }
 }

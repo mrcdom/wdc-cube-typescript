@@ -8,7 +8,10 @@
 
 import type { QueryAmbient } from 'wdc-framework-domain'
 
+import type { Select } from '../sql/Statement.js'
+import type { TableLike } from '../sql/Table.js'
 import type { JsonDialect } from './JsonDialect.js'
+import type { JoinSpec, JsonJoin } from './JsonJoin.js'
 import { PostgresJsonDialect } from './PostgresJsonDialect.js'
 
 /**
@@ -41,6 +44,12 @@ export class QueryContext {
     readonly #ambient: QueryAmbient | undefined
     #uniqueInt = 0
     #exactNumbers = false
+    /** The joins asked for, per join and per qualifier of the row's table: the joined table. */
+    readonly #joined = new Map<JsonJoin<never, TableLike>, Map<string, TableLike>>()
+    /** The select that reads each table (by qualifier), once it is known: the joins asked for it go to its `FROM`. */
+    readonly #readers = new Map<string, Select>()
+    /** The joins asked for a table whose select is not known yet, by qualifier. */
+    readonly #pending = new Map<string, JoinSpec<TableLike>[]>()
 
     constructor(dialect: JsonDialect = PostgresJsonDialect.INSTANCE, ambient?: QueryAmbient) {
         this.#dialect = dialect
@@ -88,5 +97,63 @@ export class QueryContext {
     /** Whether some field of the statement needs the exact text of its numbers. */
     get exactNumbers(): boolean {
         return this.#exactNumbers
+    }
+
+    // :: Joins on demand
+
+    /**
+     * The table the join brings to the given row's table, joined (`LEFT JOIN … ON …`) to the select that reads that
+     * table — once, however many times it is asked for. See {@link JsonJoin}.
+     *
+     * The library's selects take the joins (the root's, the slice's, the count's, a collection's, a relation's); a
+     * statement built by hand takes them with {@link attachJoins}.
+     */
+    join<T extends TableLike, J extends TableLike>(table: T, join: JsonJoin<T, J>): J {
+        const byTable = this.#joined.get(join as JsonJoin<never, TableLike>) ?? new Map<string, TableLike>()
+        this.#joined.set(join as JsonJoin<never, TableLike>, byTable)
+        const known = byTable.get(table.qualifier)
+        if (known !== undefined) {
+            return known as J
+        }
+        const spec = join.build(table, this, `${table.qualifier}_${join.name}`)
+        byTable.set(table.qualifier, spec.table)
+        const reader = this.#readers.get(table.qualifier)
+        if (reader !== undefined) {
+            reader.leftJoin(spec.table, spec.on)
+        } else {
+            const pending = this.#pending.get(table.qualifier) ?? []
+            pending.push(spec)
+            this.#pending.set(table.qualifier, pending)
+        }
+        return spec.table
+    }
+
+    /**
+     * Says which select reads the table: the joins asked for it ({@link join}), before and after, go to that select's
+     * `FROM` (attached to its last `FROM` item). Returns the select.
+     */
+    attachJoins(query: Select, table: TableLike): Select {
+        this.#readers.set(table.qualifier, query)
+        const pending = this.#pending.get(table.qualifier)
+        if (pending !== undefined) {
+            this.#pending.delete(table.qualifier)
+            for (const spec of pending) {
+                query.leftJoin(spec.table, spec.on)
+            }
+        }
+        return query
+    }
+
+    /**
+     * Refuses a statement with a join asked for a table that no select of it reads: its columns would refer to an
+     * alias the statement does not declare.
+     *
+     * @throws Error naming the table and the join
+     */
+    checkJoins(): void {
+        for (const [qualifier, pending] of this.#pending) {
+            const names = pending.map((spec) => spec.table.qualifier).join(', ')
+            throw new Error(`joined ${names} to ${qualifier}, which no select of the statement reads (attachJoins)`)
+        }
     }
 }

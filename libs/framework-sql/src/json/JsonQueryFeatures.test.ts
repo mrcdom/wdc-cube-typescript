@@ -247,8 +247,10 @@ describe('root slice', () => {
         )
         expect(page.map((c) => c.name)).toEqual(['Dee', 'Cid'])
         expect(log[0]).toMatch(
-            /WHERE "c\d+"\."ID" IN \(SELECT "c\d+"\."ID" FROM "CL_CUSTOMER" AS "c\d+" ORDER BY .* LIMIT \$\d+ OFFSET \$\d+\)/
+            /FROM \(SELECT "c\d+"\."ID" AS "_k1", "c\d+"\."NAME" AS "_o1", "c\d+"\."ID" AS "_o2" FROM "CL_CUSTOMER" AS "c\d+" ORDER BY "_o1" DESC, "_o2" ASC LIMIT \$\d+ OFFSET \$\d+\) AS "k\d+" JOIN "CL_CUSTOMER" AS "c\d+" ON "c\d+"\."ID" = "k\d+"\."_k1"/
         )
+        // the page is ordered by the values the slice was ordered by
+        expect(log[0]).toMatch(/ORDER BY "k\d+"\."_o1" DESC, "k\d+"\."_o2" ASC$/)
     })
 
     it('honors the where clause and the filtered relations in the cut', async () => {
@@ -259,7 +261,7 @@ describe('root slice', () => {
         expect(page.map((c) => c.id)).toEqual([2])
     })
 
-    it('matches a composite key as a row value', async () => {
+    it('joins a composite key column by column', async () => {
         const page = await PHONES.fetch({ number: PV.str }, noWhere, {
             executor,
             orderBy: (t) => [t.NUMBER.desc()],
@@ -267,9 +269,7 @@ describe('root slice', () => {
             limit: 3
         })
         expect(page.map((p) => p.number)).toEqual(['312', '311', '211'])
-        expect(log[0]).toMatch(
-            /\("ph\d+"\."CUSTOMER_ID", "ph\d+"\."POS"\) IN \(SELECT "ph\d+"\."CUSTOMER_ID", "ph\d+"\."POS"/
-        )
+        expect(log[0]).toMatch(/ON \("ph\d+"\."CUSTOMER_ID" = "k\d+"\."_k1" AND "ph\d+"\."POS" = "k\d+"\."_k2"\)/)
     })
 
     it('cuts whole rows in a derived table when there is no key', async () => {

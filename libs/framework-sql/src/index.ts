@@ -74,6 +74,7 @@ export { diffChildren, sameValue, type ChildListSpec, type ChildListDiff } from 
 export { jsonFieldEntry, type JsonDialect, type JsonFieldEntry, type JsonFieldType } from './json/JsonDialect.js'
 export { PostgresJsonDialect } from './json/PostgresJsonDialect.js'
 export { QueryContext, type QueryAmbient } from './json/QueryContext.js'
+export { JsonJoin, type JoinSpec } from './json/JsonJoin.js'
 export { RelationKey, type ColumnOf } from './json/RelationKey.js'
 export { JsonChildQueryBuilder } from './json/JsonChildQueryBuilder.js'
 export type {

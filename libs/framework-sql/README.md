@@ -95,12 +95,14 @@ const list = await USERS.fetch(
 `select`, `fetch`, `fetchOne` and `fetchToList` take options after the where clause (`FetchOptions`):
 
 - `orderBy: (t, ctx) => SortField[]` — the order of the rows. Break ties by the key, or pages may overlap.
-- `offset`, `limit` — the slice. The rows that stay are chosen first, in a subquery that reads only their key
-  (`WHERE id IN (SELECT id … ORDER BY … LIMIT … OFFSET …)`), and only they are projected; a slice written in the where
-  clause (`q.limit(…)`) makes the database build the JSON of every row it reads, the skipped ones included. The key is
-  the table's primary key — a composite one is matched as a row value, `(a, b) IN (…)` — or the `key` option; a table
-  with neither is cut in a derived table of the whole rows. With a slice, the where clause should only add
-  conditions: it also runs in the subquery of the keys.
+- `offset`, `limit` — the slice. The rows that stay are chosen first, in a subquery that reads only their key and the
+  values they are ordered by, and only they are projected, ordered by those values again
+  (`FROM (SELECT id AS _k1, <sort> AS _o1 … ORDER BY _o1 LIMIT … OFFSET …) k JOIN t ON t.id = k._k1 ORDER BY k._o1`):
+  an expensive sort value (a subquery, a joined table) is computed for the rows the slice reads, never again for the
+  page. A slice written in the where clause (`q.limit(…)`) makes the database build the JSON of every row it reads,
+  the skipped ones included. The key is the table's primary key — a composite one is joined column by column — or the
+  `key` option (it must identify the row); a table with neither is cut in a derived table of the whole rows. With a
+  slice, the where clause should only add conditions (and joins on demand): it also runs in the subquery of the keys.
 - `ambient` — the values of the request a static mapping needs (see below).
 - `executor` — runs the statement on this executor instead of the builder's `setExecutor` supplier: a repository
   instance bound to one connection needs no global holder.
@@ -127,12 +129,58 @@ declare module 'wdc-framework-domain' {
   }
 }
 
-qb.addStr('name', (t, ctx) => (ctx.ambient.locale === 'pt-BR' ? sql<string>`COALESCE(NULLIF(${t.NAME_PT}, ''), ${t.NAME})` : t.NAME))
+qb.addStr('name', (t, ctx) =>
+  ctx.ambient.locale === 'pt-BR' ? sql<string>`COALESCE(NULLIF(${t.NAME_PT}, ''), ${t.NAME})` : t.NAME
+)
 
 await UNITS.fetch(prj, where, { ambient: { locale: 'pt-BR', day: '2026-12-11' } })
 ```
 
 Reading `ctx.ambient` in a query asked without one throws; `ctx.hasAmbient()` tells.
+
+### Joins on demand
+
+A sort key on another table, or a sum over a child table, written as a correlated subquery is evaluated once per row:
+fine for the rows of a page, slow when it filters or orders thousands. A `JsonJoin` reads the other side once — a hash
+join to a small table, or a derived table aggregated once — and only in the statements that ask for it: column
+getters, conditions and orderings call `ctx.join(table, JOIN)`, which joins it (`LEFT JOIN … ON …`) to the select that
+reads that table — the root's, the slice's, the count's, an aggregate's, a collection's — once however many times it is
+asked, and returns the joined table.
+
+```ts
+const CATEGORY = new JsonJoin('category', (t: EnProduct, _ctx, alias) => {
+  const c = EN_CATEGORY.as(alias)
+  return { table: c, on: c.ID.eq(t.CATEGORY_ID) }
+})
+
+// the levels' sums, of the request's unit: a derived table grouped by the correlated column
+class StockSums extends DerivedTable {
+  readonly PRODUCT_ID = new Column<number>(this, 'product_id')
+  readonly QUANTITY = new Column<number | null>(this, 'quantity')
+}
+const STOCK = new JsonJoin('stock', (t: EnProduct, ctx, alias) => {
+  const l = EN_STOCK_LEVEL.as(`${alias}_l`)
+  const unitId = ctx.ambient.unitId
+  const sums = new StockSums(
+    select(l.PRODUCT_ID.as('product_id'), sql`sum(${l.QUANTITY})`.as('quantity'))
+      .from(l)
+      .where(unitId === undefined ? null : l.UNIT_ID.eq(unitId))
+      .groupBy(l.PRODUCT_ID),
+    alias
+  )
+  return { table: sums, on: sums.PRODUCT_ID.eq(t.ID) }
+}).setOrdering((t, criteria, ctx) => [translated(ctx.join(t, CATEGORY).NAME, ctx).asc(), t.ID.asc()])
+q.where(sql`coalesce(${ctx.join(t, STOCK).QUANTITY}, 0)`.le(0))
+```
+
+The join is a `LEFT JOIN` (the row stays; the joined columns read `NULL` when nothing matches) and must not multiply
+the rows: join by a key of the other side. Its alias is the row's followed by the join's name (`pr2_category`). A
+statement built by hand takes the joins with `ctx.attachJoins(select, table)`; a fetch, count or aggregate refuses a
+join asked for a table none of its selects reads (`ctx.checkJoins()`).
+
+Why on demand, and not a join declared on the mapping: the same mapping serves the page (where the correlated form is
+cheaper), the count (no ordering), and the slice (filter and order over every row); only the callbacks know which
+expression a statement needs, and the joined table depends on the request (the ambient).
 
 ## To-one relations
 
@@ -247,33 +295,34 @@ A repository written for SQL has a memory twin of the same shape: the same mappi
 same results. What differs is only where the data is (a table instance and its columns, or a stored row and its
 properties) and who translates the criteria (the SQL repository, in its where clause; the memory mapping itself).
 
-| Feature | `wdc-framework-sql` | `wdc-framework-memory` |
-| --- | --- | --- |
-| Builder | `new JsonQueryBuilder<Bean, Table>()`, `setAlias`, `setTableFactory`, `setExecutor` | `new MemoryQueryBuilder<Bean, Row>()`, `setTable(table)` or `setTable((ctx) => table)` |
-| Field, short form | `.addI64('id', (t) => t.ID)` | `.addI64('id', (r) => r.id)` |
-| Field, long form | `.addI64('id', get, set, (t, ctx) => t.ID)` | `.addI64('id', get, set, (r, ctx) => r.id)` |
-| Kinds | `addI64/I32/F64/Dec/Str/Bit/Odt/Ldt/Date/Bin/Json` | the same |
-| Enum | `addEnm('status', values, column)`; long: `(fn, get, set, sentinel, parser, column)` | `addEnm('status', values, column)`; long: `(name, get, set, column, sentinel)` |
-| A kind chosen at run time | `addScalar(fn, get, set, JsonValueKinds.x, sentinel, column)` | `addField(name, get, set, column, sentinel)` |
-| Value list | `addValueListField('ids', { table, value, kind, where: (cq) => cq.child.FK.eq(cq.parent.ID), orderBy: (t) => t.POS })` | `addValueListField('ids', { table, value, kind, where: { parent: (r) => r.id, child: (r) => r.fk }, orderBy: (r) => r.pos })` |
-| To-one relation | `addBeanField('user', target, (cq) => cq.child.ID.eq(cq.parent.USER_ID), (k) => k.addI64('id', (t) => t.USER_ID))` | `addBeanField('user', target, { parent: (r) => r.userId, child: (r) => r.id }, (k) => k.addI64('id', (r) => r.userId))` |
-| Collections | `addBeanListField` / `addBeanSetField('items', target, join)` | the same |
-| Relation target | a `JsonQuery`, or `{ QUERY, applyConditions? }` (a repository class or object) | a `MemoryQuery`, or `{ QUERY }` |
-| Criteria of a relation | `applyConditions(cq)` of the target (`cq.criteria`) | the target mapping's own criterion mappings |
-| Criteria of the root | the repository's where clause (`CriterionTranslator`) | `addCriterion`, `addKeyCriterion`, `addCriterionAny`, `addCriterionCondition` |
-| Ambient values | `QueryAmbient` of `wdc-framework-domain`; `{ ambient }` per call; `ctx.ambient` in the callbacks | the same |
-| Fetch | `fetch(prj, where, { orderBy, offset, limit, key, ambient, executor })` | `fetch(criteria, prj, { offset, limit, ambient })` (order: `setOrdering`; `RowCap` applied) |
-| Count | `fetchCount(where, { projection, ambient, executor })` | `count(criteria, { projection, ambient })` |
-| Aggregate | `await Q.aggregate({ groupBy, measures, where, projection, having, orderBy }, { ambient, executor })` | `Q.aggregate({ groupBy, measures, where, projection, having, orderBy }, { ambient })` |
-| Aggregate `where` / `having` | a `WhereClause` / `(exprs) => Condition` | the criteria or `(row) => boolean` / `(result) => boolean` |
-| Measures | `Measure.count/countDistinct/sum/avg/min/max(over, { kind, scale })` | the same |
-| Aggregate result | `[{ <group keys>, <measures> }]`, flat, ordered by the group keys | the same |
-| Owned list | `await diffChildren(executor, { table, ownerColumn, ownerKey, positionColumn` or `key, oldItems, newItems, write, changed?, batchSize? })` | `diffChildren({ table, oldRows, newItems, write, changed? })` |
-| Owned list result | `{ inserted, updated, deleted }` | the same |
-| Multi-row insert | `insertInto(t).values(items, (row, item, i) => …)` | `table.insertAll(rows)` |
-| Composite key | `row(a, b).in(…)`; the `key` fetch option | keys are plain values |
-| Lookup by key | the database's index | `addKeyCriterion` (`RowSource.get`) |
-| Child query accessors | `cq.child`, `cq.parent` (`getChildTable()`, `getSuperTable()`) | `{ parent, child }` of the join |
+| Feature                               | `wdc-framework-sql`                                                                                                                        | `wdc-framework-memory`                                                                                                        |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Builder                               | `new JsonQueryBuilder<Bean, Table>()`, `setAlias`, `setTableFactory`, `setExecutor`                                                        | `new MemoryQueryBuilder<Bean, Row>()`, `setTable(table)` or `setTable((ctx) => table)`                                        |
+| Field, short form                     | `.addI64('id', (t) => t.ID)`                                                                                                               | `.addI64('id', (r) => r.id)`                                                                                                  |
+| Field, long form                      | `.addI64('id', get, set, (t, ctx) => t.ID)`                                                                                                | `.addI64('id', get, set, (r, ctx) => r.id)`                                                                                   |
+| Kinds                                 | `addI64/I32/F64/Dec/Str/Bit/Odt/Ldt/Date/Bin/Json`                                                                                         | the same                                                                                                                      |
+| Enum                                  | `addEnm('status', values, column)`; long: `(fn, get, set, sentinel, parser, column)`                                                       | `addEnm('status', values, column)`; long: `(name, get, set, column, sentinel)`                                                |
+| A kind chosen at run time             | `addScalar(fn, get, set, JsonValueKinds.x, sentinel, column)`                                                                              | `addField(name, get, set, column, sentinel)`                                                                                  |
+| Value list                            | `addValueListField('ids', { table, value, kind, where: (cq) => cq.child.FK.eq(cq.parent.ID), orderBy: (t) => t.POS })`                     | `addValueListField('ids', { table, value, kind, where: { parent: (r) => r.id, child: (r) => r.fk }, orderBy: (r) => r.pos })` |
+| To-one relation                       | `addBeanField('user', target, (cq) => cq.child.ID.eq(cq.parent.USER_ID), (k) => k.addI64('id', (t) => t.USER_ID))`                         | `addBeanField('user', target, { parent: (r) => r.userId, child: (r) => r.id }, (k) => k.addI64('id', (r) => r.userId))`       |
+| Collections                           | `addBeanListField` / `addBeanSetField('items', target, join)`                                                                              | the same                                                                                                                      |
+| Relation target                       | a `JsonQuery`, or `{ QUERY, applyConditions? }` (a repository class or object)                                                             | a `MemoryQuery`, or `{ QUERY }`                                                                                               |
+| Criteria of a relation                | `applyConditions(cq)` of the target (`cq.criteria`)                                                                                        | the target mapping's own criterion mappings                                                                                   |
+| Criteria of the root                  | the repository's where clause (`CriterionTranslator`)                                                                                      | `addCriterion`, `addKeyCriterion`, `addCriterionAny`, `addCriterionCondition`                                                 |
+| Ambient values                        | `QueryAmbient` of `wdc-framework-domain`; `{ ambient }` per call; `ctx.ambient` in the callbacks                                           | the same                                                                                                                      |
+| Fetch                                 | `fetch(prj, where, { orderBy, offset, limit, key, ambient, executor })`                                                                    | `fetch(criteria, prj, { offset, limit, ambient })` (order: `setOrdering`; `RowCap` applied)                                   |
+| Count                                 | `fetchCount(where, { projection, ambient, executor })`                                                                                     | `count(criteria, { projection, ambient })`                                                                                    |
+| Aggregate                             | `await Q.aggregate({ groupBy, measures, where, projection, having, orderBy }, { ambient, executor })`                                      | `Q.aggregate({ groupBy, measures, where, projection, having, orderBy }, { ambient })`                                         |
+| Aggregate `where` / `having`          | a `WhereClause` / `(exprs) => Condition`                                                                                                   | the criteria or `(row) => boolean` / `(result) => boolean`                                                                    |
+| Measures                              | `Measure.count/countDistinct/sum/avg/min/max(over, { kind, scale })`                                                                       | the same                                                                                                                      |
+| Aggregate result                      | `[{ <group keys>, <measures> }]`, flat, ordered by the group keys                                                                          | the same                                                                                                                      |
+| Owned list                            | `await diffChildren(executor, { table, ownerColumn, ownerKey, positionColumn` or `key, oldItems, newItems, write, changed?, batchSize? })` | `diffChildren({ table, oldRows, newItems, write, changed? })`                                                                 |
+| Owned list result                     | `{ inserted, updated, deleted }`                                                                                                           | the same                                                                                                                      |
+| Multi-row insert                      | `insertInto(t).values(items, (row, item, i) => …)`                                                                                         | `table.insertAll(rows)`                                                                                                       |
+| Composite key                         | `row(a, b).in(…)`; the `key` fetch option                                                                                                  | keys are plain values                                                                                                         |
+| Another table in a filter or ordering | `ctx.join(t, new JsonJoin(name, build))`, joined on demand                                                                                 | the stored rows (a cached index or sum)                                                                                       |
+| Lookup by key                         | the database's index                                                                                                                       | `addKeyCriterion` (`RowSource.get`)                                                                                           |
+| Child query accessors                 | `cq.child`, `cq.parent` (`getChildTable()`, `getSuperTable()`)                                                                             | `{ parent, child }` of the join                                                                                               |
 
 The same semantics on both sides, checked by the shared conformance suite:
 
@@ -375,7 +424,8 @@ field short forms (`addXxx(name, column)`, `addEnm(name, values, column)`) and t
 `JsonValueKinds`, filtered to-one relations (`ProjectionValues.filtered`), `JsonQuery.aggregate(spec)` and `Measure`
 (the memory spec and result), `fetchCount` options, `Select` joins (`join`, `leftJoin`, `leftJoinLateral`), `groupBy`
 and `having`, `row(...)`, multi-row `Insert.values`, `InsertRow`, `ColumnSetter`, `Update.hasValues`, `diffChildren`
-(by position or by key) and `sameValue`.
+(by position or by key) and `sameValue`, joins on demand (`JsonJoin`, `QueryContext.join`, `attachJoins`,
+`checkJoins`).
 
 Behavior changes:
 
@@ -395,6 +445,9 @@ Behavior changes:
 - `FieldOrValue<T>` accepts a nullable expression (`Field<T | null>`), so a nullable foreign key compares with a key.
 - A child collection's slice over a composite primary key (dialects without correlated derived tables) is matched as a
   row value instead of refused.
+- **The root slice joins its keys.** The page is `FROM (keys and sort values … LIMIT) k JOIN t ON <key>` ordered by
+  the slice's sort values, instead of `WHERE key IN (keys)` ordered by the ordering's expressions again: same rows,
+  same order, each sort value computed once. A `key` option must identify the row (an `IN` hid duplicates).
 
 ## License
 

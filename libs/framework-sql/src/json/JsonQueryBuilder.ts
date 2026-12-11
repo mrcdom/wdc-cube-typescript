@@ -8,10 +8,10 @@
 
 import { beanGetter, beanSetter, criteriaOf, hasCriteria, hasSlice, type BeanKeys } from 'wdc-framework-domain'
 
-import { Condition, exists, fieldOf, row, SortField, sql, subquery, type Field } from '../sql/Field.js'
+import { Condition, exists, fieldOf, inline, row, SortField, sql, subquery, type Field } from '../sql/Field.js'
 import { quoteName, type SqlNode } from '../sql/Sql.js'
 import { fetchCount, select, selectCount, selectOne, type Select, type SqlExecutor } from '../sql/Statement.js'
-import type { Table } from '../sql/Table.js'
+import { Column, type Table } from '../sql/Table.js'
 import {
     measureSql,
     type AggregateOrder,
@@ -161,6 +161,16 @@ function primaryKeyOf(table: Table): readonly Field<unknown>[] {
         throw new Error(`collection slicing requires a primary key, and ${table.tableName} declares none`)
     }
     return pk
+}
+
+/**
+ * Refuses an ordered collection where the dialect cannot order inside the aggregation, instead of returning it out of
+ * the requested order: a wrongly ordered result passes for correct, and the error only shows up far from here.
+ */
+function requireOrderedAggregation(dialect: JsonDialect, sort: readonly SortField[] | null | undefined): void {
+    if (sort != null && sort.length > 0 && !dialect.supportsOrderedAggregation()) {
+        throw new Error('the dialect cannot order inside the aggregation; order the collection on the application side')
+    }
 }
 
 /** Puts the lateral joins of a projection in the query's `FROM`. */
@@ -570,7 +580,8 @@ export class JsonQueryBuilder<B, T extends Table> {
                           : [order as SortField | Field<unknown>]
                       ).map((o) => (o instanceof SortField ? o : o.asc()))
             const dialect = ctx.dialect()
-            const query = select(dialect.jsonArrayAgg(dialect.jsonValue(value, kind.type), sort).as('v_json')).from(
+            const query = ctx.attachJoins(
+                select(dialect.jsonArrayAgg(dialect.jsonValue(value, kind.type), sort).as('v_json')).from(tbChild),
                 tbChild
             )
             const cq = new JsonChildQueryBuilder<T, Table>(ctx, table)
@@ -991,12 +1002,15 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const joins: LateralJoin[] = []
         const projection = this.projection(ctx, table, prjBean, joins)
         const prjField = isAgg ? ctx.dialect().jsonArrayAgg(projection) : projection
-        return addJoins(select(prjField.as(this.#me.tableName() + '_json')).from(from), joins)
+        return ctx.attachJoins(addJoins(select(prjField.as(this.#me.tableName() + '_json')).from(from), joins), table)
     }
 
     select(prjBean: B | null | undefined, whereClause: WhereClause<T>, options?: FetchOptions<T>): Select {
         this.#check(prjBean)
-        return this.#selectRoot(new QueryContext(this.#me.dialect(), options?.ambient), prjBean, whereClause, options)
+        const ctx = new QueryContext(this.#me.dialect(), options?.ambient)
+        const query = this.#selectRoot(ctx, prjBean, whereClause, options)
+        ctx.checkJoins()
+        return query
     }
 
     #selectRoot(
@@ -1027,9 +1041,9 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const keyOf = options?.key ?? ((t: T) => t.primaryKey())
         const tbKey = this.#me.newTable(name + ctx.nextUniqueInt())
         const keyColumns = fieldList(keyOf(tbKey))
-        const cut = (q: Select, table: T): Select => {
+        const cut = (q: Select, table: T, sort: readonly SortField[] | null | undefined): Select => {
+            ctx.attachJoins(q, table)
             where(table, q, ctx)
-            const sort = order?.(table, ctx)
             if (sort != null && sort.length > 0) q.orderBy(sort)
             if (limit != null) q.limit(limit)
             if (offset != null && offset > 0) q.offset(offset)
@@ -1038,18 +1052,39 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
 
         if (keyColumns.length === 0) {
             // No key to say which rows: the whole rows are cut in a derived table, read under the root's alias.
-            const slice = cut(select(...tbKey.fields()).from(tbKey), tbKey)
+            const slice = cut(select(...tbKey.fields()).from(tbKey), tbKey, order?.(tbKey, ctx))
             const query = this.#projected(ctx, prjBean, tbRoot, slice.asTable(tbRoot.qualifier), false)
             const sort = order?.(tbRoot, ctx)
             if (sort != null && sort.length > 0) query.orderBy(sort)
             return query
         }
 
-        const keys = cut(select(...keyColumns).from(tbKey), tbKey)
-        const query = this.#projected(ctx, prjBean, tbRoot, tbRoot, false)
-        query.where(row(...fieldList(keyOf(tbRoot))).in(keys))
-        const sort = order?.(tbRoot, ctx)
-        if (sort != null && sort.length > 0) query.orderBy(sort)
+        // The keys of the rows that stay, with the values they were ordered by: the projected rows are ordered by those
+        // values again, not by the ordering's expressions — a sum over another table or a joined sort key is computed
+        // once per row of the slice, never for the page (`… FROM (SELECT id, <sort> AS _o1 … LIMIT n) k JOIN t ON
+        // t.id = k._k1 ORDER BY k._o1`). The slice orders by the names of its own columns.
+        const sort = order?.(tbKey, ctx) ?? []
+        const keyNames = keyColumns.map((_, i) => `_k${i + 1}`)
+        const sortNames = sort.map((_, i) => `_o${i + 1}`)
+        const keys = cut(
+            select(
+                ...keyColumns.map((column, i) => column.as(keyNames[i]!)),
+                ...sort.map((s, i) => s.field.as(sortNames[i]!))
+            ).from(tbKey),
+            tbKey,
+            sort.map((s, i) => new SortField(inline(quoteName(sortNames[i]!)), s.order, s.nulls))
+        )
+        const tbSlice = keys.asTable('k' + ctx.nextUniqueInt())
+        const rootKey = fieldList(keyOf(tbRoot))
+        const joins: LateralJoin[] = []
+        const projection = this.projection(ctx, tbRoot, prjBean, joins)
+        const query = select(projection.as(name + '_json'))
+            .from(tbSlice)
+            .join(tbRoot, ...rootKey.map((column, i) => column.eq(new Column(tbSlice, keyNames[i]!))))
+        ctx.attachJoins(addJoins(query, joins), tbRoot)
+        if (sort.length > 0) {
+            query.orderBy(sort.map((s, i) => new SortField(new Column(tbSlice, sortNames[i]!), s.order, s.nulls)))
+        }
         return query
     }
 
@@ -1064,7 +1099,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
     selectExists(ctx: QueryContext, prjBean: B | null | undefined, whereClause: WhereClause<T>): Select {
         this.#builder.runLazyInit()
         const table = this.#me.newTable(this.#me.tableName() + ctx.nextUniqueInt())
-        const query = selectOne().from(table)
+        const query = ctx.attachJoins(selectOne().from(table), table)
         this.#filtered(ctx, prjBean, whereClause)(table, query, ctx)
         return query
     }
@@ -1105,20 +1140,14 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const name = this.#me.tableName()
         const dialect = ctx.dialect()
         const where = this.#filtered(ctx, prjBean, whereClause)
-        const tbRoot = this.#me.newTable(name + ctx.nextUniqueInt())
-
-        const sort = order != null ? order(tbRoot, ctx) : null
-        if (sort != null && sort.length > 0 && !dialect.supportsOrderedAggregation()) {
-            // Refuses instead of returning the collection out of the requested order: a wrongly ordered result passes
-            // for correct, and the error only shows up far from here.
-            throw new Error(
-                'the dialect cannot order inside the aggregation; order the collection on the application side'
-            )
-        }
 
         if ((limit != null || offset != null) && dialect.supportsCorrelatedDerivedTable()) {
             return this.#selectSliced(ctx, prjBean, where, order, limit, offset)
         }
+
+        const tbRoot = this.#me.newTable(name + ctx.nextUniqueInt())
+        const sort = order != null ? order(tbRoot, ctx) : null
+        requireOrderedAggregation(dialect, sort)
 
         // The ordering goes INSIDE the aggregation. Wrapping this query in a derived table — where a plain ORDER BY
         // would fit — would put the correlation with the parent row out of reach on some databases.
@@ -1129,6 +1158,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
             ),
             joins
         )
+        ctx.attachJoins(agg, tbRoot)
         where(tbRoot, agg, ctx)
 
         // The slice does not fit in the aggregation. It comes out as an IN over the primary key: a correlated subquery
@@ -1136,7 +1166,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         // rows that stay.
         if (limit != null || offset != null) {
             const tbSlice = this.#me.newTable(name + ctx.nextUniqueInt())
-            const keep = select(...primaryKeyOf(tbSlice)).from(tbSlice)
+            const keep = ctx.attachJoins(select(...primaryKeyOf(tbSlice)).from(tbSlice), tbSlice)
             where(tbSlice, keep, ctx)
             const sliceSort = order != null ? order(tbSlice, ctx) : null
             if (sliceSort != null && sliceSort.length > 0) {
@@ -1164,7 +1194,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
     ): Select {
         const name = this.#me.tableName()
         const tbSlice = this.#me.newTable(name + ctx.nextUniqueInt())
-        const slice = select(...tbSlice.fields()).from(tbSlice)
+        const slice = ctx.attachJoins(select(...tbSlice.fields()).from(tbSlice), tbSlice)
         where(tbSlice, slice, ctx)
         const sliceSort = order != null ? order(tbSlice, ctx) : null
         if (sliceSort != null && sliceSort.length > 0) {
@@ -1177,16 +1207,20 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         // the aggregation: only there is it the order of the array.
         const tbRoot = this.#me.newTable(name + ctx.nextUniqueInt())
         const sort = order != null ? order(tbRoot, ctx) : null
+        requireOrderedAggregation(ctx.dialect(), sort)
         const joins: LateralJoin[] = []
         const projection = this.projection(ctx, tbRoot, prjBean, joins)
-        return addJoins(
-            select(
-                ctx
-                    .dialect()
-                    .jsonArrayAgg(projection, sort)
-                    .as(name + '_json')
-            ).from(slice.asTable(tbRoot.qualifier)),
-            joins
+        return ctx.attachJoins(
+            addJoins(
+                select(
+                    ctx
+                        .dialect()
+                        .jsonArrayAgg(projection, sort)
+                        .as(name + '_json')
+                ).from(slice.asTable(tbRoot.qualifier)),
+                joins
+            ),
+            tbRoot
         )
     }
 
@@ -1239,6 +1273,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         this.#check(prjBean)
         const ctx = new QueryContext(this.#me.dialect(), options?.ambient)
         const query = this.#selectRoot(ctx, prjBean, whereClause, options)
+        ctx.checkJoins()
         const rows = await query.fetch(options?.executor ?? this.#me.executor())
         const column = this.#me.tableName() + '_json'
         // The native parser, unless some field needs the exact text of a number (a decimal): about twice as fast
@@ -1267,8 +1302,9 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         this.#builder.runLazyInit()
         const ctx = new QueryContext(this.#me.dialect(), options?.ambient)
         const root = this.#me.newTable(ctx.alias(this.#me.tableName()))
-        const query = selectCount().from(root)
+        const query = ctx.attachJoins(selectCount().from(root), root)
         this.#filtered(ctx, options?.projection, whereClause)(root, query, ctx)
+        ctx.checkJoins()
         return fetchCount(options?.executor ?? this.#me.executor(), query)
     }
 
@@ -1323,7 +1359,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         }
 
         const json = dialect.jsonObject(all.map((x) => jsonFieldEntry(x.name, x.expr, x.kind.type)))
-        const query = select(json.as('agg_json')).from(table)
+        const query = ctx.attachJoins(select(json.as('agg_json')).from(table), table)
         this.#filtered(ctx, spec.projection, spec.where ?? (() => undefined))(table, query, ctx)
         if (groups.length > 0) {
             query.groupBy(...groups.map((g) => g.expr))
@@ -1342,6 +1378,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
             query.orderBy(o.desc === true ? expr.desc() : expr.asc())
         }
 
+        ctx.checkJoins()
         const rows = await query.fetch(options?.executor ?? this.#me.executor())
         const parse = ctx.exactNumbers ? parseJsonText : (text: string) => JSON.parse(text) as JsonText
         return rows.map((r) => {

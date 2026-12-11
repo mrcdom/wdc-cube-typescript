@@ -185,7 +185,7 @@ export const PHONES: JsonQuery<Phone, EnPhone> = new JsonQueryBuilder<Phone, EnP
     .addStr('number',   (t) => t.NUMBER)
     .addStr('label',    (t, ctx) => translated(t.LABEL, t.LABEL_PT, ctx))
     .lazy((qb) => qb
-        .addBeanField('customer', CUSTOMERS, (cq) => cq.child.ID.eq(cq.parent.CUSTOMER_ID), null, (k) => k.addI64('id', (t) => t.CUSTOMER_ID)))
+        .addBeanField('customer', CUSTOMERS, (cq) => cq.child.ID.eq(cq.parent.CUSTOMER_ID), (k) => k.addI64('id', (t) => t.CUSTOMER_ID)))
     .build()
 
 // prettier-ignore
@@ -203,8 +203,8 @@ export const CUSTOMERS: JsonQuery<Customer, EnCustomer> = new JsonQueryBuilder<C
     .addValueListField('phoneNumbers', { table: EN_PHONE, value: (p) => p.NUMBER, kind: 'str', where: (cq) => cq.child.CUSTOMER_ID.eq(cq.parent.ID), orderBy: (p) => p.POS.desc() })
     .addValueListField('tags',         { table: EN_TAG,   value: (g) => g.TAG,    kind: 'str', where: (cq) => cq.child.CUSTOMER_ID.eq(cq.parent.ID), orderBy: (g) => g.POS })
     .lazy((qb) => qb
-        .addBeanField    ('unit',   UNITS,  (cq) => cq.child.ID.eq(cq.parent.UNIT_ID),     applyUnitConditions, (k) => k.addI64('id', (t) => t.UNIT_ID))
-        .addBeanListField('phones', PHONES, (cq) => cq.child.CUSTOMER_ID.eq(cq.parent.ID)))
+        .addBeanField    ('unit',   { QUERY: UNITS, applyConditions: applyUnitConditions }, (cq) => cq.child.ID.eq(cq.parent.UNIT_ID), (k) => k.addI64('id', (t) => t.UNIT_ID))
+        .addBeanListField('phones', PHONES,                                                 (cq) => cq.child.CUSTOMER_ID.eq(cq.parent.ID)))
     .build()
 
 /** The seed: three units, five customers (one with no unit, one with a unit that does not exist), phones and tags. */

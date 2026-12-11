@@ -79,8 +79,7 @@ const ITEM = new MemoryQueryBuilder<Item, ItemRow>()
             (b) => b.parts,
             (b, v) => (b.parts = v),
             ITEM,
-            { parent: (r) => r.id, child: (r) => r.parentId },
-            ITEM.applyConditions
+            { parent: (r) => r.id, child: (r) => r.parentId }
         )
     )
     .build()

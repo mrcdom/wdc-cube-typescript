@@ -32,7 +32,7 @@ export {
     type SourceOf,
     type MemoryJoin,
     type MemoryValueListSpec,
-    type MemoryRelationConditions,
+    type MemoryRelationTarget,
     type MemoryOrdering,
     type CriterionCondition
 } from './query/MemoryQueryBuilder.js'

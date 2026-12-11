@@ -133,7 +133,6 @@ function fixture() {
             (b, v) => (b.owner = v),
             OWNER,
             { parent: (r) => r.ownerId, child: (r) => r.id },
-            OWNER.applyConditions,
             (key) => key.addI64('id', (r) => r.ownerId)
         )
         .addBeanField(
@@ -142,7 +141,6 @@ function fixture() {
             (b, v) => (b.vet = v),
             OWNER,
             { parent: (r) => r.vetId, child: (r) => r.id },
-            OWNER.applyConditions,
             (key) => key.addI64('id', (r) => r.vetId)
         )
         .addKeyCriterion('petId', (r) => r.id)
@@ -240,8 +238,7 @@ describe('relation criteria (ProjectionValues.filtered)', () => {
                 (b) => b.pets,
                 (b, v) => (b.pets = v),
                 PET,
-                { parent: (r) => r.id, child: (r) => r.ownerId },
-                PET.applyConditions
+                { parent: (r) => r.id, child: (r) => r.ownerId }
             )
             .build()
         // The pets whose vet is named B…: Rex (vet Bob); Tom has no vet.

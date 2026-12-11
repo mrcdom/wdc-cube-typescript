@@ -16,7 +16,7 @@ conformance suite checks that both backends behave alike (see [the correspondenc
     `json_agg(column ORDER BY …)`).
   - Relations: `addBeanField` (1:1, with the `MemoryRelationKey` and the criteria of a filtered projection),
     `addBeanListField` and `addBeanSetField` (1:N, using the criteria, ordering and slice carried by the projected
-    collection) — to a `MemoryQuery`, with the related entity's conditions given explicitly (`QUERY.applyConditions`).
+    collection) — to a `MemoryQuery` or a repository exposing it as `QUERY`.
   - Also `lazy`, `setOrdering`, `setProjectionCheck`.
   - Criteria are matched by criterion **name**, through `addCriterion`, `addKeyCriterion` (the primary key: an
     `EQ`/`IN` looks the rows up by key), `addCriterionAny` or `addCriterionCondition`.
@@ -134,10 +134,8 @@ qb.addValueListField('productIds', { table: items, value: (r) => r.productId, ki
 
 - **Criteria on a 1:1 relation.** `ProjectionValues.filtered(bean, criteria)` (`criteriaOf` in `wdc-framework-domain`)
   attaches the related entity's criteria to the relation's projection. The query then returns only the rows whose
-  related row matches them, translated by the relation's `conditions` (the SQL `EXISTS`) — typically the related
-  query's own criterion mappings, `QUERY.applyConditions`; a relation registered without conditions applies none of
-  them, and only requires a related row, as an empty criteria does. The same goes for the criteria a collection
-  carries. The key-only shortcut is not taken for a filtered relation. A filtered
+  related row matches them, translated by the **target query's** criterion mapping (the SQL `EXISTS`): an empty
+  criteria still requires a related row. The key-only shortcut is not taken for a filtered relation. A filtered
   relation inside a collection's item projection filters the items the same way; inside a 1:1 relation, the related
   row. `count(criteria, { projection })` and `rows(criteria, projection)` take the projection for the same filter.
 - **`MemoryRelationKey`**: a row with a null key column (any of them) has **no** related bean (the field stays unset).
@@ -197,10 +195,10 @@ properties) and who translates the criteria (the SQL repository, in its where cl
 | Enum | `addEnm('status', values, column)`; long: `(fn, get, set, sentinel, parser, column)` | `addEnm('status', values, column)`; long: `(name, get, set, column, sentinel)` |
 | A kind chosen at run time | `addScalar(fn, get, set, JsonValueKinds.x, sentinel, column)` | `addField(name, get, set, column, sentinel)` |
 | Value list | `addValueListField('ids', { table, value, kind, where: (cq) => cq.child.FK.eq(cq.parent.ID), orderBy: (t) => t.POS })` | `addValueListField('ids', { table, value, kind, where: { parent: (r) => r.id, child: (r) => r.fk }, orderBy: (r) => r.pos })` |
-| To-one relation | `addBeanField('user', USER, (cq) => cq.child.ID.eq(cq.parent.USER_ID), applyUserConditions, (k) => k.addI64('id', (t) => t.USER_ID))` | `addBeanField('user', USER, { parent: (r) => r.userId, child: (r) => r.id }, USER.applyConditions, (k) => k.addI64('id', (r) => r.userId))` |
-| Collections | `addBeanListField` / `addBeanSetField('items', ITEM, join, conditions?)` | the same |
-| Relation short form | `(name, query, join, conditions?, key?)`: the related `JsonQuery` | `(name, query, join, conditions?, key?)`: the related `MemoryQuery` |
-| Criteria of a relation | explicit: `conditions` — typically the related repository's `applyConditions(cq)` (`cq.criteria`); omitted, none | explicit: `conditions` — typically the related query's `applyConditions` (its criterion mappings); omitted, none |
+| To-one relation | `addBeanField('user', target, (cq) => cq.child.ID.eq(cq.parent.USER_ID), (k) => k.addI64('id', (t) => t.USER_ID))` | `addBeanField('user', target, { parent: (r) => r.userId, child: (r) => r.id }, (k) => k.addI64('id', (r) => r.userId))` |
+| Collections | `addBeanListField` / `addBeanSetField('items', target, join)` | the same |
+| Relation target | a `JsonQuery`, or `{ QUERY, applyConditions? }` (a repository class or object) | a `MemoryQuery`, or `{ QUERY }` |
+| Criteria of a relation | `applyConditions(cq)` of the target (`cq.criteria`) | the target mapping's own criterion mappings |
 | Criteria of the root | the repository's where clause (`CriterionTranslator`) | `addCriterion`, `addKeyCriterion`, `addCriterionAny`, `addCriterionCondition` |
 | Ambient values | `QueryAmbient` of `wdc-framework-domain`; `{ ambient }` per call; `ctx.ambient` in the callbacks | the same |
 | Fetch | `fetch(prj, where, { orderBy, offset, limit, key, ambient, executor })` | `fetch(criteria, prj, { offset, limit, ambient })` (order: `setOrdering`; `RowCap` applied) |
@@ -253,8 +251,8 @@ static readonly QUERY: MemoryQuery<Purchase, PurchaseRow> = new MemoryQueryBuild
     .addKeyCriterion('purchaseId', (r) => r.id)
     .addCriterion   ('userId',     (r) => r.userId)
     .lazy((qb) => qb
-        .addBeanField    ('user',  UserRepository.QUERY,         { parent: (r) => r.userId, child: (r) => r.id },         UserRepository.QUERY.applyConditions,         (k) => k.addI64('id', (r) => r.userId))
-        .addBeanListField('items', PurchaseItemRepository.QUERY, { parent: (r) => r.id,     child: (r) => r.purchaseId }, PurchaseItemRepository.QUERY.applyConditions))
+        .addBeanField    ('user',  UserRepository,         { parent: (r) => r.userId, child: (r) => r.id },         (k) => k.addI64('id', (r) => r.userId))
+        .addBeanListField('items', PurchaseItemRepository, { parent: (r) => r.id,     child: (r) => r.purchaseId }))
     .build()
 ```
 
@@ -263,11 +261,9 @@ static readonly QUERY: MemoryQuery<Purchase, PurchaseRow> = new MemoryQueryBuild
   `addXxx(name, get, set, column)` stays for a property of another name or a computed one.
 - **Enums**: `addEnm(name, values, column)` — the values (`['OPEN', 'CLOSED'] as const`, `Object.values(Status)`); the
   first is the projection sentinel.
-- **Relations**: `addBeanField(name, query, join, conditions?, key?)`, `addBeanListField(name, query, join,
-  conditions?)`, `addBeanSetField(name, query, join, conditions?)` — the other side's query, the correlation, and the
-  related entity's conditions (`QUERY.applyConditions`, a `MemoryRelationConditions`) written on the same line:
-  omitted, none apply (pass `null` to skip them and give a `key`). The long forms take them too:
-  `(name, get, set, query, join, conditions?, key?)`.
+- **Relations**: `addBeanField(name, target, join, key?)`, `addBeanListField(name, target, join)`,
+  `addBeanSetField(name, target, join)` — the target is the other side's query or its repository (`QUERY`, and on SQL
+  `applyConditions(cq)`, which the library adds to the join); the join only states the correlation.
 - **`lazy((qb) => qb.addBeanField(…).addBeanListField(…))`** registers the relations of mappings that refer to each
   other on first use. A mapping that refers to itself (directly or through another) needs its type written
   (`const PRODUCT: JsonQuery<Product, EnProduct> = …`), as any self-referring TypeScript constant.
@@ -345,18 +341,13 @@ Behavior changes:
 - **The callbacks receive the query context** (`ctx`, with the ambient values): column getters as `(row, ctx)`, the
   row source as `(ctx)`, criterion conditions and orderings as their last argument. Existing one-argument functions are
   unaffected. `MemoryJoin`s do not receive it.
-- **A relation applies the related criteria only through its `conditions`.** The criteria a collection or a filtered
-  relation carries used to be translated by the related query's criterion mappings implicitly; they are now applied
-  by the `conditions` written on the mapping (`QUERY.applyConditions`), and by none when it is omitted. The long forms
-  take `conditions` before `key`: `addBeanField(name, get, set, query, join, conditions?, key?)`.
 - `MemoryQuery` and `MemoryRelationKey` moved to their own modules (same exports from the package).
 
 Added: the ambient values (`{ ambient }` on `fetch`, `fetchOne`, `count`, `rows`, `aggregate`; `QueryAmbient` of
 `wdc-framework-domain`; `MemoryQueryContext`), `setTable((ctx) => source)`, `fetch(criteria, projection, { offset,
 limit })` (the positional `offset, limit` still work), `count(criteria, { projection })`, the field short forms
-(`addXxx(name, column)`, `addEnm(name, values, column)`) and the relation short forms (`addBeanField(name,
-query, join, conditions?, key?)`, the related conditions explicit — `MemoryRelationConditions`,
-`MemoryQuery.applyConditions`), `addJson`, `jsonCopy`, `addValueListField(name, spec)`,
+(`addXxx(name, column)`, `addEnm(name, values, column)`) and the relation short forms (`addBeanField(name, target,
+join, key?)` with a `MemoryQuery` or `{ QUERY }` target), `addJson`, `jsonCopy`, `addValueListField(name, spec)`,
 relation criteria (`ProjectionValues.filtered`), `addKeyCriterion` and `RowSource.get`, `aggregate(spec)` with
 `Measure` (the SQL measures and result), `diffChildren(spec)`, `MemoryTable.insertAll`, `valueKey`, `ValueKindName`,
 the `MemoryRelationKey.addF64/addDec/addEnm/addBit/addOdt/addLdt/addDate/addBin` kinds; a `Set` for `IN`.

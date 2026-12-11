@@ -170,7 +170,7 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
         .addCriterion   ('price',       (r) => r.price)
         .addCriterion   ('description', (r) => r.description)
         .lazy((qb) => qb
-            .addBeanField('replacement', PRODUCT, { parent: (r) => r.replacementId, child: (r) => r.id }, PRODUCT.applyConditions, (k) => k.addI64('id', (r) => r.replacementId)))
+            .addBeanField('replacement', PRODUCT, { parent: (r) => r.replacementId, child: (r) => r.id }, (k) => k.addI64('id', (r) => r.replacementId)))
         .build()
 
     // Purchases and items refer to each other: the relations are registered lazily, on first use.
@@ -210,8 +210,8 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
             )
         )
         .lazy((qb) => qb
-            .addBeanField('purchase', PURCHASE, { parent: (r) => r.purchaseId, child: (r) => r.id }, PURCHASE.applyConditions, (k) => k.addI64('id', (r) => r.purchaseId))
-            .addBeanField('product',  PRODUCT,  { parent: (r) => r.productId,  child: (r) => r.id }, PRODUCT.applyConditions,  (k) => k.addI64('id', (r) => r.productId)))
+            .addBeanField('purchase', PURCHASE, { parent: (r) => r.purchaseId, child: (r) => r.id }, (k) => k.addI64('id', (r) => r.purchaseId))
+            .addBeanField('product',  PRODUCT,  { parent: (r) => r.productId,  child: (r) => r.id }, (k) => k.addI64('id', (r) => r.productId)))
         .build()
 
     // prettier-ignore
@@ -249,8 +249,8 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
         })
         .addValueListField('productIds', { table: items, value: (r) => r.productId, kind: 'i64', where: { parent: (r) => r.id, child: (r) => r.purchaseId }, orderBy: (r) => r.id })
         .lazy((qb) => qb
-            .addBeanField    ('user',  USER, { parent: (r) => r.userId, child: (r) => r.id },         USER.applyConditions, (k) => k.addI64('id', (r) => r.userId))
-            .addBeanListField('items', ITEM, { parent: (r) => r.id,     child: (r) => r.purchaseId }, ITEM.applyConditions))
+            .addBeanField    ('user',  USER, { parent: (r) => r.userId, child: (r) => r.id },         (k) => k.addI64('id', (r) => r.userId))
+            .addBeanListField('items', ITEM, { parent: (r) => r.id,     child: (r) => r.purchaseId }))
         .build()
 
     const totalsByProduct = (criteria: PurchaseItemCriteria) =>

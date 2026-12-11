@@ -291,13 +291,7 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
         (cq: JsonChildQueryBuilder<unknown, T>): Condition =>
             cq.criteria instanceof type ? conditions(cq.child, cq.criteria) : noCondition()
 
-    // The conditions of each entity's criteria, as its relations apply them
-    const applyUserConditions = childConditions(UserCriteria, userConditions)
-    const applyProductConditions = childConditions(ProductCriteria, productConditions)
-    const applyItemConditions = childConditions(PurchaseItemCriteria, itemConditions)
-    const applyPurchaseConditions = childConditions(PurchaseCriteria, purchaseConditions)
-
-    // :: Queries
+    // :: Queries — each one with the target of its relations: the query and the conditions of the criteria it carries
 
     // prettier-ignore
     const USER = new JsonQueryBuilder<User, EnUser>()
@@ -312,6 +306,7 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
         .addStr('name',     (t) => t.NAME)
         .addStr('roles',    (t) => t.ROLES)
         .build()
+    const USERS = { QUERY: USER, applyConditions: childConditions(UserCriteria, userConditions) }
 
     // prettier-ignore
     const PRODUCT: JsonQuery<Product, EnProduct> = new JsonQueryBuilder<Product, EnProduct>()
@@ -327,8 +322,9 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
         .addBin ('image',       (t) => t.IMAGE)
         .addJson('details',     (t) => t.DETAILS)
         .lazy((qb) => qb
-            .addBeanField('replacement', PRODUCT, (cq) => cq.child.ID.eq(cq.parent.REPLACEMENTID), applyProductConditions, (k) => k.addI64('id', (t) => t.REPLACEMENTID)))
+            .addBeanField('replacement', PRODUCTS, (cq) => cq.child.ID.eq(cq.parent.REPLACEMENTID), (k) => k.addI64('id', (t) => t.REPLACEMENTID)))
         .build()
+    const PRODUCTS = { QUERY: PRODUCT, applyConditions: childConditions(ProductCriteria, productConditions) }
 
     // prettier-ignore
     const ITEM: JsonQuery<PurchaseItem, EnPurchaseitem> = new JsonQueryBuilder<PurchaseItem, EnPurchaseitem>()
@@ -347,9 +343,10 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
         .addI32('amount', (t) => t.AMOUNT)
         .addF64('price',  (t) => t.PRICE)
         .lazy((qb) => qb
-            .addBeanField('purchase', PURCHASE, (cq) => cq.child.ID.eq(cq.parent.PURCHASEID), applyPurchaseConditions, (k) => k.addI64('id', (t) => t.PURCHASEID))
-            .addBeanField('product',  PRODUCT,  (cq) => cq.child.ID.eq(cq.parent.PRODUCTID),  applyProductConditions,  (k) => k.addI64('id', (t) => t.PRODUCTID)))
+            .addBeanField('purchase', PURCHASES, (cq) => cq.child.ID.eq(cq.parent.PURCHASEID), (k) => k.addI64('id', (t) => t.PURCHASEID))
+            .addBeanField('product',  PRODUCTS,  (cq) => cq.child.ID.eq(cq.parent.PRODUCTID),  (k) => k.addI64('id', (t) => t.PRODUCTID)))
         .build()
+    const ITEMS = { QUERY: ITEM, applyConditions: childConditions(PurchaseItemCriteria, itemConditions) }
 
     // prettier-ignore
     const PURCHASE: JsonQuery<Purchase, EnPurchase> = new JsonQueryBuilder<Purchase, EnPurchase>()
@@ -372,9 +369,10 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
         .addLdt('buyDate', (t) => t.BUYDATE)
         .addValueListField('productIds', { table: EN_PURCHASEITEM, value: (i) => i.PRODUCTID, kind: 'i64', where: (cq) => cq.child.PURCHASEID.eq(cq.parent.ID), orderBy: (i) => i.ID })
         .lazy((qb) => qb
-            .addBeanField    ('user',  USER, (cq) => cq.child.ID.eq(cq.parent.USERID),     applyUserConditions, (k) => k.addI64('id', (t) => t.USERID))
-            .addBeanListField('items', ITEM, (cq) => cq.child.PURCHASEID.eq(cq.parent.ID), applyItemConditions))
+            .addBeanField    ('user',  USERS, (cq) => cq.child.ID.eq(cq.parent.USERID), (k) => k.addI64('id', (t) => t.USERID))
+            .addBeanListField('items', ITEMS, (cq) => cq.child.PURCHASEID.eq(cq.parent.ID)))
         .build()
+    const PURCHASES = { QUERY: PURCHASE, applyConditions: childConditions(PurchaseCriteria, purchaseConditions) }
 
     // :: Repositories
 

@@ -6,7 +6,15 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { criteriaOf, hasCriteria, hasSlice, ProjectionValues } from 'wdc-framework-domain'
+import {
+    beanGetter,
+    beanSetter,
+    criteriaOf,
+    hasCriteria,
+    hasSlice,
+    ProjectionValues,
+    type BeanKeys
+} from 'wdc-framework-domain'
 import type { Criterion } from 'wdc-framework-domain'
 
 import { cloneValue, jsonCopy } from '../util/values.js'
@@ -18,6 +26,11 @@ import { MemoryRelationKey, type RowColumn } from './MemoryRelationKey.js'
 import type { ValueKindName } from './ValueKind.js'
 
 export { type RowColumn } from './MemoryRelationKey.js'
+
+/** The properties of the bean that hold a list (a value list's short form). */
+type ListKeys<B> = { [K in keyof B]-?: NonNullable<B[K]> extends readonly unknown[] ? K : never }[keyof B] & string
+/** The element of a list property. */
+type ElementOf<L> = NonNullable<L> extends readonly (infer E)[] ? E : never
 
 /** Reads a field of a bean (a projection bean, to know whether the field is projected). */
 export type BeanGetter<B, V> = (bean: B) => V | null | undefined
@@ -208,7 +221,10 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
         return this
     }
 
-    /** Defers registrations (typically relations) to the first use of the query. */
+    /**
+     * Defers registrations (typically relations) to the first use of the query. The callback may chain them
+     * (`.lazy((qb) => qb.addBeanField(…).addBeanListField(…))`); what it returns is ignored.
+     */
     lazy(init: (builder: this) => void): this {
         this.lazyInits.push(init)
         return this
@@ -289,14 +305,18 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
     }
 
     /** A field of any kind; `sentinel` is what {@link MemoryQuery.newProjectionBean} puts in it. */
+    addField<V>(name: BeanKeys<Bean, V>, column: RowColumn<Row, V>, sentinel: V): this
     addField<V>(
         name: string,
         get: BeanGetter<Bean, V>,
         set: BeanSetter<Bean, V>,
         column: RowColumn<Row, V>,
         sentinel: V
-    ): this {
-        return this.#addScalar(name, get, set, column, sentinel, cloneValue)
+    ): this
+    addField(name: string, ...args: unknown[]): this {
+        const short = args.length === 2
+        const [get, set, column] = accessors<Bean, unknown, RowColumn<Row, unknown>>(name, short ? [args[0]] : args)
+        return this.#addScalar(name, get, set, column, short ? args[1] : args[3], cloneValue)
     }
 
     /**
@@ -305,80 +325,172 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
      * stored. Write it with `jsonCopy(value)` too, so what is stored is what SQL would store. `sentinel` (default
      * `{}`) is what {@link MemoryQuery.newProjectionBean} puts in it.
      */
+    addJson<V = unknown>(name: keyof Bean & string, column: RowColumn<Row, V>, sentinel?: V): this
     addJson<V>(
         name: string,
         get: BeanGetter<Bean, V>,
         set: BeanSetter<Bean, V>,
         column: RowColumn<Row, V>,
-        sentinel: V = {} as V
-    ): this {
+        sentinel?: V
+    ): this
+    addJson(name: string, ...args: unknown[]): this {
+        const short = args.length <= 2
+        const [get, set, column] = accessors<Bean, unknown, RowColumn<Row, unknown>>(name, short ? [args[0]] : args)
+        const sentinel = (short ? args[1] : args[3]) ?? {}
         return this.#addScalar(name, get, set, column, sentinel, jsonCopy)
     }
 
-    /** 64-bit integer (as a JavaScript number). */
-    addI64(name: string, get: BeanGetter<Bean, number>, set: BeanSetter<Bean, number>, column: RowColumn<Row, number>) {
-        return this.addField(name, get, set, column, PV.i64)
+    /** 64-bit integer (as a JavaScript number). The short form `addI64('id', (r) => r.id)` reads and writes the bean
+     * property of the same name — every `addXxx` has it, as on the SQL side. */
+    addI64(name: BeanKeys<Bean, number>, column: RowColumn<Row, number>): this
+    addI64(
+        name: string,
+        get: BeanGetter<Bean, number>,
+        set: BeanSetter<Bean, number>,
+        column: RowColumn<Row, number>
+    ): this
+    addI64(name: string, ...args: unknown[]): this {
+        const [get, set, column] = accessors<Bean, number, RowColumn<Row, number>>(name, args)
+        return this.#addScalar(name, get, set, column, PV.i64, cloneValue)
     }
+
     /** 32-bit integer. */
-    addI32(name: string, get: BeanGetter<Bean, number>, set: BeanSetter<Bean, number>, column: RowColumn<Row, number>) {
-        return this.addField(name, get, set, column, PV.i32)
+    addI32(name: BeanKeys<Bean, number>, column: RowColumn<Row, number>): this
+    addI32(
+        name: string,
+        get: BeanGetter<Bean, number>,
+        set: BeanSetter<Bean, number>,
+        column: RowColumn<Row, number>
+    ): this
+    addI32(name: string, ...args: unknown[]): this {
+        const [get, set, column] = accessors<Bean, number, RowColumn<Row, number>>(name, args)
+        return this.#addScalar(name, get, set, column, PV.i32, cloneValue)
     }
+
     /** Floating point. */
-    addF64(name: string, get: BeanGetter<Bean, number>, set: BeanSetter<Bean, number>, column: RowColumn<Row, number>) {
-        return this.addField(name, get, set, column, PV.f64)
+    addF64(name: BeanKeys<Bean, number>, column: RowColumn<Row, number>): this
+    addF64(
+        name: string,
+        get: BeanGetter<Bean, number>,
+        set: BeanSetter<Bean, number>,
+        column: RowColumn<Row, number>
+    ): this
+    addF64(name: string, ...args: unknown[]): this {
+        const [get, set, column] = accessors<Bean, number, RowColumn<Row, number>>(name, args)
+        return this.#addScalar(name, get, set, column, PV.f64, cloneValue)
     }
-    /** Decimal, as exact text (`'12.50'`). */
-    addDec(name: string, get: BeanGetter<Bean, string>, set: BeanSetter<Bean, string>, column: RowColumn<Row, string>) {
-        return this.#addScalar(name, get, set, column, PV.bDec, cloneValue, true)
-    }
+
     /** Text. */
-    addStr(name: string, get: BeanGetter<Bean, string>, set: BeanSetter<Bean, string>, column: RowColumn<Row, string>) {
-        return this.addField(name, get, set, column, PV.str)
+    addStr(name: BeanKeys<Bean, string>, column: RowColumn<Row, string>): this
+    addStr(
+        name: string,
+        get: BeanGetter<Bean, string>,
+        set: BeanSetter<Bean, string>,
+        column: RowColumn<Row, string>
+    ): this
+    addStr(name: string, ...args: unknown[]): this {
+        const [get, set, column] = accessors<Bean, string, RowColumn<Row, string>>(name, args)
+        return this.#addScalar(name, get, set, column, PV.str, cloneValue)
     }
+
     /** Boolean. */
+    addBit(name: BeanKeys<Bean, boolean>, column: RowColumn<Row, boolean>): this
     addBit(
         name: string,
         get: BeanGetter<Bean, boolean>,
         set: BeanSetter<Bean, boolean>,
         column: RowColumn<Row, boolean>
-    ) {
-        return this.addField(name, get, set, column, PV.bool)
+    ): this
+    addBit(name: string, ...args: unknown[]): this {
+        const [get, set, column] = accessors<Bean, boolean, RowColumn<Row, boolean>>(name, args)
+        return this.#addScalar(name, get, set, column, PV.bool, cloneValue)
     }
-    /** Enumeration stored as its name; `sentinel` is any of its values. */
+
+    /** Instant with offset (`TIMESTAMPTZ`), as a `Date`. */
+    addOdt(name: BeanKeys<Bean, Date>, column: RowColumn<Row, Date>): this
+    addOdt(name: string, get: BeanGetter<Bean, Date>, set: BeanSetter<Bean, Date>, column: RowColumn<Row, Date>): this
+    addOdt(name: string, ...args: unknown[]): this {
+        const [get, set, column] = accessors<Bean, Date, RowColumn<Row, Date>>(name, args)
+        return this.#addScalar(name, get, set, column, PV.offsetDateTime, cloneValue)
+    }
+
+    /** Timestamp without zone read as UTC (`TIMESTAMP`), as a `Date` — in memory the same as {@link addOdt}. */
+    addLdt(name: BeanKeys<Bean, Date>, column: RowColumn<Row, Date>): this
+    addLdt(name: string, get: BeanGetter<Bean, Date>, set: BeanSetter<Bean, Date>, column: RowColumn<Row, Date>): this
+    addLdt(name: string, ...args: unknown[]): this {
+        const [get, set, column] = accessors<Bean, Date, RowColumn<Row, Date>>(name, args)
+        return this.#addScalar(name, get, set, column, PV.offsetDateTime, cloneValue)
+    }
+
+    /** Date without time, as ISO `YYYY-MM-DD` text. */
+    addDate(name: BeanKeys<Bean, string>, column: RowColumn<Row, string>): this
+    addDate(
+        name: string,
+        get: BeanGetter<Bean, string>,
+        set: BeanSetter<Bean, string>,
+        column: RowColumn<Row, string>
+    ): this
+    addDate(name: string, ...args: unknown[]): this {
+        const [get, set, column] = accessors<Bean, string, RowColumn<Row, string>>(name, args)
+        return this.#addScalar(name, get, set, column, PV.localDate, cloneValue)
+    }
+
+    /** Bytes. */
+    addBin(name: BeanKeys<Bean, Uint8Array>, column: RowColumn<Row, Uint8Array>): this
+    addBin(
+        name: string,
+        get: BeanGetter<Bean, Uint8Array>,
+        set: BeanSetter<Bean, Uint8Array>,
+        column: RowColumn<Row, Uint8Array>
+    ): this
+    addBin(name: string, ...args: unknown[]): this {
+        const [get, set, column] = accessors<Bean, Uint8Array, RowColumn<Row, Uint8Array>>(name, args)
+        return this.#addScalar(name, get, set, column, PV.bin, cloneValue)
+    }
+
+    /** Decimal, as exact text (`'12.50'`). */
+    addDec(name: BeanKeys<Bean, string>, column: RowColumn<Row, string>): this
+    addDec(
+        name: string,
+        get: BeanGetter<Bean, string>,
+        set: BeanSetter<Bean, string>,
+        column: RowColumn<Row, string>
+    ): this
+    addDec(name: string, ...args: unknown[]): this {
+        const [get, set, column] = accessors<Bean, string, RowColumn<Row, string>>(name, args)
+        return this.#addScalar(name, get, set, column, PV.bDec, cloneValue, true)
+    }
+
+    /**
+     * Enumeration stored as its name. The short form takes the enum's values (`['ACTIVE', 'BLOCKED'] as const`), as on
+     * the SQL side: the first is the projection sentinel. The long form takes the sentinel, any of its values.
+     */
+    addEnm<const E extends string>(
+        name: BeanKeys<Bean, NoInfer<E>>,
+        values: readonly E[],
+        column: RowColumn<Row, E>
+    ): this
     addEnm<E extends string>(
         name: string,
         get: BeanGetter<Bean, E>,
         set: BeanSetter<Bean, E>,
         column: RowColumn<Row, E>,
         sentinel: E
-    ) {
-        return this.addField(name, get, set, column, sentinel)
-    }
-    /** Instant with offset (`TIMESTAMPTZ`), as a `Date`. */
-    addOdt(name: string, get: BeanGetter<Bean, Date>, set: BeanSetter<Bean, Date>, column: RowColumn<Row, Date>) {
-        return this.addField(name, get, set, column, PV.offsetDateTime)
-    }
-    /** Timestamp without zone read as UTC (`TIMESTAMP`), as a `Date` — in memory the same as {@link addOdt}. */
-    addLdt(name: string, get: BeanGetter<Bean, Date>, set: BeanSetter<Bean, Date>, column: RowColumn<Row, Date>) {
-        return this.addField(name, get, set, column, PV.offsetDateTime)
-    }
-    /** Date without time, as ISO `YYYY-MM-DD` text. */
-    addDate(
-        name: string,
-        get: BeanGetter<Bean, string>,
-        set: BeanSetter<Bean, string>,
-        column: RowColumn<Row, string>
-    ) {
-        return this.addField(name, get, set, column, PV.localDate)
-    }
-    /** Bytes. */
-    addBin(
-        name: string,
-        get: BeanGetter<Bean, Uint8Array>,
-        set: BeanSetter<Bean, Uint8Array>,
-        column: RowColumn<Row, Uint8Array>
-    ) {
-        return this.addField(name, get, set, column, PV.bin)
+    ): this
+    addEnm(name: string, ...args: unknown[]): this {
+        if (args.length === 2) {
+            const values = args[0] as readonly string[]
+            return this.#addScalar(
+                name,
+                beanGetter<Bean, string>(name),
+                beanSetter<Bean, string>(name),
+                args[1] as RowColumn<Row, string>,
+                values[0],
+                cloneValue
+            )
+        }
+        const [get, set, column] = accessors<Bean, string, RowColumn<Row, string>>(name, args)
+        return this.#addScalar(name, get, set, column, args[3] as string, cloneValue)
     }
 
     /**
@@ -397,23 +509,32 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
      * })
      * ```
      */
+    addValueListField<K extends ListKeys<Bean>, CR extends object>(
+        name: K,
+        spec: MemoryValueListSpec<Row, CR, ElementOf<Bean[K]>>
+    ): this
     addValueListField<V, CR extends object>(
         name: string,
         get: BeanGetter<Bean, Iterable<V>>,
         set: BeanSetter<Bean, V[]>,
         spec: MemoryValueListSpec<Row, CR, V>
-    ): this {
+    ): this
+    addValueListField(name: string, ...args: unknown[]): this {
+        const short = args.length === 1
+        const get = short ? beanGetter<Bean, Iterable<unknown>>(name) : (args[0] as BeanGetter<Bean, Iterable<unknown>>)
+        const set = short ? beanSetter<Bean, unknown[]>(name) : (args[1] as BeanSetter<Bean, unknown[]>)
+        const spec = (short ? args[0] : args[2]) as MemoryValueListSpec<Row, object, unknown>
         const related = relate(() => resolveSource(spec.table), spec.where)
         const read = bound(spec.value)
         const order = spec.orderBy
-        const sortKeys: readonly SortKey<CR>[] =
+        const sortKeys: readonly SortKey<object>[] =
             order == null
                 ? []
                 : typeof order === 'function'
                   ? [MemoryOrder.asc(bound(order))]
                   : Array.isArray(order)
-                    ? (order as readonly SortKey<CR>[])
-                    : [order as SortKey<CR>]
+                    ? (order as readonly SortKey<object>[])
+                    : [order as SortKey<object>]
         const comparator = sortKeys.length > 0 ? MemoryOrder.comparator(sortKeys) : null
         this.fields.set(name, {
             name,
@@ -426,7 +547,7 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
                 if (list == null || firstOf(list) === undefined) return
                 const rows = related(row)
                 if (comparator) rows.sort(comparator)
-                const values: V[] = []
+                const values: unknown[] = []
                 for (const r of rows) {
                     const v = read(r)
                     if (v != null) values.push(cloneValue(v))
@@ -455,13 +576,26 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
      *        reference) still gives the child bean with its key.
      */
     addBeanField<CB extends object, CR extends object>(
+        name: BeanKeys<Bean, NoInfer<CB>>,
+        target: MemoryRelationTarget<CB, CR>,
+        join: MemoryJoin<Row, NoInfer<CR>>,
+        key?: (key: MemoryRelationKey<Row>) => void
+    ): this
+    addBeanField<CB extends object, CR extends object>(
         name: string,
         get: BeanGetter<Bean, CB>,
         set: BeanSetter<Bean, CB>,
         childQuery: MemoryQuery<CB, CR>,
         join: MemoryJoin<Row, CR>,
         key?: (key: MemoryRelationKey<Row>) => void
-    ): this {
+    ): this
+    addBeanField(name: string, ...args: unknown[]): this {
+        const r = relationArgs<Bean, Row>(name, args)
+        const get = r.get as BeanGetter<Bean, object>
+        const set = r.set as BeanSetter<Bean, object>
+        const childQuery = r.query
+        const join = r.join
+        const key = r.key
         let keyEntries: { name: string; read: (row: Readonly<Row>) => unknown }[] = []
         if (key) {
             const relationKey = new MemoryRelationKey<Row>()
@@ -502,7 +636,7 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
             }
         }
         /** What a related row must satisfy for the child projection: its criteria and its own filtered relations. */
-        const acceptOf = (childProjection: CB): RowCondition<CR> | null =>
+        const acceptOf = (childProjection: object): RowCondition<object> | null =>
             MemoryQueryContext.memo(entry, childProjection, () => {
                 const criteria = criteriaOf(childProjection)
                 return MemoryCriterionTranslator.and([
@@ -510,7 +644,7 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
                     childQuery.projectionCondition(childProjection)
                 ])
             })
-        const keyBean = (values: readonly unknown[]): CB => {
+        const keyBean = (values: readonly unknown[]): object => {
             const child = childQuery.newBean()
             keyEntries.forEach((e, i) => {
                 if (values[i] != null) childQuery.assign(child, e.name, values[i])
@@ -525,26 +659,57 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
      * A 1:N relation as an array: the child rows `join` relates to this row, filtered by the criteria the projected
      * collection carries (`ProjectionList.criteria`), ordered by the child mapping's ordering for that criteria, and
      * cut by the collection's slice (`limit`/`offset`). An empty projected collection asks for nothing.
+     *
+     * Short form: `addBeanListField('items', ItemRepository, { parent: (r) => r.id, child: (r) => r.purchaseId })` —
+     * the bean property of the same name and the target's `QUERY` (see {@link MemoryRelationTarget}).
      */
+    addBeanListField<CB extends object, CR extends object>(
+        name: BeanKeys<Bean, NoInfer<CB>[]>,
+        target: MemoryRelationTarget<CB, CR>,
+        join: MemoryJoin<Row, NoInfer<CR>>
+    ): this
     addBeanListField<CB extends object, CR extends object>(
         name: string,
         get: BeanGetter<Bean, Iterable<CB>>,
         set: BeanSetter<Bean, CB[]>,
         childQuery: MemoryQuery<CB, CR>,
         join: MemoryJoin<Row, CR>
-    ): this {
-        return this.#addCollection(name, get, (bean, items) => set(bean, items), childQuery, join)
+    ): this
+    addBeanListField(name: string, ...args: unknown[]): this {
+        const r = relationArgs<Bean, Row>(name, args)
+        const set = r.set as BeanSetter<Bean, object[]>
+        return this.#addCollection(
+            name,
+            r.get as BeanGetter<Bean, Iterable<object>>,
+            (bean, items) => set(bean, items),
+            r.query,
+            r.join
+        )
     }
 
     /** A 1:N relation as a `Set` — see {@link MemoryQueryBuilder.addBeanListField}. */
+    addBeanSetField<CB extends object, CR extends object>(
+        name: BeanKeys<Bean, Set<NoInfer<CB>>>,
+        target: MemoryRelationTarget<CB, CR>,
+        join: MemoryJoin<Row, NoInfer<CR>>
+    ): this
     addBeanSetField<CB extends object, CR extends object>(
         name: string,
         get: BeanGetter<Bean, Iterable<CB>>,
         set: BeanSetter<Bean, Set<CB>>,
         childQuery: MemoryQuery<CB, CR>,
         join: MemoryJoin<Row, CR>
-    ): this {
-        return this.#addCollection(name, get, (bean, items) => set(bean, new Set(items)), childQuery, join)
+    ): this
+    addBeanSetField(name: string, ...args: unknown[]): this {
+        const r = relationArgs<Bean, Row>(name, args)
+        const set = r.set as BeanSetter<Bean, Set<object>>
+        return this.#addCollection(
+            name,
+            r.get as BeanGetter<Bean, Iterable<object>>,
+            (bean, items) => set(bean, new Set(items)),
+            r.query,
+            r.join
+        )
     }
 
     #addCollection<CB extends object, CR extends object>(
@@ -598,6 +763,52 @@ export class MemoryQueryBuilder<Bean extends object, Row extends object> {
     build(): MemoryQuery<Bean, Row> {
         return new MemoryQuery(this)
     }
+}
+
+/**
+ * The other side of a relation, in the short form of `addBeanField`/`addBeanListField`/`addBeanSetField`: its query,
+ * or a repository (class or object) exposing it as `QUERY` — as the SQL `RelationTarget`. The criteria a filtered
+ * relation or a collection carries are applied by the target query's own criterion mappings (SQL needs the
+ * repository's `applyConditions` for that).
+ */
+export type MemoryRelationTarget<CB extends object, CR extends object> =
+    MemoryQuery<CB, CR> | { readonly QUERY: MemoryQuery<CB, CR> }
+
+interface RelationArgs<Bean, Row> {
+    readonly get: BeanGetter<Bean, unknown>
+    readonly set: BeanSetter<Bean, unknown>
+    readonly query: MemoryQuery<object, object>
+    readonly join: MemoryJoin<Row, object>
+    readonly key?: (key: MemoryRelationKey<Row>) => void
+}
+
+/** The parts of a relation registration, in the long form or the short one. */
+function relationArgs<Bean, Row>(name: string, args: readonly unknown[]): RelationArgs<Bean, Row> {
+    const first = args[0]
+    if (typeof first === 'function' && !('QUERY' in first)) {
+        return {
+            get: first as BeanGetter<Bean, unknown>,
+            set: args[1] as BeanSetter<Bean, unknown>,
+            query: args[2] as MemoryQuery<object, object>,
+            join: args[3] as MemoryJoin<Row, object>,
+            key: args[4] as ((key: MemoryRelationKey<Row>) => void) | undefined
+        }
+    }
+    const target = first as MemoryRelationTarget<object, object>
+    return {
+        get: beanGetter<Bean, unknown>(name),
+        set: beanSetter<Bean, unknown>(name),
+        query: 'QUERY' in target ? target.QUERY : target,
+        join: args[1] as MemoryJoin<Row, object>,
+        key: args[2] as ((key: MemoryRelationKey<Row>) => void) | undefined
+    }
+}
+
+/** The getter, setter and column of a field: the short form `(column)` reads and writes the property `name`. */
+function accessors<B, V, C>(name: string, args: readonly unknown[]): [BeanGetter<B, V>, BeanSetter<B, V>, C] {
+    return args.length === 1
+        ? [beanGetter<B, V>(name), beanSetter<B, V>(name), args[0] as C]
+        : [args[0] as BeanGetter<B, V>, args[1] as BeanSetter<B, V>, args[2] as C]
 }
 
 /** The child rows related to a parent row, as a fresh array (an index per source, when the source has one). */

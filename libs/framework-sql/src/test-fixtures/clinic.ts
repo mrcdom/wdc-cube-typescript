@@ -160,154 +160,51 @@ export function unitConditions(t: EnUnit, criteria: unknown, ctx: QueryContext):
 }
 
 export function applyUnitConditions(cq: JsonChildQueryBuilder<unknown, EnUnit>): Condition {
-    return unitConditions(cq.getChildTable(), cq.criteria, cq.ctx)
+    return unitConditions(cq.child, cq.criteria, cq.ctx)
 }
 
+// prettier-ignore
 export const UNITS: JsonQuery<Unit, EnUnit> = new JsonQueryBuilder<Unit, EnUnit>()
     .setAlias('u')
     .setBeanFactory(() => new Unit())
     .setTableFactory((alias) => EN_UNIT.as(alias))
     .setOrdering((t, _criteria, ctx): SortField[] => [translated(t.NAME, t.NAME_PT, ctx).asc(), t.ID.asc()])
-    .addI64(
-        'id',
-        (u) => u.id,
-        (u, v) => (u.id = v),
-        (t) => t.ID
-    )
-    .addStr(
-        'name',
-        (u) => u.name,
-        (u, v) => (u.name = v),
-        (t, ctx) => translated(t.NAME, t.NAME_PT, ctx)
-    )
-    .lazy((qb) => {
-        qb.addBeanListField(
-            'customers',
-            (u) => u.customers,
-            (u, v) => (u.customers = v),
-            CUSTOMERS,
-            (cq) => cq.where(cq.getChildTable().UNIT_ID.eq(cq.getSuperTable().ID))
-        )
-    })
+    .addI64('id',   (t) => t.ID)
+    .addStr('name', (t, ctx) => translated(t.NAME, t.NAME_PT, ctx))
+    .lazy((qb) => qb
+        .addBeanListField('customers', CUSTOMERS, (cq) => cq.child.UNIT_ID.eq(cq.parent.ID)))
     .build()
 
+// prettier-ignore
 export const PHONES: JsonQuery<Phone, EnPhone> = new JsonQueryBuilder<Phone, EnPhone>()
     .setAlias('ph')
     .setBeanFactory(() => new Phone())
     .setTableFactory((alias) => EN_PHONE.as(alias))
     .setOrdering((t) => [t.CUSTOMER_ID.asc(), t.POS.asc()])
-    .addI32(
-        'position',
-        (p) => p.position,
-        (p, v) => (p.position = v),
-        (t) => t.POS
-    )
-    .addStr(
-        'number',
-        (p) => p.number,
-        (p, v) => (p.number = v),
-        (t) => t.NUMBER
-    )
-    .addStr(
-        'label',
-        (p) => p.label,
-        (p, v) => (p.label = v),
-        (t, ctx) => translated(t.LABEL, t.LABEL_PT, ctx)
-    )
-    .lazy((qb) => {
-        qb.addBeanField(
-            'customer',
-            (p) => p.customer,
-            (p, v) => (p.customer = v),
-            CUSTOMERS,
-            (cq) => cq.where(cq.getChildTable().ID.eq(cq.getSuperTable().CUSTOMER_ID)),
-            (key) => key.addI64('id', (t) => t.CUSTOMER_ID)
-        )
-    })
+    .addI32('position', (t) => t.POS)
+    .addStr('number',   (t) => t.NUMBER)
+    .addStr('label',    (t, ctx) => translated(t.LABEL, t.LABEL_PT, ctx))
+    .lazy((qb) => qb
+        .addBeanField('customer', CUSTOMERS, (cq) => cq.child.ID.eq(cq.parent.CUSTOMER_ID), (k) => k.addI64('id', (t) => t.CUSTOMER_ID)))
     .build()
 
+// prettier-ignore
 export const CUSTOMERS: JsonQuery<Customer, EnCustomer> = new JsonQueryBuilder<Customer, EnCustomer>()
     .setAlias('c')
     .setBeanFactory(() => new Customer())
     .setTableFactory((alias) => EN_CUSTOMER.as(alias))
     .setOrdering((t) => [t.ID.asc()])
-    .addI64(
-        'id',
-        (c) => c.id,
-        (c, v) => (c.id = v),
-        (t) => t.ID
-    )
-    .addStr(
-        'name',
-        (c) => c.name,
-        (c, v) => (c.name = v),
-        (t) => t.NAME
-    )
-    .addI64(
-        'unitId',
-        (c) => c.unitId,
-        (c, v) => (c.unitId = v),
-        (t) => t.UNIT_ID as Field<number>
-    )
-    .addJson(
-        'prefs',
-        (c) => c.prefs,
-        (c, v) => (c.prefs = v),
-        (t) => t.PREFS
-    )
-    .addDec(
-        'balance',
-        (c) => c.balance,
-        (c, v) => (c.balance = v),
-        (t) => t.BALANCE
-    )
-    .addLdt(
-        'since',
-        (c) => c.since,
-        (c, v) => (c.since = v),
-        (t) => t.SINCE
-    )
-    .addValueListField(
-        'phoneNumbers',
-        (c) => c.phoneNumbers,
-        (c, v) => (c.phoneNumbers = v),
-        {
-            table: EN_PHONE,
-            value: (p) => p.NUMBER,
-            kind: 'str',
-            where: (cq) => cq.where(cq.getChildTable().CUSTOMER_ID.eq(cq.getSuperTable().ID)),
-            orderBy: (p) => p.POS.desc()
-        }
-    )
-    .addValueListField(
-        'tags',
-        (c) => c.tags,
-        (c, v) => (c.tags = v),
-        {
-            table: EN_TAG,
-            value: (g) => g.TAG,
-            kind: 'str',
-            where: (cq) => cq.where(cq.getChildTable().CUSTOMER_ID.eq(cq.getSuperTable().ID)),
-            orderBy: (g) => [g.POS.asc()]
-        }
-    )
-    .lazy((qb) => {
-        qb.addBeanField(
-            'unit',
-            (c) => c.unit,
-            (c, v) => (c.unit = v),
-            UNITS,
-            (cq) => cq.where(cq.getChildTable().ID.eq(cq.getSuperTable().UNIT_ID), applyUnitConditions(cq)),
-            (key) => key.addI64('id', (t) => t.UNIT_ID)
-        )
-        qb.addBeanListField(
-            'phones',
-            (c) => c.phones,
-            (c, v) => (c.phones = v),
-            PHONES,
-            (cq) => cq.where(cq.getChildTable().CUSTOMER_ID.eq(cq.getSuperTable().ID))
-        )
-    })
+    .addI64 ('id',      (t) => t.ID)
+    .addStr ('name',    (t) => t.NAME)
+    .addI64 ('unitId',  (t) => t.UNIT_ID)
+    .addJson('prefs',   (t) => t.PREFS)
+    .addDec ('balance', (t) => t.BALANCE)
+    .addLdt ('since',   (t) => t.SINCE)
+    .addValueListField('phoneNumbers', { table: EN_PHONE, value: (p) => p.NUMBER, kind: 'str', where: (cq) => cq.child.CUSTOMER_ID.eq(cq.parent.ID), orderBy: (p) => p.POS.desc() })
+    .addValueListField('tags',         { table: EN_TAG,   value: (g) => g.TAG,    kind: 'str', where: (cq) => cq.child.CUSTOMER_ID.eq(cq.parent.ID), orderBy: (g) => g.POS })
+    .lazy((qb) => qb
+        .addBeanField    ('unit',   { QUERY: UNITS, applyConditions: applyUnitConditions }, (cq) => cq.child.ID.eq(cq.parent.UNIT_ID), (k) => k.addI64('id', (t) => t.UNIT_ID))
+        .addBeanListField('phones', PHONES,                                                 (cq) => cq.child.CUSTOMER_ID.eq(cq.parent.ID)))
     .build()
 
 /** The seed: three units, five customers (one with no unit, one with a unit that does not exist), phones and tags. */

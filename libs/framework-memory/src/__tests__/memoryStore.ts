@@ -116,6 +116,7 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
 
     // :: Queries
 
+    // prettier-ignore
     const USER = new MemoryQueryBuilder<User, UserRow>()
         .setTable(users)
         .setOrdering((c): SortKey<UserRow>[] => {
@@ -130,42 +131,18 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
                     return [asc((r) => r.id)]
             }
         })
-        .addI64(
-            'id',
-            (b) => b.id,
-            (b, v) => (b.id = v),
-            (r) => r.id
-        )
-        .addStr(
-            'userName',
-            (b) => b.userName,
-            (b, v) => (b.userName = v),
-            (r) => r.userName
-        )
-        .addStr(
-            'password',
-            (b) => b.password,
-            (b, v) => (b.password = v),
-            (r) => r.password
-        )
-        .addStr(
-            'name',
-            (b) => b.name,
-            (b, v) => (b.name = v),
-            (r) => r.name
-        )
-        .addStr(
-            'roles',
-            (b) => b.roles,
-            (b, v) => (b.roles = v),
-            (r) => r.roles
-        )
-        .addKeyCriterion('userId', (r) => r.id)
-        .addCriterion('userName', (r) => r.userName)
-        .addCriterion('name', (r) => r.name)
-        .addCriterion('roles', (r) => r.roles)
+        .addI64('id',       (r) => r.id)
+        .addStr('userName', (r) => r.userName)
+        .addStr('password', (r) => r.password)
+        .addStr('name',     (r) => r.name)
+        .addStr('roles',    (r) => r.roles)
+        .addKeyCriterion('userId',   (r) => r.id)
+        .addCriterion   ('userName', (r) => r.userName)
+        .addCriterion   ('name',     (r) => r.name)
+        .addCriterion   ('roles',    (r) => r.roles)
         .build()
 
+    // prettier-ignore
     const PRODUCT = new MemoryQueryBuilder<Product, ProductRow>()
         .setTable(products)
         .setOrdering((c): SortKey<ProductRow>[] => {
@@ -182,59 +159,22 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
                     return [asc((r) => r.id)]
             }
         })
-        .addI64(
-            'id',
-            (b) => b.id,
-            (b, v) => (b.id = v),
-            (r) => r.id
-        )
-        .addStr(
-            'name',
-            (b) => b.name,
-            (b, v) => (b.name = v),
-            (r) => r.name
-        )
-        .addF64(
-            'price',
-            (b) => b.price,
-            (b, v) => (b.price = v),
-            (r) => r.price
-        )
-        .addStr(
-            'description',
-            (b) => b.description,
-            (b, v) => (b.description = v),
-            (r) => r.description
-        )
-        .addBin(
-            'image',
-            (b) => b.image,
-            (b, v) => (b.image = v),
-            (r) => r.image
-        )
-        .addJson(
-            'details',
-            (b) => b.details,
-            (b, v) => (b.details = v),
-            (r) => r.details
-        )
-        .addKeyCriterion('productId', (r) => r.id)
-        .addCriterion('name', (r) => r.name)
-        .addCriterion('price', (r) => r.price)
-        .addCriterion('description', (r) => r.description)
-        .lazy((qb) =>
-            qb.addBeanField(
-                'replacement',
-                (b) => b.replacement,
-                (b, v) => (b.replacement = v),
-                PRODUCT,
-                { parent: (r) => r.replacementId, child: (r) => r.id },
-                (key) => key.addI64('id', (r) => r.replacementId)
-            )
-        )
+        .addI64 ('id',          (r) => r.id)
+        .addStr ('name',        (r) => r.name)
+        .addF64 ('price',       (r) => r.price)
+        .addStr ('description', (r) => r.description)
+        .addBin ('image',       (r) => r.image)
+        .addJson('details',     (r) => r.details)
+        .addKeyCriterion('productId',   (r) => r.id)
+        .addCriterion   ('name',        (r) => r.name)
+        .addCriterion   ('price',       (r) => r.price)
+        .addCriterion   ('description', (r) => r.description)
+        .lazy((qb) => qb
+            .addBeanField('replacement', PRODUCT, { parent: (r) => r.replacementId, child: (r) => r.id }, (k) => k.addI64('id', (r) => r.replacementId)))
         .build()
 
     // Purchases and items refer to each other: the relations are registered lazily, on first use.
+    // prettier-ignore
     const ITEM = new MemoryQueryBuilder<PurchaseItem, PurchaseItemRow>()
         .setTable(items)
         .setOrdering((c): SortKey<PurchaseItemRow>[] => {
@@ -255,56 +195,26 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
                 throw new InvalidRequestException("An item's purchase does not bring the purchase's items")
             }
         })
-        .addI64(
-            'id',
-            (b) => b.id,
-            (b, v) => (b.id = v),
-            (r) => r.id
-        )
-        .addI32(
-            'amount',
-            (b) => b.amount,
-            (b, v) => (b.amount = v),
-            (r) => r.amount
-        )
-        .addF64(
-            'price',
-            (b) => b.price,
-            (b, v) => (b.price = v),
-            (r) => r.price
-        )
+        .addI64('id',     (r) => r.id)
+        .addI32('amount', (r) => r.amount)
+        .addF64('price',  (r) => r.price)
         .addKeyCriterion('purchaseItemId', (r) => r.id)
-        .addCriterion('purchaseId', (r) => r.purchaseId)
-        .addCriterion('productId', (r) => r.productId)
-        .addCriterion('amount', (r) => r.amount)
-        .addCriterion('price', (r) => r.price)
+        .addCriterion   ('purchaseId',     (r) => r.purchaseId)
+        .addCriterion   ('productId',      (r) => r.productId)
+        .addCriterion   ('amount',         (r) => r.amount)
+        .addCriterion   ('price',          (r) => r.price)
         .addCriterionCondition('userId', (criterion: Criterion<unknown, unknown>) =>
             MemoryCriterionTranslator.translate(
                 (r: PurchaseItemRow) => (r.purchaseId == null ? null : purchases.get(r.purchaseId)?.userId),
                 criterion
             )
         )
-        .lazy((qb) =>
-            qb
-                .addBeanField(
-                    'purchase',
-                    (b) => b.purchase,
-                    (b, v) => (b.purchase = v),
-                    PURCHASE,
-                    { parent: (r) => r.purchaseId, child: (r) => r.id },
-                    (key) => key.addI64('id', (r) => r.purchaseId)
-                )
-                .addBeanField(
-                    'product',
-                    (b) => b.product,
-                    (b, v) => (b.product = v),
-                    PRODUCT,
-                    { parent: (r) => r.productId, child: (r) => r.id },
-                    (key) => key.addI64('id', (r) => r.productId)
-                )
-        )
+        .lazy((qb) => qb
+            .addBeanField('purchase', PURCHASE, { parent: (r) => r.purchaseId, child: (r) => r.id }, (k) => k.addI64('id', (r) => r.purchaseId))
+            .addBeanField('product',  PRODUCT,  { parent: (r) => r.productId,  child: (r) => r.id }, (k) => k.addI64('id', (r) => r.productId)))
         .build()
 
+    // prettier-ignore
     const PURCHASE = new MemoryQueryBuilder<Purchase, PurchaseRow>()
         .setTable(purchases)
         .setOrdering((c): SortKey<PurchaseRow>[] => {
@@ -328,58 +238,19 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
                 }
             }
         })
-        .addI64(
-            'id',
-            (b) => b.id,
-            (b, v) => (b.id = v),
-            (r) => r.id
-        )
-        .addLdt(
-            'buyDate',
-            (b) => b.buyDate,
-            (b, v) => (b.buyDate = v),
-            (r) => r.buyDate
-        )
+        .addI64('id',      (r) => r.id)
+        .addLdt('buyDate', (r) => r.buyDate)
         .addKeyCriterion('purchaseId', (r) => r.id)
-        .addCriterion('userId', (r) => r.userId)
-        .addCriterion('buyDate', (r) => r.buyDate)
+        .addCriterion   ('userId',     (r) => r.userId)
+        .addCriterion   ('buyDate',    (r) => r.buyDate)
         .addCriterionCondition('productId', (criterion) => {
             const onProduct = MemoryCriterionTranslator.translate((r: PurchaseItemRow) => r.productId, criterion)
             return onProduct && ((row) => itemsByPurchase.get(row.id).some(onProduct))
         })
-        .lazy((qb) =>
-            qb
-                .addBeanField(
-                    'user',
-                    (b) => b.user,
-                    (b, v) => (b.user = v),
-                    USER,
-                    { parent: (r) => r.userId, child: (r) => r.id },
-                    (key) => key.addI64('id', (r) => r.userId)
-                )
-                .addBeanListField(
-                    'items',
-                    (b) => b.items,
-                    (b, v) => (b.items = v),
-                    ITEM,
-                    {
-                        parent: (r) => r.id,
-                        child: (r) => r.purchaseId
-                    }
-                )
-                .addValueListField(
-                    'productIds',
-                    (b) => b.productIds,
-                    (b, v) => (b.productIds = v),
-                    {
-                        table: items,
-                        value: (r) => r.productId,
-                        kind: 'i64',
-                        where: { parent: (r) => r.id, child: (r) => r.purchaseId },
-                        orderBy: (r) => r.id
-                    }
-                )
-        )
+        .addValueListField('productIds', { table: items, value: (r) => r.productId, kind: 'i64', where: { parent: (r) => r.id, child: (r) => r.purchaseId }, orderBy: (r) => r.id })
+        .lazy((qb) => qb
+            .addBeanField    ('user',  USER, { parent: (r) => r.userId, child: (r) => r.id },         (k) => k.addI64('id', (r) => r.userId))
+            .addBeanListField('items', ITEM, { parent: (r) => r.id,     child: (r) => r.purchaseId }))
         .build()
 
     const totalsByProduct = (criteria: PurchaseItemCriteria) =>

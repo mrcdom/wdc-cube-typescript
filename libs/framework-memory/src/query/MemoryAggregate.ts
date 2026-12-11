@@ -254,7 +254,7 @@ export function runAggregate<Bean extends object, Row extends object, G extends 
                     if (value != null && measure.scale != null) {
                         const rounded = roundDecimal(Number(value), measure.scale)
                         value = decimal ? rounded!.toFixed(measure.scale) : rounded
-                    } else if (value != null && decimal && typeof value !== 'string') {
+                    } else if (typeof value === 'number' && decimal) {
                         value = String(value)
                     }
                     break

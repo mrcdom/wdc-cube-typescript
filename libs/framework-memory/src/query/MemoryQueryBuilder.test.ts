@@ -11,6 +11,7 @@ import {
 
 import { MemoryTable } from '../table/MemoryTable.js'
 import { MemoryOrder } from './MemoryOrder.js'
+import type { MemoryQuery } from './MemoryQuery.js'
 import { MemoryQueryBuilder } from './MemoryQueryBuilder.js'
 
 const PV = ProjectionValues.INSTANCE
@@ -217,5 +218,72 @@ describe('MemoryQueryBuilder', () => {
     it('needs a table', () => {
         const Q = new MemoryQueryBuilder<object, object>().build()
         expect(() => Q.fetch(null)).toThrow(/setTable/)
+    })
+})
+
+describe('MemoryQueryBuilder short forms', () => {
+    interface Doc {
+        id?: number
+        title?: string
+        status?: 'DRAFT' | 'DONE'
+        meta?: { pages?: number }
+        tagIds?: number[]
+        parent?: Doc
+        children?: Doc[]
+    }
+    interface DocRow {
+        id: number
+        title: string
+        status: string
+        meta: { pages?: number } | null
+        parentId: number | null
+    }
+    const docs = new MemoryTable<DocRow>({ name: 'doc', key: (r) => r.id })
+    docs.insertAll([
+        { id: 1, title: 'a', status: 'DONE', meta: { pages: 3 }, parentId: null },
+        { id: 2, title: 'b', status: 'DRAFT', meta: null, parentId: 1 }
+    ])
+    const Docs: { readonly QUERY: MemoryQuery<Doc, DocRow> } = { QUERY: null as unknown as MemoryQuery<Doc, DocRow> }
+
+    // prettier-ignore
+    const DOC: MemoryQuery<Doc, DocRow> = new MemoryQueryBuilder<Doc, DocRow>()
+        .setTable(docs)
+        .setOrdering(() => [MemoryOrder.asc((r) => r.id)])
+        .addI64 ('id',     (r) => r.id)
+        .addStr ('title',  (r) => r.title)
+        .addEnm ('status', ['DRAFT', 'DONE'], (r) => r.status as 'DRAFT' | 'DONE')
+        .addJson('meta',   (r) => r.meta)
+        .addValueListField('tagIds', { table: docs, value: (r) => r.id, where: { parent: (r) => r.id, child: (r) => r.parentId } })
+        .lazy((qb) => qb
+            .addBeanField    ('parent',   Docs, { parent: (r) => r.parentId, child: (r) => r.id }, (k) => k.addI64('id', (r) => r.parentId))
+            .addBeanListField('children', DOC,  { parent: (r) => r.id, child: (r) => r.parentId }))
+        .build()
+    ;(Docs as { QUERY: MemoryQuery<Doc, DocRow> }).QUERY = DOC
+
+    it('read and write the bean property of the same name; relations take a query or a repository', () => {
+        expect(DOC.newProjectionBean()).toEqual({ id: PV.i64, title: PV.str, status: 'DRAFT', meta: {} })
+        const found = DOC.fetch(null, {
+            id: PV.i64,
+            status: 'DRAFT',
+            meta: {},
+            tagIds: [PV.i64],
+            parent: { id: PV.i64, title: PV.str },
+            children: [{ title: PV.str }]
+        })
+        expect(found).toEqual([
+            { id: 1, status: 'DONE', meta: { pages: 3 }, tagIds: [2], children: [{ title: 'b' }] },
+            { id: 2, status: 'DRAFT', tagIds: [], parent: { id: 1, title: 'a' }, children: [] }
+        ])
+    })
+
+    it('type-check the property against the kind of the field', () => {
+        const qb = new MemoryQueryBuilder<Doc, DocRow>()
+        // @ts-expect-error -- 'title' holds a string, not a number
+        qb.addI64('title', (r) => r.id)
+        // @ts-expect-error -- no such property
+        qb.addStr('nope', (r) => r.title)
+        // @ts-expect-error -- not one of the enum's values
+        qb.addEnm('status', ['DRAFT', 'GONE'], (r) => r.status as 'DRAFT')
+        expect(qb).toBeDefined()
     })
 })

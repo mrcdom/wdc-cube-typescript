@@ -389,3 +389,38 @@ describe('Select over the clinic', () => {
         expect(rows.map((r) => [r.name, Number(r.n)])).toEqual([['Downtown', 2]])
     })
 })
+
+describe('JsonQueryBuilder short forms', () => {
+    class Ticket {
+        id?: number
+        status?: 'OPEN' | 'CLOSED'
+        customer?: Customer
+    }
+
+    it('read and write the bean property of the same name; an enum by its values', () => {
+        // prettier-ignore
+        const TICKETS = new JsonQueryBuilder<Ticket, EnCustomer>()
+            .setBeanFactory(() => new Ticket())
+            .setTableFactory((alias) => EN_CUSTOMER.as(alias))
+            .addI64('id',     (t) => t.ID)
+            .addEnm('status', ['OPEN', 'CLOSED'], (t) => t.NAME)
+            .addBeanField('customer', CUSTOMERS, (cq) => cq.child.ID.eq(cq.parent.ID), (k) => k.addI64('id', (t) => t.ID))
+            .build()
+        expect(TICKETS.newProjectionBean()).toEqual(Object.assign(new Ticket(), { id: 0, status: 'OPEN' }))
+        expect(TICKETS.fromJson({ id: 3, status: 'CLOSED', customer: { id: 3 } })).toEqual(
+            Object.assign(new Ticket(), { id: 3, status: 'CLOSED', customer: Object.assign(new Customer(), { id: 3 }) })
+        )
+        expect(TICKETS.fromJson({ status: 'LOST' })).toEqual(new Ticket())
+    })
+
+    it('type-check the property against the kind of the field', () => {
+        const qb = new JsonQueryBuilder<Ticket, EnCustomer>()
+        // @ts-expect-error -- 'status' holds an enum, not a number
+        qb.addI64('status', (t) => t.ID)
+        // @ts-expect-error -- no such property
+        qb.addStr('nope', (t) => t.NAME)
+        // @ts-expect-error -- not one of the enum's values
+        qb.addEnm('status', ['OPEN', 'GONE'], (t) => t.NAME)
+        expect(qb).toBeDefined()
+    })
+})

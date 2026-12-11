@@ -99,42 +99,18 @@ const changed = AbstractRepository.changed
 // :: User
 
 export class UserRepositoryImpl extends AbstractRepository<User, UserCriteria, number> {
+    // prettier-ignore
     static readonly QUERY = new JsonQueryBuilder<User, EnUser>()
         .setAlias('u')
         .setBeanFactory(() => new User())
         .setTableFactory((alias) => EN_USER.as(alias))
         .setExecutor(StoreDb.current)
         .setOrdering((t, c) => UserRepositoryImpl.orderingOf(t, c))
-        .addI64(
-            'id',
-            (u) => u.id,
-            (u, v) => (u.id = v),
-            (t) => t.ID
-        )
-        .addStr(
-            'userName',
-            (u) => u.userName,
-            (u, v) => (u.userName = v),
-            (t) => t.USERNAME
-        )
-        .addStr(
-            'password',
-            (u) => u.password,
-            (u, v) => (u.password = v),
-            (t) => t.PASSWORD
-        )
-        .addStr(
-            'name',
-            (u) => u.name,
-            (u, v) => (u.name = v),
-            (t) => t.NAME
-        )
-        .addStr(
-            'roles',
-            (u) => u.roles,
-            (u, v) => (u.roles = v),
-            (t) => t.ROLES
-        )
+        .addI64('id',       (t) => t.ID)
+        .addStr('userName', (t) => t.USERNAME)
+        .addStr('password', (t) => t.PASSWORD)
+        .addStr('name',     (t) => t.NAME)
+        .addStr('roles',    (t) => t.ROLES)
         .build()
 
     /**
@@ -288,42 +264,18 @@ export class UserRepositoryImpl extends AbstractRepository<User, UserCriteria, n
 // :: Product
 
 export class ProductRepositoryImpl extends AbstractRepository<Product, ProductCriteria, number> {
+    // prettier-ignore
     static readonly QUERY = new JsonQueryBuilder<Product, EnProduct>()
         .setAlias('p')
         .setBeanFactory(() => new Product())
         .setTableFactory((alias) => EN_PRODUCT.as(alias))
         .setExecutor(StoreDb.current)
         .setOrdering((t, c) => ProductRepositoryImpl.orderingOf(t, c))
-        .addI64(
-            'id',
-            (p) => p.id,
-            (p, v) => (p.id = v),
-            (t) => t.ID
-        )
-        .addStr(
-            'name',
-            (p) => p.name,
-            (p, v) => (p.name = v),
-            (t) => t.NAME
-        )
-        .addF64(
-            'price',
-            (p) => p.price,
-            (p, v) => (p.price = v),
-            (t) => t.PRICE
-        )
-        .addStr(
-            'description',
-            (p) => p.description,
-            (p, v) => (p.description = v),
-            (t) => t.DESCRIPTION
-        )
-        .addBin(
-            'image',
-            (p) => p.image,
-            (p, v) => (p.image = v),
-            (t) => t.IMAGE
-        )
+        .addI64('id',          (t) => t.ID)
+        .addStr('name',        (t) => t.NAME)
+        .addF64('price',       (t) => t.PRICE)
+        .addStr('description', (t) => t.DESCRIPTION)
+        .addBin('image',       (t) => t.IMAGE)
         .build()
 
     static orderingOf(t: EnProduct, criteria: unknown): SortField[] {
@@ -483,6 +435,7 @@ function imageOrNull(image: Uint8Array | null | undefined): Uint8Array | null {
 // :: Purchase
 
 export class PurchaseRepositoryImpl extends AbstractRepository<Purchase, PurchaseCriteria, number> {
+    // prettier-ignore
     static readonly QUERY = new JsonQueryBuilder<Purchase, EnPurchase>()
         .setAlias('p')
         .setBeanFactory(() => new Purchase())
@@ -490,46 +443,11 @@ export class PurchaseRepositoryImpl extends AbstractRepository<Purchase, Purchas
         .setExecutor(StoreDb.current)
         .setOrdering((t, c) => PurchaseRepositoryImpl.orderingOf(t, c))
         .setProjectionCheck((p) => PurchaseRepositoryImpl.checkProjection(p))
-        .addI64(
-            'id',
-            (p) => p.id,
-            (p, v) => (p.id = v),
-            (t) => t.ID
-        )
-        .addLdt(
-            'buyDate',
-            (p) => p.buyDate,
-            (p, v) => (p.buyDate = v),
-            (t) => t.BUYDATE
-        )
-        .lazy((qb) => {
-            qb.addBeanField(
-                'user',
-                (p) => p.user,
-                (p, v) => (p.user = v),
-                UserRepositoryImpl.QUERY,
-                (cq) => {
-                    const enPurchase = cq.getSuperTable()
-                    const enUser = cq.getChildTable()
-                    cq.where(enUser.ID.eq(enPurchase.USERID), UserRepositoryImpl.applyConditions(cq))
-                },
-                (key) => key.addI64('id', (t) => t.USERID)
-            )
-            qb.addBeanListField(
-                'items',
-                (p) => p.items,
-                (p, v) => (p.items = v),
-                PurchaseItemRepositoryImpl.QUERY,
-                (cq) => {
-                    const enPurchase = cq.getSuperTable()
-                    const enPurchaseItem = cq.getChildTable()
-                    cq.where(
-                        enPurchaseItem.PURCHASEID.eq(enPurchase.ID),
-                        PurchaseItemRepositoryImpl.applyConditions(cq)
-                    )
-                }
-            )
-        })
+        .addI64('id',      (t) => t.ID)
+        .addLdt('buyDate', (t) => t.BUYDATE)
+        .lazy((qb) => qb
+            .addBeanField    ('user',  UserRepositoryImpl,         (cq) => cq.child.ID.eq(cq.parent.USERID), (k) => k.addI64('id', (t) => t.USERID))
+            .addBeanListField('items', PurchaseItemRepositoryImpl, (cq) => cq.child.PURCHASEID.eq(cq.parent.ID)))
         .build()
 
     /**
@@ -709,6 +627,7 @@ export class PurchaseRepositoryImpl extends AbstractRepository<Purchase, Purchas
 // :: PurchaseItem
 
 export class PurchaseItemRepositoryImpl extends AbstractRepository<PurchaseItem, PurchaseItemCriteria, number> {
+    // prettier-ignore
     static readonly QUERY = new JsonQueryBuilder<PurchaseItem, EnPurchaseitem>()
         .setAlias('pi')
         .setBeanFactory(() => new PurchaseItem())
@@ -716,50 +635,12 @@ export class PurchaseItemRepositoryImpl extends AbstractRepository<PurchaseItem,
         .setExecutor(StoreDb.current)
         .setOrdering((t, c) => PurchaseItemRepositoryImpl.orderingOf(t, c))
         .setProjectionCheck((p) => PurchaseItemRepositoryImpl.checkProjection(p))
-        .addI64(
-            'id',
-            (pi) => pi.id,
-            (pi, v) => (pi.id = v),
-            (t) => t.ID
-        )
-        .addI32(
-            'amount',
-            (pi) => pi.amount,
-            (pi, v) => (pi.amount = v),
-            (t) => t.AMOUNT
-        )
-        .addF64(
-            'price',
-            (pi) => pi.price,
-            (pi, v) => (pi.price = v),
-            (t) => t.PRICE
-        )
-        .lazy((qb) => {
-            qb.addBeanField(
-                'purchase',
-                (pi) => pi.purchase,
-                (pi, v) => (pi.purchase = v),
-                PurchaseRepositoryImpl.QUERY,
-                (cq) => {
-                    const enPurchaseItem = cq.getSuperTable()
-                    const enPurchase = cq.getChildTable()
-                    cq.where(enPurchase.ID.eq(enPurchaseItem.PURCHASEID), PurchaseRepositoryImpl.applyConditions(cq))
-                },
-                (key) => key.addI64('id', (t) => t.PURCHASEID)
-            )
-            qb.addBeanField(
-                'product',
-                (pi) => pi.product,
-                (pi, v) => (pi.product = v),
-                ProductRepositoryImpl.QUERY,
-                (cq) => {
-                    const enPurchaseItem = cq.getSuperTable()
-                    const enProduct = cq.getChildTable()
-                    cq.where(enProduct.ID.eq(enPurchaseItem.PRODUCTID), ProductRepositoryImpl.applyConditions(cq))
-                },
-                (key) => key.addI64('id', (t) => t.PRODUCTID)
-            )
-        })
+        .addI64('id',     (t) => t.ID)
+        .addI32('amount', (t) => t.AMOUNT)
+        .addF64('price',  (t) => t.PRICE)
+        .lazy((qb) => qb
+            .addBeanField('purchase', PurchaseRepositoryImpl, (cq) => cq.child.ID.eq(cq.parent.PURCHASEID), (k) => k.addI64('id', (t) => t.PURCHASEID))
+            .addBeanField('product',  ProductRepositoryImpl,  (cq) => cq.child.ID.eq(cq.parent.PRODUCTID),  (k) => k.addI64('id', (t) => t.PRODUCTID)))
         .build()
 
     /** An item's purchase does not bring the purchase's items: the way back of the way there. */

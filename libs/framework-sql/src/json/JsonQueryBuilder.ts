@@ -252,7 +252,7 @@ export class JsonQueryBuilder<B, T extends Table> {
     /** Translation of this entity's criteria `OrderBy`; `undefined` when the entity did not register one. */
     #ordering: Ordering<T> | undefined
     #projectionCheck: ((projection: B) => void) | undefined
-    readonly #lazyInit: ((builder: this) => unknown)[] = []
+    readonly #lazyInit: ((builder: this) => void)[] = []
     #lazyDone = false
 
     // :: Configuration
@@ -597,9 +597,10 @@ export class JsonQueryBuilder<B, T extends Table> {
 
     /**
      * Defers field registration (typically child collections) until the first execution. Avoids circular dependencies
-     * between repositories and expensive initialization.
+     * between repositories and expensive initialization. The callback may chain them
+     * (`.lazy((qb) => qb.addBeanField(…).addBeanListField(…))`); what it returns is ignored.
      */
-    lazy(initCallback: (builder: this) => unknown): this {
+    lazy(initCallback: (builder: this) => void): this {
         this.#lazyInit.push(initCallback)
         return this
     }

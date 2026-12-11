@@ -483,16 +483,17 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
 
     class SqlUserRepository extends UserRepository {
         count(criteria: UserCriteria) {
-            return fetchCount(executor, selectCount().from(EN_USER).where(userConditions(EN_USER, criteria)))
+            // the filtered relations of the projection restrict the count as they restrict the fetch
+            return USER.fetchCount((t, q) => q.where(userConditions(t, criteria)), { projection: criteria?.projection })
         }
         async fetch(criteria: UserCriteria, offset = 0, limit = 0) {
             const queryLimit = RowCap.queryLimit(offset, limit)
             const prj = projectionFrom(criteria?.projection, () => this.newProjection())
-            const rows = await USER.fetch(prj, (t, q) => {
-                q.where(userConditions(t, criteria))
-                q.orderBy(userOrdering(t, criteria))
-                q.limit(queryLimit)
-                if (offset > 0) q.offset(offset)
+            // the slice cut over the key, before projecting
+            const rows = await USER.fetch(prj, (t, q) => q.where(userConditions(t, criteria)), {
+                orderBy: (t) => userOrdering(t, criteria),
+                limit: queryLimit,
+                offset
             })
             return RowCap.fetched(limit, rows)
         }
@@ -546,16 +547,19 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
 
     class SqlProductRepository extends ProductRepository {
         count(criteria: ProductCriteria) {
-            return fetchCount(executor, selectCount().from(EN_PRODUCT).where(productConditions(EN_PRODUCT, criteria)))
+            // the filtered relations of the projection restrict the count as they restrict the fetch
+            return PRODUCT.fetchCount((t, q) => q.where(productConditions(t, criteria)), {
+                projection: criteria?.projection
+            })
         }
         async fetch(criteria: ProductCriteria, offset = 0, limit = 0) {
             const queryLimit = RowCap.queryLimit(offset, limit)
             const prj = projectionFrom(criteria?.projection, () => this.newProjection())
-            const rows = await PRODUCT.fetch(prj, (t, q) => {
-                q.where(productConditions(t, criteria))
-                q.orderBy(productOrdering(t, criteria))
-                q.limit(queryLimit)
-                if (offset > 0) q.offset(offset)
+            // the slice cut over the key, before projecting
+            const rows = await PRODUCT.fetch(prj, (t, q) => q.where(productConditions(t, criteria)), {
+                orderBy: (t) => productOrdering(t, criteria),
+                limit: queryLimit,
+                offset
             })
             return RowCap.fetched(limit, rows)
         }
@@ -644,19 +648,19 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
 
     class SqlPurchaseRepository extends PurchaseRepository {
         count(criteria: PurchaseCriteria) {
-            return fetchCount(
-                executor,
-                selectCount().from(EN_PURCHASE).where(purchaseConditions(EN_PURCHASE, criteria))
-            )
+            // the filtered relations of the projection restrict the count as they restrict the fetch
+            return PURCHASE.fetchCount((t, q) => q.where(purchaseConditions(t, criteria)), {
+                projection: criteria?.projection
+            })
         }
         async fetch(criteria: PurchaseCriteria, offset = 0, limit = 0) {
             const queryLimit = RowCap.queryLimit(offset, limit)
             const prj = projectionFrom(criteria?.projection, () => this.newProjection())
-            const rows = await PURCHASE.fetch(prj, (t, q) => {
-                q.where(purchaseConditions(t, criteria))
-                q.orderBy(purchaseOrdering(t, criteria))
-                q.limit(queryLimit)
-                if (offset > 0) q.offset(offset)
+            // the slice cut over the key, before projecting
+            const rows = await PURCHASE.fetch(prj, (t, q) => q.where(purchaseConditions(t, criteria)), {
+                orderBy: (t) => purchaseOrdering(t, criteria),
+                limit: queryLimit,
+                offset
             })
             return RowCap.fetched(limit, rows)
         }
@@ -710,19 +714,17 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
 
     class SqlPurchaseItemRepository extends PurchaseItemRepository {
         count(criteria: PurchaseItemCriteria) {
-            return fetchCount(
-                executor,
-                selectCount().from(EN_PURCHASEITEM).where(itemConditions(EN_PURCHASEITEM, criteria))
-            )
+            // the filtered relations of the projection restrict the count as they restrict the fetch
+            return ITEM.fetchCount((t, q) => q.where(itemConditions(t, criteria)), { projection: criteria?.projection })
         }
         async fetch(criteria: PurchaseItemCriteria, offset = 0, limit = 0) {
             const queryLimit = RowCap.queryLimit(offset, limit)
             const prj = projectionFrom(criteria?.projection, () => this.newProjection())
-            const rows = await ITEM.fetch(prj, (t, q) => {
-                q.where(itemConditions(t, criteria))
-                q.orderBy(itemOrdering(t, criteria))
-                q.limit(queryLimit)
-                if (offset > 0) q.offset(offset)
+            // the slice cut over the key, before projecting
+            const rows = await ITEM.fetch(prj, (t, q) => q.where(itemConditions(t, criteria)), {
+                orderBy: (t) => itemOrdering(t, criteria),
+                limit: queryLimit,
+                offset
             })
             return RowCap.fetched(limit, rows)
         }

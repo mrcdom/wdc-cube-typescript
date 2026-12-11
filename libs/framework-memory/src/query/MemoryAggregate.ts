@@ -42,7 +42,9 @@ function groupKey(values: readonly unknown[]): string {
         else if (v instanceof Date) key += `\u0000d${v.getTime()}`
         else if (v instanceof Uint8Array) key += `\u0000b${[...v].join(',')}`
         else if (typeof v === 'string') key += `\u0000s${v}`
-        else key += `\u0000${typeof v}${String(v)}`
+        else if (typeof v === 'number' || typeof v === 'bigint' || typeof v === 'boolean') {
+            key += `\u0000${typeof v}${String(v)}`
+        } else key += `\u0000j${JSON.stringify(v)}`
     }
     return key
 }

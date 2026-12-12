@@ -89,7 +89,9 @@ decorator plugin in Babel BREAKS it.
   instead, for a value that completes the address already on screen (one the presenter
   only learned after opening): pushed, Back would land on the incomplete address, which
   the presenter does not open again. The request survives the 16 ms debounce, so the
-  ordinary update that ends every action does not turn it back into a push.
+  ordinary update that ends every action does not turn it back into a push, but it holds
+  only while the place on screen stays the same: folded with a flip elsewhere, the flip
+  is still pushed.
 - `intent.redirect(place)`: a new intent for another place, copying the parameters and
   attributes of the intent at hand. Use it to redirect DURING a flip.
 - `app.newFlipIntent(place)`: a new intent already filled in by the live presenters.

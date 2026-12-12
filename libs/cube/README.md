@@ -285,6 +285,10 @@ opening. Pushed, Back would land on the incomplete address:
 this.updateHistory({ replace: true })
 ```
 
+The request holds only while the place on screen stays the same. If the 16 ms
+debounce folds it together with a flip to another place, the move is published
+as a move and Back still returns to where it came from.
+
 Pressing Back onto an address sealed under the codec that was just replaced
 gives `undefined` from `decode`, and the place opens in its default state,
 reported once through `Logger`. That is the intended behaviour: the reader

@@ -245,4 +245,62 @@ describe('PageHistoryManager replacing the entry', () => {
         expect(window.location.search).toBe('?state=todo&page=3')
         expect(window.history.length).toBe(before + 1)
     })
+
+    it('does not let a requested replace swallow a move to another place inside the debounce', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+
+        vi.useFakeTimers()
+        try {
+            // a presenter completes its address, and a flip lands elsewhere
+            // before the debounce publishes it
+            manager.update(
+                appWith(() => 'state=todo&page=2'),
+                place,
+                { replace: true }
+            )
+            manager.update(
+                appWith(() => 'id=7'),
+                { name: '/detail' } as Place
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        // the move is a move: Back has to return to the list
+        expect(window.location.pathname).toBe('/detail')
+        expect(window.history.length).toBe(before + 1)
+    })
+
+    it('adds an entry for a place that completes its address in the same debounce it opened in', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+        const detail = { name: '/detail' } as Place
+
+        vi.useFakeTimers()
+        try {
+            // the flip's own update, then the opened presenter filling in a value
+            manager.update(
+                appWith(() => 'id=7'),
+                detail
+            )
+            manager.update(
+                appWith(() => 'id=7&tab=2'),
+                detail,
+                { replace: true }
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        // the incomplete address was never published, so there is nothing to
+        // write over — and writing over would lose the list's entry
+        expect(window.location.pathname).toBe('/detail')
+        expect(window.location.search).toBe('?id=7&tab=2')
+        expect(window.history.length).toBe(before + 1)
+    })
 })

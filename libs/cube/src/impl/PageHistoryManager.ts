@@ -98,7 +98,15 @@ export class PageHistoryManager extends HistoryManager {
             // Only the form changed: the same state, now sealed or now plain. It
             // writes over the entry it belongs to — a new one would make Back
             // stop at the same place twice.
-            const replace = replaceAsked || !stateChanged
+            //
+            // A requested replace holds only while the place on screen stays the
+            // same. The debounce can fold it together with a flip, either way
+            // round: a presenter completing its address and then a move
+            // elsewhere, or a move here and then the opened presenter completing
+            // an address that was never published. Both are moves, and written
+            // over they would take the previous place out of Back.
+            const samePlace = newLocation.pathname === oldLocation.pathname
+            const replace = (replaceAsked && samePlace) || !stateChanged
 
             // `history` tells its listeners about a push too, synchronously. That
             // is the application's own address coming back, not the user moving,

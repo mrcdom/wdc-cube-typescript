@@ -36,6 +36,15 @@
     },
     {
       "path": "apps/cube-showcase/api"
+    },
+    {
+      "path": "apps/persistence-lab/model"
+    },
+    {
+      "path": "apps/persistence-lab/server"
+    },
+    {
+      "path": "apps/persistence-lab/presentation"
     }
   ]
 }

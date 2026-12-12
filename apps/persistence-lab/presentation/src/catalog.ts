@@ -1,0 +1,666 @@
+import { ProjectionValues } from 'wdc-persistence-domain'
+import {
+    PRODUCT_KINDS,
+    PRODUCT_ORDERINGS,
+    PRODUCT_SHAPE,
+    ProductCriteria,
+    SITUATIONS,
+    writeProjection,
+    type Product
+} from 'wdc-persistence-lab-model'
+
+/**
+ * What the lab teaches, chapter by chapter: the text a page shows, and the inputs a scenario takes.
+ *
+ * The scenarios themselves live on the server (`server/src/demos`), under the same chapter and scenario names. A page
+ * never describes what a scenario does in code — the server sends the regions of its own source that ran.
+ */
+
+/** The four libraries, as a chapter names them. */
+export type Library = 'domain' | 'sql' | 'memory' | 'node'
+
+export const LIBRARIES: Readonly<Record<Library, string>> = {
+    domain: 'wdc-persistence-domain',
+    sql: 'wdc-persistence-sql',
+    memory: 'wdc-persistence-memory',
+    node: 'wdc-persistence-node'
+}
+
+export type InputSpec =
+    | { kind: 'int'; name: string; label: string; initial: number; min: number; max: number }
+    | { kind: 'select'; name: string; label: string; initial: string; options: readonly string[] }
+    | { kind: 'text'; name: string; label: string; initial: string }
+    /** Comma separated; sent as a list of numbers when `numbers`, of strings otherwise. */
+    | { kind: 'list'; name: string; label: string; initial: string; numbers?: boolean }
+    /** JSON, edited as text; the presets are written by the model's codecs, in the browser. */
+    | { kind: 'json'; name: string; label: string; presets: readonly Preset[] }
+
+export interface Preset {
+    readonly label: string
+    readonly value: () => unknown
+}
+
+export interface ScenarioSpec {
+    readonly id: string
+    readonly title: string
+    /** What to look at, in a paragraph or two. */
+    readonly lesson: readonly string[]
+    /** Something to try. */
+    readonly tryThis?: string
+    readonly inputs?: readonly InputSpec[]
+}
+
+export interface ChapterSpec {
+    readonly id: string
+    readonly title: string
+    readonly icon: string
+    readonly summary: string
+    readonly intro: readonly string[]
+    readonly libraries: readonly Library[]
+    readonly scenarios: readonly ScenarioSpec[]
+}
+
+const PV = ProjectionValues.INSTANCE
+
+const product = (name = 'productId', initial = 1): InputSpec => ({
+    kind: 'int',
+    name,
+    label: 'Product id',
+    initial,
+    min: 1,
+    max: 120
+})
+
+/** A preset of criteria, written by `ProductCriteria.toJson()` — the Java-compatible wire format of CriterionCodec. */
+const criteria = (label: string, build: (c: ProductCriteria) => void): Preset => ({
+    label,
+    value: () => {
+        const c = new ProductCriteria()
+        build(c)
+        return c.toJson()
+    }
+})
+
+/** A preset of projection, written with the marker of each field's kind. */
+const projection = (label: string, bean: Product): Preset => ({
+    label,
+    value: () => writeProjection(bean, PRODUCT_SHAPE)
+})
+
+export const CHAPTERS: readonly ChapterSpec[] = [
+    {
+        id: 'fields',
+        title: 'Fields and value kinds',
+        icon: 'columns',
+        summary: 'One mapping, one column of every kind, read the same way from SQL and from memory.',
+        libraries: ['sql', 'memory'],
+        intro: [
+            'A repository answers beans, never rows. The mapping says, field by field, where each value comes from: a ' +
+                'column of the table, an expression the query computes, or a related table.',
+            'The product table carries one column of each kind the libraries map: a bigint, text, an enum kept as ' +
+                'text, an exact NUMERIC (read as a string, so 0.10 stays 0.10), a double, booleans, dates, a ' +
+                'timestamp with a time zone and one without, bytes and a JSON document.'
+        ],
+        scenarios: [
+            {
+                id: 'one',
+                title: 'Every scalar of one product',
+                lesson: [
+                    'The SQL statement is one SELECT that builds the JSON of the bean in the database: no row is ' +
+                        'mapped in JavaScript. Memory reads the same mapping over its own tables.',
+                    '`situation` and `stock` are not columns: the query computes them — the first against the ' +
+                        "request's reference day, the second by summing the stock moves."
+                ],
+                tryThis: 'Product 9 has expired; 13 is inactive; services and digital products have no stock.',
+                inputs: [product()]
+            }
+        ]
+    },
+    {
+        id: 'projections',
+        title: 'Projections',
+        icon: 'eye',
+        summary: 'The caller says which fields it wants; the statement reads only those.',
+        libraries: ['domain', 'sql', 'memory'],
+        intro: [
+            'A projection is a bean whose fields hold markers (`ProjectionValues`): the fields present are the ones ' +
+                'to read, and the marker says the kind. A field absent from the projection is absent from the SQL.',
+            'Projections travel: the browser writes this one with the model’s codec, the server reads it back with ' +
+                'the same shape. What comes back is exactly what was asked — try removing a field.'
+        ],
+        scenarios: [
+            {
+                id: 'fetch',
+                title: 'Fetch with a projection',
+                lesson: [
+                    'Edit the JSON: remove a field, add `"rating": 1`, or ask for `category` with its `parent`. ' +
+                        'Watch the statement grow and shrink with the projection.'
+                ],
+                inputs: [
+                    {
+                        kind: 'json',
+                        name: 'projection',
+                        label: 'Projection',
+                        presets: [
+                            projection('A list row', { id: PV.i64, sku: PV.str, name: PV.str, price: PV.bDec }),
+                            projection('With its category', {
+                                id: PV.i64,
+                                name: PV.str,
+                                category: { id: PV.i64, name: PV.str, parent: { id: PV.i64, name: PV.str } }
+                            }),
+                            projection('Dates and JSON', {
+                                id: PV.i64,
+                                releasedOn: PV.localDate,
+                                createdAt: PV.offsetDateTime,
+                                attributes: {}
+                            }),
+                            projection('Collections', {
+                                id: PV.i64,
+                                tagIds: [PV.i64],
+                                tags: new Set([{ id: PV.i64, name: PV.str }]),
+                                notes: [{ pos: PV.i32, text: PV.str }]
+                            })
+                        ]
+                    },
+                    { kind: 'int', name: 'limit', label: 'Limit', initial: 3, min: 1, max: 20 }
+                ]
+            }
+        ]
+    },
+    {
+        id: 'criteria',
+        title: 'Criteria',
+        icon: 'filter',
+        summary: 'Typed filters, written once, translated to SQL and to memory predicates.',
+        libraries: ['domain', 'sql', 'memory'],
+        intro: [
+            'A criteria class lists what can be asked about a bean, field by field, each with its operators: ' +
+                '`eq`, `ne`, `in`, `lt`, `between`, `isNull`, `startingWith`, `containing`…',
+            'The SQL repository translates each field into a condition (`CriterionTranslator`); the memory ' +
+                'repository into a predicate. The criteria travel as JSON in the format the Java implementation ' +
+                'reads (`CriterionCodec`).'
+        ],
+        scenarios: [
+            {
+                id: 'filter',
+                title: 'Criteria from the wire',
+                lesson: [
+                    'The presets are built in the browser with `ProductCriteria` and written with `toJson()`. The ' +
+                        'server reads them with `ProductCriteria.fromJson` and runs a count and a fetch.',
+                    '`text` is a criterion of its own over two columns — the name and the sku — the way a search box ' +
+                        'is offered without exposing alternative groups.'
+                ],
+                inputs: [
+                    {
+                        kind: 'json',
+                        name: 'criteria',
+                        label: 'Criteria',
+                        presets: [
+                            criteria('Goods under 20', (c) => {
+                                c.kind().eq('GOOD')
+                                c.price().lt(20)
+                            }),
+                            criteria('Name starts with “Blue”', (c) => c.name().startingWith('Blue')),
+                            criteria('Released in 2025', (c) => c.releasedOn().between('2025-01-01', '2025-12-31')),
+                            criteria('In Pens or Paper', (c) => c.categoryId().in([6, 7])),
+                            criteria('Without a category', (c) => c.categoryId().isNull()),
+                            criteria('Tagged “eco”', (c) => c.tagId().eq(1)),
+                            criteria('Searching “pan”', (c) => c.text().containing('pan')),
+                            criteria('Expiring soon', (c) => c.situation().eq('EXPIRING'))
+                        ]
+                    },
+                    { kind: 'int', name: 'limit', label: 'Limit', initial: 10, min: 1, max: 50 }
+                ]
+            },
+            {
+                id: 'anyOf',
+                title: 'Alternative groups (anyOf)',
+                lesson: [
+                    'Two groups ORed, and a condition outside them ANDed: (a GOOD named “Blue…” or anything priced 300 ' +
+                        'or more) and active. The groups are built on the server.'
+                ]
+            },
+            {
+                id: 'anyOfOnTheWire',
+                title: 'anyOf does not travel',
+                lesson: [
+                    'Writing alternative groups to the wire is refused with `InvalidRequestException`: which columns ' +
+                        'a client may combine is the server’s decision. A search over several columns is a criteria ' +
+                        'field of its own, like `text`.'
+                ]
+            }
+        ]
+    },
+    {
+        id: 'paging',
+        title: 'Ordering, paging and the cap',
+        icon: 'pages',
+        summary: 'A page is a count and a slice; no query brings more than a thousand rows.',
+        libraries: ['domain', 'sql', 'memory'],
+        intro: [
+            '`fetchPage` answers a `Page`: the items, the page, the total of pages and of items. The slice is cut ' +
+                'over the keys first — ordered by the criteria’s order — and only then are the rows projected.',
+            '`fetchAndCount` brings the slice and the total in one go, and `fetchPage` goes through it: on SQL one ' +
+                'statement, the count a scalar subquery of the page’s select list; in memory one pass over the rows.',
+            '`RowCap` guards every fetch: a slice may not ask for more than 1000 rows, and a fetch without a ' +
+                'limit fails instead of silently cutting a list that has more.'
+        ],
+        scenarios: [
+            {
+                id: 'page',
+                title: 'A page of products',
+                lesson: [
+                    'Each ordering ends with the key, so pages never overlap. `CATEGORY_NAME` and `STOCK_LOW_FIRST` ' +
+                        'order by another table: see the chapter on joins.',
+                    'One statement on SQL: the page and, in its select list, `(SELECT count(*) …) AS _total`.'
+                ],
+                inputs: [
+                    { kind: 'select', name: 'orderBy', label: 'Order by', initial: 'ID', options: PRODUCT_ORDERINGS },
+                    { kind: 'int', name: 'page', label: 'Page (from 0)', initial: 0, min: 0, max: 100 },
+                    { kind: 'int', name: 'pageSize', label: 'Page size', initial: 10, min: 1, max: 100 }
+                ]
+            },
+            {
+                id: 'fetchAndCount',
+                title: 'The slice and the total at once',
+                lesson: [
+                    'First the two questions apart — `count`, then `fetch` — and then `fetchAndCount`: the same answer, ' +
+                        'one statement instead of two. Look at the third statement: beside the JSON of each row, its ' +
+                        'select list has `(SELECT count(*) FROM product … WHERE <the same conditions>) AS _total`.',
+                    'That count has the conditions of the criteria and nothing of the slice — no ORDER BY, LIMIT or ' +
+                        'OFFSET, and its own alias. It does not depend on the row it sits in, so the database runs it ' +
+                        'once and plans it apart from the page: each keeps its best plan. Every row carries the same ' +
+                        'total, and the repository reads it from the first. One statement also means one snapshot, so ' +
+                        'the total agrees with the rows.',
+                    'A slice that starts past the last row brings no row to carry the total: only then is the count ' +
+                        'asked again.'
+                ],
+                tryThis: 'Set the offset past the end (there are 84 goods) and watch the second statement appear.',
+                inputs: [
+                    { kind: 'select', name: 'kind', label: 'Kind', initial: 'GOOD', options: PRODUCT_KINDS },
+                    { kind: 'int', name: 'offset', label: 'Offset', initial: 0, min: 0, max: 1000 },
+                    { kind: 'int', name: 'limit', label: 'Limit', initial: 5, min: 1, max: 100 }
+                ]
+            },
+            {
+                id: 'overTheCap',
+                title: 'Over the cap',
+                lesson: [
+                    'There are about 1500 stock moves. Without a limit (0) the fetch fails; with a limit up to 1000 ' +
+                        'it answers; above 1000 the request itself is refused.'
+                ],
+                tryThis: 'Try 0, 500 and 1001.',
+                inputs: [{ kind: 'int', name: 'limit', label: 'Limit (0 = none)', initial: 0, min: 0, max: 5000 }]
+            }
+        ]
+    },
+    {
+        id: 'relations',
+        title: 'Relations',
+        icon: 'link',
+        summary: 'To-one, loose keys, filtered relations, collections with their own criteria, sets and value lists.',
+        libraries: ['domain', 'sql', 'memory'],
+        intro: [
+            'A relation is projected like any field: `category: { id }` reads only the foreign key, with no join; ' +
+                'asking for more reads the related row through a lateral join.',
+            'Collections — a list, a set, a list of plain values — are projected with one element that is itself ' +
+                'the projection of each item, and may carry criteria, an ordering and a slice of their own.'
+        ],
+        scenarios: [
+            {
+                id: 'keyOnly',
+                title: 'Only the key',
+                lesson: ['`category: { id }` is read from the product row itself. Product 17 has no category: null.']
+            },
+            {
+                id: 'beyondKey',
+                title: 'Beyond the key',
+                lesson: ['The category and its parent, two levels down — still one statement.']
+            },
+            {
+                id: 'loose',
+                title: 'A key without a foreign key',
+                lesson: [
+                    '`replacement_id` has no constraint: products 5, 25 and 45 point to ids that never existed. The ' +
+                        'relation keeps its key, read from the row, and has no name.'
+                ]
+            },
+            {
+                id: 'filtered',
+                title: 'A filtered relation',
+                lesson: [
+                    '`PV.filtered(projection, criteria)`: only products whose category matches the criteria come ' +
+                        'back, and the count agrees with the fetch.'
+                ]
+            },
+            {
+                id: 'collection',
+                title: 'A collection with its own criteria',
+                lesson: [
+                    'For each root category, its three most expensive active products: a `ProjectionList` with ' +
+                        'criteria, an ordering and a limit — in the same statement.'
+                ]
+            },
+            {
+                id: 'setAndValues',
+                title: 'Sets, value lists and an ordered list',
+                lesson: [
+                    '`tagIds` is one column of a child table read as a list of values; `tags` a Set of beans through ' +
+                        'a table with a composite key; `notes` an owned list ordered by position.'
+                ]
+            }
+        ]
+    },
+    {
+        id: 'ambient',
+        title: 'Ambient values',
+        icon: 'globe',
+        summary: 'The request’s language and reference day reach every query without a parameter.',
+        libraries: ['domain', 'sql', 'memory'],
+        intro: [
+            '`QueryAmbient` is a typed bag of values the application declares (here: `locale` and `day`) and every ' +
+                'query of a request reads. A static mapping uses them: the name in the request’s language, with ' +
+                'English as the fallback; a situation computed against the reference day.',
+            'Change the language and the day at the top of the page: every chapter runs with them.'
+        ],
+        scenarios: [
+            {
+                id: 'read',
+                title: 'Read in a language, on a day',
+                lesson: [
+                    'Switch to pt-BR: names come translated, except where there is no translation (the Software ' +
+                        'category). Move the day forward a year: products expire.'
+                ]
+            },
+            {
+                id: 'bySituation',
+                title: 'Filter on a computed value',
+                lesson: [
+                    'The situation is a CASE over the reference day; filtering on it puts the same CASE in the ' +
+                        'where clause, with the day as a bound parameter.'
+                ],
+                inputs: [
+                    { kind: 'select', name: 'situation', label: 'Situation', initial: 'EXPIRING', options: SITUATIONS }
+                ]
+            }
+        ]
+    },
+    {
+        id: 'joins',
+        title: 'Joins on demand',
+        icon: 'merge',
+        summary: 'A join is added only to the statements that need it.',
+        libraries: ['sql'],
+        intro: [
+            'A `JsonJoin` is declared once — the category of a product, the stock summed per product — and a ' +
+                'getter, a condition or an ordering asks for it with `ctx.join(t, JOIN)`. The join appears only in the ' +
+                'statements that read it, once, however many fields use it.'
+        ],
+        scenarios: [
+            {
+                id: 'order',
+                title: 'Ordered by another table',
+                lesson: [
+                    'By the category’s name or by the stock: the join is in the select of the keys, which orders and ' +
+                        'cuts the slice. Order by name and it disappears.'
+                ],
+                inputs: [
+                    {
+                        kind: 'select',
+                        name: 'orderBy',
+                        label: 'Order by',
+                        initial: 'CATEGORY_NAME',
+                        options: ['CATEGORY_NAME', 'STOCK_LOW_FIRST', 'NAME']
+                    },
+                    { kind: 'int', name: 'offset', label: 'Offset', initial: 0, min: 0, max: 200 }
+                ]
+            },
+            {
+                id: 'filter',
+                title: 'Filtered by a derived table',
+                lesson: ['Products with at most N units in stock: the stock join is added to the count too.'],
+                inputs: [{ kind: 'int', name: 'maxStock', label: 'Max stock', initial: 0, min: -1000, max: 1000 }]
+            }
+        ]
+    },
+    {
+        id: 'aggregates',
+        title: 'Aggregates',
+        icon: 'sigma',
+        summary: 'Group, count, sum, average, minimum and maximum — exact decimals included.',
+        libraries: ['sql', 'memory'],
+        intro: [
+            '`aggregate` takes the criteria’s conditions, a grouping and measures (`Measure.count`, `sum`, `avg`, ' +
+                '`min`, `max`, with a having). Sums of NUMERIC columns stay exact text; nulls are left out of every ' +
+                'measure but the count.'
+        ],
+        scenarios: [
+            {
+                id: 'products',
+                title: 'Products by group',
+                lesson: ['Group by kind, category (with a null group: no category) or the computed situation.'],
+                inputs: [
+                    {
+                        kind: 'select',
+                        name: 'grouping',
+                        label: 'Group by',
+                        initial: 'KIND',
+                        options: ['KIND', 'CATEGORY', 'SITUATION', 'NONE']
+                    },
+                    { kind: 'select', name: 'kind', label: 'Only kind', initial: '', options: ['', ...PRODUCT_KINDS] }
+                ]
+            },
+            {
+                id: 'moves',
+                title: 'Stock moves by month',
+                lesson: ['Ins and outs, the balance, the first and last move — with a having on the number of moves.'],
+                inputs: [
+                    {
+                        kind: 'select',
+                        name: 'grouping',
+                        label: 'Group by',
+                        initial: 'MONTH',
+                        options: ['MONTH', 'PRODUCT', 'NONE']
+                    },
+                    { kind: 'int', name: 'productId', label: 'Product (0 = all)', initial: 0, min: 0, max: 120 },
+                    { kind: 'int', name: 'minMoves', label: 'At least N moves', initial: 1, min: 1, max: 1000 }
+                ]
+            }
+        ]
+    },
+    {
+        id: 'writes',
+        title: 'Writes',
+        icon: 'pencil',
+        summary: 'Insert, update what changed, owned lists, links and deletes — each rolled back at the end.',
+        libraries: ['domain', 'sql', 'memory'],
+        intro: [
+            'Every scenario here writes for real, reads the result back inside its transaction, and marks the ' +
+                'transaction rollback-only: the statements are in the log, and the data stays the seed’s.',
+            'Errors are typed: a duplicate key is a `ConstraintViolationException`, a value the column cannot ' +
+                'hold an `InvalidRequestException` — on SQL, `DataGuard` translates the database’s error; on memory, ' +
+                'the table and the repository check the same rules.'
+        ],
+        scenarios: [
+            {
+                id: 'insert',
+                title: 'Insert',
+                lesson: [
+                    'The price is written with three decimals and read back as the NUMERIC(12,2) column keeps it.'
+                ],
+                tryThis: 'Use the sku OFF-0001 (taken), a sku longer than 12 characters, or the price “abc”.',
+                inputs: [
+                    { kind: 'text', name: 'sku', label: 'Sku', initial: 'LAB-NEW-1' },
+                    { kind: 'text', name: 'name', label: 'Name', initial: 'Lab notebook' },
+                    { kind: 'select', name: 'kind', label: 'Kind', initial: 'GOOD', options: PRODUCT_KINDS },
+                    { kind: 'text', name: 'price', label: 'Price', initial: '12.345' }
+                ]
+            },
+            {
+                id: 'update',
+                title: 'Update what changed',
+                lesson: [
+                    '`update(new, old, projection)` writes only the projected fields whose value changed. The same ' +
+                        'update a second time sends no statement at all.'
+                ],
+                tryThis: 'Leave every field empty: nothing changes, nothing is written.',
+                inputs: [
+                    product('productId', 3),
+                    { kind: 'text', name: 'name', label: 'New name', initial: '' },
+                    { kind: 'text', name: 'price', label: 'New price', initial: '19.99' },
+                    { kind: 'text', name: 'rating', label: 'New rating (1–5)', initial: '' }
+                ]
+            },
+            {
+                id: 'notes',
+                title: 'An owned, ordered list',
+                lesson: [
+                    '`diffChildren`: position by position, the changed ones are updated, the new tail inserted in one ' +
+                        'statement, the rest deleted. Only the request’s language column is written — switch to pt-BR ' +
+                        'and the English text of a position survives.'
+                ],
+                inputs: [
+                    product(),
+                    { kind: 'list', name: 'notes', label: 'Notes (comma separated)', initial: 'First, Second' }
+                ]
+            },
+            {
+                id: 'tags',
+                title: 'A many-to-many link',
+                lesson: [
+                    'The tags become this set: the removed ones in one delete, the added ones in one multi-row insert ' +
+                        'into a table whose key is (product_id, tag_id).'
+                ],
+                inputs: [
+                    product(),
+                    { kind: 'list', name: 'tagIds', label: 'Tag ids (1–8)', initial: '1, 3, 5', numbers: true }
+                ]
+            },
+            {
+                id: 'delete',
+                title: 'Delete',
+                lesson: ['The key criterion is required; the product’s tags, notes and moves go with it.'],
+                inputs: [product()]
+            },
+            {
+                id: 'deleteWithoutKey',
+                title: 'Delete without the key',
+                lesson: ['A delete with no key criterion would empty the table: it is refused before any write.']
+            }
+        ]
+    },
+    {
+        id: 'transactions',
+        title: 'Transactions',
+        icon: 'shield',
+        summary: 'One contract over a database connection and over memory: propagation, rollback, after-commit tasks.',
+        libraries: ['domain', 'node', 'memory'],
+        intro: [
+            '`TransactionService` is the contract: `required`, `requiresNew`, `mandatory`, `supports`, ' +
+                '`notSupported`, `never`, and `afterCommit`. `wdc-persistence-node` implements it over a pool of ' +
+                'connections, keeping the transaction in the asynchronous flow; `wdc-persistence-memory` over its ' +
+                'tables, with a journal it plays back on rollback.',
+            'Look at the statements: BEGIN, COMMIT and ROLLBACK are in the log, with the connection each ran on.'
+        ],
+        scenarios: [
+            {
+                id: 'commit',
+                title: 'Commit',
+                lesson: ['The work’s normal end commits; the row is there afterwards.']
+            },
+            {
+                id: 'throwRollsBack',
+                title: 'An error rolls back',
+                lesson: ['The error reaches the caller intact, and the write is gone.']
+            },
+            {
+                id: 'rollbackOnly',
+                title: 'Rollback-only',
+                lesson: ['`setRollbackOnly()` undoes the work without an error: the block still returns its result.']
+            },
+            {
+                id: 'participantFails',
+                title: 'A failing participant dooms the transaction',
+                lesson: [
+                    'A nested `required` joins the outer transaction. If it fails, the transaction is doomed even ' +
+                        'when the caller catches the error: the owner rolls back and throws ' +
+                        '`TransactionSystemException` instead of reporting as done a write that was undone.'
+                ]
+            },
+            {
+                id: 'requiresNew',
+                title: 'requiresNew',
+                lesson: [
+                    'The inner transaction runs on a second connection and commits on its own; the outer one is ' +
+                        'rolled back. On PGlite — one session — this cannot run on SQL: start the lab with ' +
+                        '`WDC_PG_URL` to see it.'
+                ]
+            },
+            {
+                id: 'afterCommit',
+                title: 'After-commit tasks',
+                lesson: [
+                    'A task scheduled in a transaction that rolls back is discarded; one in a transaction that ' +
+                        'commits runs after the commit, outside any transaction.'
+                ]
+            },
+            {
+                id: 'propagation',
+                title: 'Propagation',
+                lesson: ['What each propagation finds outside a transaction, and inside one.']
+            }
+        ]
+    },
+    {
+        id: 'sql',
+        title: 'The typed SQL model',
+        icon: 'code',
+        summary: 'Under the repositories: statements built from tables and columns, with bound parameters.',
+        libraries: ['sql'],
+        intro: [
+            'The repositories are written on a small typed model of SQL: a `Table` class per table, a `Column` per ' +
+                'column, aliasable; `select`, `insertInto`, `update`, `deleteFrom`; conditions that only bind values, ' +
+                'never concatenate them. Each scenario shows the SQL it rendered, its parameters, and the rows.'
+        ],
+        scenarios: [
+            {
+                id: 'select',
+                title: 'Select, join, where, order, limit',
+                lesson: ['Two aliased tables, a left join, two conditions, an ordering and a limit.'],
+                inputs: [{ kind: 'int', name: 'minPrice', label: 'Minimum price', initial: 100, min: 0, max: 1000 }]
+            },
+            {
+                id: 'groupBy',
+                title: 'Group by and having',
+                lesson: ['The categories with at least N products, and the exact sum of their prices.'],
+                inputs: [
+                    { kind: 'int', name: 'minProducts', label: 'At least N products', initial: 12, min: 1, max: 100 }
+                ]
+            },
+            {
+                id: 'exists',
+                title: 'Not exists',
+                lesson: ['A correlated subquery: products that never had a stock move.']
+            },
+            {
+                id: 'rowValue',
+                title: 'A composite key compared as a row',
+                lesson: ['`row(a, b).in(select …)`: the links of the cheapest product of each tag.']
+            },
+            {
+                id: 'lateral',
+                title: 'Lateral join',
+                lesson: ['For each category, its most recent stock move: a correlated subquery read as a table.']
+            },
+            {
+                id: 'insertReturning',
+                title: 'Insert many rows, returning',
+                lesson: ['Three rows in one INSERT, ids from the sequence, RETURNING what was written — rolled back.']
+            }
+        ]
+    }
+]
+
+export function chapterById(id: string | undefined): ChapterSpec | undefined {
+    return CHAPTERS.find((chapter) => chapter.id === id)
+}

@@ -1,0 +1,31 @@
+{
+  "name": "wdc-persistence-lab-renderer-solid",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SolidJS view layer of the persistence lab. In development the lab server runs inside the Vite server.",
+  "scripts": {
+    "start": "vite",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@kobalte/core": "^2.0.0",
+    "@solidjs/web": "^2.0.4",
+    "solid-js": "^2.0.4",
+    "wdc-cube": "workspace:*",
+    "wdc-cube-solid": "workspace:*",
+    "wdc-persistence-lab-model": "workspace:*",
+    "wdc-persistence-lab-presentation": "workspace:*"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "^3.0.1",
+    "sass": "^1.108.2",
+    "typescript": "7.0.2",
+    "vite": "^8.4.1",
+    "wdc-cube-test": "workspace:*",
+    "wdc-persistence-lab-server": "workspace:*"
+  }
+}

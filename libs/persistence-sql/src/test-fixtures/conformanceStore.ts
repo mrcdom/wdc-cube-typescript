@@ -458,6 +458,17 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
             })
             return RowCap.fetched(limit, rows)
         }
+        async fetchAndCount(criteria: ProductCriteria, offset = 0, limit = 0) {
+            const queryLimit = RowCap.queryLimit(offset, limit)
+            const prj = projectionFrom(criteria?.projection, () => this.newProjection())
+            // one statement: the slice, and the count as a scalar subquery of its select list
+            const { items, totalItems } = await PRODUCT.fetchAndCount(
+                prj,
+                (t, q) => q.where(productConditions(t, criteria)),
+                { orderBy: (t) => productOrdering(t, criteria), limit: queryLimit, offset }
+            )
+            return { items: RowCap.fetched(limit, [...items]), totalItems }
+        }
         async insert(product: Product) {
             const price = decimal(product.price)
             product.id ??= await nextval(executor, SQ_PRODUCT)

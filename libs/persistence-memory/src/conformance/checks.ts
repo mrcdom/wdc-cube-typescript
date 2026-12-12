@@ -710,6 +710,34 @@ export function storeConformance(factory: StoreFactory): ConformanceCheck[] {
         assert.equal((await s.products.fetchPage(byName(), 9, 2)).items.length, 0)
     })
 
+    check('paging: fetchAndCount brings the slice and the total of the same reading', async (s) => {
+        const byName = () => new ProductCriteria().withOrderBy('NAME_A_TO_Z')
+        const slice = await s.products.fetchAndCount(byName(), 1, 2)
+        assert.equal(
+            slice.items.map((p) => p.name),
+            ['Cocoa', 'Coffee']
+        )
+        assert.equal(slice.totalItems, 5)
+
+        const startingWithC = byName()
+        startingWithC.name().like('C%')
+        const all = await s.products.fetchAndCount(startingWithC)
+        assert.equal(
+            [all.items.map((p) => p.name), all.totalItems],
+            [['Cake', 'Cocoa', 'Coffee'], 3],
+            'without a slice: every row, and the count of the condition'
+        )
+
+        const pastTheEnd = await s.products.fetchAndCount(byName(), 9, 2)
+        assert.equal([pastTheEnd.items.length, pastTheEnd.totalItems], [0, 5], 'past the last row: the real total')
+
+        const none = byName()
+        none.name().like('Nothing%')
+        assert.equal(await s.products.fetchAndCount(none, 0, 10), { items: [], totalItems: 0 })
+
+        await assert.rejects(s.products.fetchAndCount(byName(), 0, RowCap.MAX_ROWS + 1), InvalidRequestException)
+    })
+
     check('paging: the row cap refuses bad slices', async (s) => {
         await assert.rejects(s.products.fetch(new ProductCriteria(), 0, RowCap.MAX_ROWS + 1), InvalidRequestException)
         await assert.rejects(s.products.fetch(new ProductCriteria(), -1, 1), InvalidRequestException)

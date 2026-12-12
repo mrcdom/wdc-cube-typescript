@@ -6,7 +6,7 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { Page } from '../pagination/Page.js'
+import { Page, type Counted } from '../pagination/Page.js'
 import { deepEquals } from './deepEquals.js'
 import { RowCap } from './RowCap.js'
 
@@ -33,6 +33,16 @@ export interface ReadOnlyRepository<E, C, K> {
      * `fetch(criteria, 0, limit)`.
      */
     fetch(criteria: C, offset?: number, limit?: number): Promise<E[]>
+
+    /**
+     * The rows of a slice, as {@link fetch} answers them, and how many rows match in all, as {@link count} does — in
+     * one go. The default asks `count` and then `fetch`; an implementation that can ask both at once (one statement on
+     * SQL, one pass over the rows in memory) overrides it, and {@link fetchPage} follows.
+     *
+     * The two numbers come from the same reading: on SQL, one statement sees one snapshot, so the total agrees with
+     * the rows even outside a transaction.
+     */
+    fetchAndCount(criteria: C, offset?: number, limit?: number): Promise<Counted<E>>
 
     /**
      * The page `page` (from 0) of `pageSize` rows, with the total. A page whose first row lies past what an offset can
@@ -82,18 +92,38 @@ export interface Repository<E, C, K> extends ReadOnlyRepository<E, C, K> {
 
 /** The defaults of {@link ReadOnlyRepository}, for implementations that are not subclasses. */
 export const ReadOnlyRepository = {
-    /** The default `fetchPage`: checks the page, counts, and fetches the slice (see the interface). */
-    async fetchPage<E, C>(
+    /** The default `fetchAndCount`: `count`, then `fetch` — two questions (see the interface). */
+    async fetchAndCount<E, C>(
         repository: Pick<ReadOnlyRepository<E, C, unknown>, 'count' | 'fetch'>,
+        criteria: C,
+        offset = 0,
+        limit = 0
+    ): Promise<Counted<E>> {
+        const totalItems = await repository.count(criteria)
+        const items = await repository.fetch(criteria, offset, limit)
+        return { items, totalItems }
+    },
+
+    /**
+     * The default `fetchPage`: checks the page, then asks the slice and the total with `fetchAndCount` when the
+     * repository has it — `count` and `fetch` otherwise (see the interface).
+     */
+    async fetchPage<E, C>(
+        repository: Pick<ReadOnlyRepository<E, C, unknown>, 'count' | 'fetch'> &
+            Partial<Pick<ReadOnlyRepository<E, C, unknown>, 'fetchAndCount'>>,
         criteria: C,
         page: number,
         pageSize: number
     ): Promise<Page<E>> {
         RowCap.checkPage(page, pageSize)
-        const total = await repository.count(criteria)
         const offset = page * pageSize
-        const items = offset > MAX_OFFSET ? [] : await repository.fetch(criteria, offset, pageSize)
-        return Page.of(items, page, pageSize, total)
+        if (offset > MAX_OFFSET) {
+            return Page.of([], page, pageSize, await repository.count(criteria))
+        }
+        const { items, totalItems } = repository.fetchAndCount
+            ? await repository.fetchAndCount(criteria, offset, pageSize)
+            : await ReadOnlyRepository.fetchAndCount(repository, criteria, offset, pageSize)
+        return Page.of(items, page, pageSize, totalItems)
     }
 } as const
 
@@ -124,12 +154,17 @@ export const Repository = {
 } as const
 
 /**
- * Base of a read-only repository: implements {@link ReadOnlyRepository.fetchPage} over `count` and `fetch`.
+ * Base of a read-only repository: implements {@link ReadOnlyRepository.fetchAndCount} over `count` and `fetch`, and
+ * {@link ReadOnlyRepository.fetchPage} over `fetchAndCount` — overriding the first is enough for both.
  */
 export abstract class AbstractReadOnlyRepository<E, C, K> implements ReadOnlyRepository<E, C, K> {
     abstract count(criteria: C): Promise<number>
 
     abstract fetch(criteria: C, offset?: number, limit?: number): Promise<E[]>
+
+    fetchAndCount(criteria: C, offset?: number, limit?: number): Promise<Counted<E>> {
+        return ReadOnlyRepository.fetchAndCount(this, criteria, offset, limit)
+    }
 
     fetchPage(criteria: C, page: number, pageSize: number): Promise<Page<E>> {
         return ReadOnlyRepository.fetchPage(this, criteria, page, pageSize)

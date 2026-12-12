@@ -332,6 +332,10 @@ export function createMemoryStore(onCommit?: (changes: readonly MemoryChange[]) 
             const projection = projectionFrom(criteria?.projection, () => this.newProjection())
             return PRODUCT.fetch(criteria, projection, offset, limit)
         }
+        async fetchAndCount(criteria: ProductCriteria, offset = 0, limit = 0) {
+            const projection = projectionFrom(criteria?.projection, () => this.newProjection())
+            return PRODUCT.fetchAndCount(criteria, projection, { offset, limit })
+        }
         async insert(product: Product) {
             // NUMERIC(20, 2), as the SQL schema: the price as the column records it, also on the bean
             const price = roundDecimal(finite(product.price), 2)

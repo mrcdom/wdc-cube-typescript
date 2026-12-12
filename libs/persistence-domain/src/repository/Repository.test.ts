@@ -43,6 +43,32 @@ describe('ReadOnlyRepository defaults (port of RepositoryDefaultsTest)', () => {
         expect(repo.offsets).toEqual([4])
     })
 
+    it('fetchAndCount asks count and fetch by default, and fetchPage goes through it', async () => {
+        const repo = new TenRows()
+        expect(await repo.fetchAndCount(null, 8, 5)).toEqual({ items: ['row8', 'row9'], totalItems: 10 })
+
+        // A repository that answers both at once: fetchPage asks it, and nothing else.
+        class OneQuestion extends TenRows {
+            readonly asked: string[] = []
+            override count() {
+                this.asked.push('count')
+                return super.count()
+            }
+            override async fetchAndCount(criteria: unknown, offset = 0, limit = 0) {
+                this.asked.push('fetchAndCount')
+                return { items: await super.fetch(criteria, offset, limit), totalItems: 10 }
+            }
+        }
+        const one = new OneQuestion()
+        expect(await one.fetchPage(null, 2, 4)).toEqual({
+            items: ['row8', 'row9'],
+            page: 2,
+            totalPages: 3,
+            totalItems: 10
+        })
+        expect(one.asked).toEqual(['fetchAndCount'])
+    })
+
     it('checks the page first', async () => {
         await expect(new TenRows().fetchPage(null, -1, 10)).rejects.toThrow(InvalidRequestException)
         await expect(new TenRows().fetchPage(null, 0, 0)).rejects.toThrow(InvalidRequestException)

@@ -11,7 +11,7 @@ import type { Select, SqlExecutor } from '../sql/Statement.js'
 import type { Table } from '../sql/Table.js'
 import type { AggregateRow, AggregateSpec } from './JsonAggregate.js'
 import type { JsonText } from './JsonText.js'
-import type { QueryAmbient } from 'wdc-persistence-domain'
+import type { Counted, QueryAmbient } from 'wdc-persistence-domain'
 
 import type { QueryContext } from './QueryContext.js'
 
@@ -173,6 +173,25 @@ export interface JsonQuery<B, T extends Table> {
 
     /** Same as {@link fetch}; kept for the Java name. */
     fetchToList(prjBean: B | null | undefined, whereClause: WhereClause<T>, options?: FetchOptions<T>): Promise<B[]>
+
+    /**
+     * The beans of {@link fetch} and the count of {@link fetchCount} — given the same projection, whose filtered
+     * relations restrict both — in one statement: the count is a scalar subquery in the page's select list, planned
+     * apart from it and run once.
+     *
+     * ```sql
+     * SELECT <projection> AS product_json, (SELECT count(*) FROM product p2 WHERE …) AS _total
+     * FROM (SELECT id … WHERE … ORDER BY … LIMIT 20 OFFSET 40) k JOIN product p1 ON p1.id = k._k1 …
+     * ```
+     *
+     * One statement sees one snapshot, so the total agrees with the rows. A slice that starts past the last row
+     * brings no row, and with it no total: that one case asks for the count again.
+     */
+    fetchAndCount(
+        prjBean: B | null | undefined,
+        whereClause: WhereClause<T>,
+        options?: FetchOptions<T>
+    ): Promise<Counted<B>>
 
     /** Counts records. */
     fetchCount(whereClause: WhereClause<T>, options?: CountOptions<B>): Promise<number>

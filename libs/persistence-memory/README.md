@@ -203,6 +203,7 @@ properties) and who translates the criteria (the SQL repository, in its where cl
 | Ambient values | `QueryAmbient` of `wdc-persistence-domain`; `{ ambient }` per call; `ctx.ambient` in the callbacks | the same |
 | Fetch | `fetch(prj, where, { orderBy, offset, limit, key, ambient, executor })` | `fetch(criteria, prj, { offset, limit, ambient })` (order: `setOrdering`; `RowCap` applied) |
 | Count | `fetchCount(where, { projection, ambient, executor })` | `count(criteria, { projection, ambient })` |
+| Slice and total | `fetchAndCount(prj, where, { orderBy, offset, limit, key, ambient, executor })`: one statement | `fetchAndCount(criteria, prj, { offset, limit, ambient })`: one pass over the rows |
 | Aggregate | `await Q.aggregate({ groupBy, measures, where, projection, having, orderBy }, { ambient, executor })` | `Q.aggregate({ groupBy, measures, where, projection, having, orderBy }, { ambient })` |
 | Aggregate `where` / `having` | a `WhereClause` / `(exprs) => Condition` | the criteria or `(row) => boolean` / `(result) => boolean` |
 | Measures | `Measure.count/countDistinct/sum/avg/min/max(over, { kind, scale })` | the same |

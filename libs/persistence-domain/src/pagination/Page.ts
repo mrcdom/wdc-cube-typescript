@@ -6,6 +6,17 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
+/**
+ * The rows of a slice and how many rows match in all: what {@link ReadOnlyRepository.fetchAndCount} answers. Plain
+ * data, like {@link Page}.
+ */
+export interface Counted<T> {
+    /** The rows of the slice. */
+    readonly items: readonly T[]
+    /** How many rows match, the slice aside. */
+    readonly totalItems: number
+}
+
 /** Paginated result of a query. Plain data: it travels as JSON as it is. */
 export interface Page<T> {
     /** Items of the current page. */

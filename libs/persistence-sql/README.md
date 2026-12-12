@@ -110,6 +110,27 @@ const list = await USERS.fetch(
 `fetchCount(where, { projection, ambient, executor })` counts with the same filters (`projection`: its filtered
 relations restrict the count as they restrict the fetch).
 
+`fetchAndCount(prj, where, options)` takes the options of `fetch` and answers `{ items, totalItems }` in **one**
+statement. The count is an uncorrelated scalar subquery in the select list of the page:
+
+```sql
+SELECT <projection> AS product_json, (SELECT count(*) FROM product p2 WHERE …) AS _total
+FROM (SELECT id AS _k1, … WHERE … ORDER BY … LIMIT 20 OFFSET 40) k JOIN product p1 ON p1.id = k._k1 …
+```
+
+PostgreSQL runs the subquery once (an InitPlan) and plans it apart from the page. The count gets its own plan (an
+index-only scan where there is one, and only the joins its conditions ask for); the page keeps its own (an ordered
+index read that stops after the last row). One statement sees one snapshot, so the total agrees with the rows even
+outside a transaction, and the round trip of a second statement is saved. A slice that starts past the last row
+brings no row and no total: only then is the count asked again.
+
+Measured on PostgreSQL 19 against the arrangements that read the rows once for both — `count(*) OVER ()` in the
+select of the keys, or a `MATERIALIZED` CTE that the count and the page read — over a million rows. The shared read
+is 1.3 to 1.8 times faster only when the filter has no index and matches few rows (one full scan instead of two). It
+is 1.5 to 10 times slower when the page can use an index or the filter matches many rows, because the window or the
+CTE has to read and keep every matching row before the slice is cut. The scalar subquery is never slower than two
+statements, and is the default.
+
 Each row is parsed with the native `JSON.parse` unless the projection holds a decimal (`addDec`, a value list or a
 measure of decimals): then with `parseJsonText`, which keeps each number's exact text and is two to three times
 slower. Readers accept both forms (`JsonText` now includes `number`).
@@ -312,6 +333,7 @@ properties) and who translates the criteria (the SQL repository, in its where cl
 | Ambient values                        | `QueryAmbient` of `wdc-persistence-domain`; `{ ambient }` per call; `ctx.ambient` in the callbacks                                         | the same                                                                                                                      |
 | Fetch                                 | `fetch(prj, where, { orderBy, offset, limit, key, ambient, executor })`                                                                    | `fetch(criteria, prj, { offset, limit, ambient })` (order: `setOrdering`; `RowCap` applied)                                   |
 | Count                                 | `fetchCount(where, { projection, ambient, executor })`                                                                                     | `count(criteria, { projection, ambient })`                                                                                    |
+| Slice and total                       | `fetchAndCount(prj, where, { orderBy, offset, limit, key, ambient, executor })`: one statement                                             | `fetchAndCount(criteria, prj, { offset, limit, ambient })`: one pass over the rows                                            |
 | Aggregate                             | `await Q.aggregate({ groupBy, measures, where, projection, having, orderBy }, { ambient, executor })`                                      | `Q.aggregate({ groupBy, measures, where, projection, having, orderBy }, { ambient })`                                         |
 | Aggregate `where` / `having`          | a `WhereClause` / `(exprs) => Condition`                                                                                                   | the criteria or `(row) => boolean` / `(result) => boolean`                                                                    |
 | Measures                              | `Measure.count/countDistinct/sum/avg/min/max(over, { kind, scale })`                                                                       | the same                                                                                                                      |

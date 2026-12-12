@@ -6,11 +6,28 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { beanGetter, beanSetter, criteriaOf, hasCriteria, hasSlice, type BeanKeys } from 'wdc-persistence-domain'
+import {
+    beanGetter,
+    beanSetter,
+    criteriaOf,
+    hasCriteria,
+    hasSlice,
+    type BeanKeys,
+    type Counted
+} from 'wdc-persistence-domain'
 
 import { Condition, exists, fieldOf, inline, row, SortField, sql, subquery, type Field } from '../sql/Field.js'
 import { quoteName, type SqlNode } from '../sql/Sql.js'
-import { fetchCount, select, selectCount, selectOne, type Select, type SqlExecutor } from '../sql/Statement.js'
+import {
+    fetchCount,
+    select,
+    selectCount,
+    selectOne,
+    type Select,
+    type Selectable,
+    type SqlExecutor,
+    type SqlRow
+} from '../sql/Statement.js'
 import { Column, type Table } from '../sql/Table.js'
 import {
     measureSql,
@@ -174,6 +191,9 @@ function requireOrderedAggregation(dialect: JsonDialect, sort: readonly SortFiel
 }
 
 /** Puts the lateral joins of a projection in the query's `FROM`. */
+/** The column of {@link JsonQuery.fetchAndCount}'s total, beside each row's JSON. */
+const TOTAL_COLUMN = '_total'
+
 function addJoins(query: Select, joins: readonly LateralJoin[]): Select {
     for (const join of joins) {
         query.leftJoinLateral(join.query, join.alias)
@@ -997,12 +1017,25 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         return filters
     }
 
-    /** `SELECT <projection> FROM <from>` with the lateral joins of the projection; no condition yet. */
-    #projected(ctx: QueryContext, prjBean: B | null | undefined, table: T, from: SqlNode, isAgg: boolean): Select {
+    /**
+     * `SELECT <projection> FROM <from>` with the lateral joins of the projection; no condition yet. `extra` are more
+     * columns of the select list (the total of {@link fetchAndCount}).
+     */
+    #projected(
+        ctx: QueryContext,
+        prjBean: B | null | undefined,
+        table: T,
+        from: SqlNode,
+        isAgg: boolean,
+        extra: readonly Selectable[] = []
+    ): Select {
         const joins: LateralJoin[] = []
         const projection = this.projection(ctx, table, prjBean, joins)
         const prjField = isAgg ? ctx.dialect().jsonArrayAgg(projection) : projection
-        return ctx.attachJoins(addJoins(select(prjField.as(this.#me.tableName() + '_json')).from(from), joins), table)
+        return ctx.attachJoins(
+            addJoins(select(prjField.as(this.#me.tableName() + '_json'), ...extra).from(from), joins),
+            table
+        )
     }
 
     select(prjBean: B | null | undefined, whereClause: WhereClause<T>, options?: FetchOptions<T>): Select {
@@ -1017,7 +1050,8 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         ctx: QueryContext,
         prjBean: B | null | undefined,
         whereClause: WhereClause<T>,
-        options: FetchOptions<T> | undefined
+        options: FetchOptions<T> | undefined,
+        extra: readonly Selectable[] = []
     ): Select {
         this.#builder.runLazyInit()
         const name = this.#me.tableName()
@@ -1028,7 +1062,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const tbRoot = this.#me.newTable(name + ctx.nextUniqueInt())
 
         if (limit == null && offset == null) {
-            const query = this.#projected(ctx, prjBean, tbRoot, tbRoot, false)
+            const query = this.#projected(ctx, prjBean, tbRoot, tbRoot, false, extra)
             where(tbRoot, query, ctx)
             const sort = order?.(tbRoot, ctx)
             if (sort != null && sort.length > 0) query.orderBy(sort)
@@ -1053,7 +1087,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         if (keyColumns.length === 0) {
             // No key to say which rows: the whole rows are cut in a derived table, read under the root's alias.
             const slice = cut(select(...tbKey.fields()).from(tbKey), tbKey, order?.(tbKey, ctx))
-            const query = this.#projected(ctx, prjBean, tbRoot, slice.asTable(tbRoot.qualifier), false)
+            const query = this.#projected(ctx, prjBean, tbRoot, slice.asTable(tbRoot.qualifier), false, extra)
             const sort = order?.(tbRoot, ctx)
             if (sort != null && sort.length > 0) query.orderBy(sort)
             return query
@@ -1078,7 +1112,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const rootKey = fieldList(keyOf(tbRoot))
         const joins: LateralJoin[] = []
         const projection = this.projection(ctx, tbRoot, prjBean, joins)
-        const query = select(projection.as(name + '_json'))
+        const query = select(projection.as(name + '_json'), ...extra)
             .from(tbSlice)
             .join(tbRoot, ...rootKey.map((column, i) => column.eq(new Column(tbSlice, keyNames[i]!))))
         ctx.attachJoins(addJoins(query, joins), tbRoot)
@@ -1274,7 +1308,11 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const ctx = new QueryContext(this.#me.dialect(), options?.ambient)
         const query = this.#selectRoot(ctx, prjBean, whereClause, options)
         ctx.checkJoins()
-        const rows = await query.fetch(options?.executor ?? this.#me.executor())
+        return this.#beansOf(ctx, await query.fetch(options?.executor ?? this.#me.executor()))
+    }
+
+    /** The beans of the rows of a root select, in their order. */
+    #beansOf(ctx: QueryContext, rows: readonly SqlRow[]): B[] {
         const column = this.#me.tableName() + '_json'
         // The native parser, unless some field needs the exact text of a number (a decimal): about twice as fast
         const parse: (text: string) => JsonText = ctx.exactNumbers
@@ -1294,18 +1332,52 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         return beans
     }
 
+    async fetchAndCount(
+        prjBean: B | null | undefined,
+        whereClause: WhereClause<T>,
+        options?: FetchOptions<T>
+    ): Promise<Counted<B>> {
+        this.#check(prjBean)
+        const ctx = new QueryContext(this.#me.dialect(), options?.ambient)
+        // The count: a select of its own — its own alias, only the joins its conditions ask for, none of the
+        // ordering's — written into the page's select list as an uncorrelated scalar subquery. PostgreSQL runs it
+        // once (an InitPlan) and plans it apart from the page: an index-only count, and a page that can still stop
+        // after its last row. Sharing one scan between the two (a window count, a materialized CTE) made the count
+        // pay for the page's ordering and the page for the count's full read: up to ten times slower on large
+        // filters, measured on PostgreSQL 19.
+        const total = this.#countQuery(ctx, prjBean, whereClause)
+        const query = this.#selectRoot(ctx, prjBean, whereClause, options, [subquery(total).as(TOTAL_COLUMN)])
+        ctx.checkJoins()
+        const executor = options?.executor ?? this.#me.executor()
+        const rows = await query.fetch(executor)
+        const items = this.#beansOf(ctx, rows)
+        if (rows.length > 0) {
+            return { items, totalItems: Number(rows[0]![TOTAL_COLUMN]) }
+        }
+        // No row brought the total: none match (when nothing was skipped), or the slice starts past the last one —
+        // the one case that asks again.
+        const offset = options?.offset ?? 0
+        return { items, totalItems: offset > 0 ? await fetchCount(executor, total) : 0 }
+    }
+
     fetchToList(prjBean: B | null | undefined, whereClause: WhereClause<T>, options?: FetchOptions<T>): Promise<B[]> {
         return this.fetch(prjBean, whereClause, options)
     }
 
     async fetchCount(whereClause: WhereClause<T>, options?: CountOptions<B>): Promise<number> {
-        this.#builder.runLazyInit()
         const ctx = new QueryContext(this.#me.dialect(), options?.ambient)
-        const root = this.#me.newTable(ctx.alias(this.#me.tableName()))
-        const query = ctx.attachJoins(selectCount().from(root), root)
-        this.#filtered(ctx, options?.projection, whereClause)(root, query, ctx)
+        const query = this.#countQuery(ctx, options?.projection, whereClause)
         ctx.checkJoins()
         return fetchCount(options?.executor ?? this.#me.executor(), query)
+    }
+
+    /** `SELECT count(*) FROM table WHERE …`, with the filters of the projection's relations. */
+    #countQuery(ctx: QueryContext, prjBean: B | null | undefined, whereClause: WhereClause<T>): Select {
+        this.#builder.runLazyInit()
+        const root = this.#me.newTable(ctx.alias(this.#me.tableName()))
+        const query = ctx.attachJoins(selectCount().from(root), root)
+        this.#filtered(ctx, prjBean, whereClause)(root, query, ctx)
+        return query
     }
 
     async aggregate<G extends string = never, M extends string = never>(

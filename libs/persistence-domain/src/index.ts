@@ -49,7 +49,7 @@ export {
 } from './projection/ProjectionCollectionCodec.js'
 
 // :: Repository
-export { Page } from './pagination/Page.js'
+export { Page, type Counted } from './pagination/Page.js'
 export { RowCap } from './repository/RowCap.js'
 export { deepEquals } from './repository/deepEquals.js'
 export type { QueryAmbient } from './repository/QueryAmbient.js'

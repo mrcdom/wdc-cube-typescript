@@ -14,7 +14,9 @@ The domain contracts of the WDC persistence framework, ported from the Java modu
   `wdc-persistence-memory`; and `BeanKeys<B, V>`, the properties of a bean holding a `V`, which type-checks the short
   form of their field declarations (`addI64('id', column)`).
 - **Repositories**: `ReadOnlyRepository` and `Repository` (all async), their `Abstract*` base classes, `Page`,
-  `RowCap` (the row cap and the slice rules) and `Repository.changed`.
+  `Counted`, `RowCap` (the row cap and the slice rules) and `Repository.changed`. `fetchAndCount(criteria, offset,
+  limit)` answers a slice and the total that match (`{ items, totalItems }`); its default asks `count` and then
+  `fetch`, a backend that can ask both at once overrides it, and `fetchPage` goes through it.
 - **Transactions**: `TransactionService` (one method per propagation: `required`, `requiresNew`, `mandatory`,
   `supports`, `notSupported`, `never`, plus `afterCommit`), `TransactionContext` and `AfterCommitTasks`.
 - **Exceptions**: `BusinessException`, `InvalidRequestException`, `NotFoundException`,

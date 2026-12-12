@@ -424,3 +424,41 @@ describe('JsonQueryBuilder short forms', () => {
         expect(qb).toBeDefined()
     })
 })
+
+describe('fetchAndCount: the slice and the total in one statement', () => {
+    const byId = { orderBy: (t: { ID: Field<number> }) => [t.ID.asc()], executor }
+
+    it('one statement, the count a scalar subquery of the select list, agreeing with fetch and fetchCount', async () => {
+        const { items, totalItems } = await CUSTOMERS.fetchAndCount({ id: PV.i64 }, noWhere, {
+            ...byId,
+            offset: 1,
+            limit: 2
+        })
+        expect(items.map((c) => c.id)).toEqual([2, 3])
+        expect(totalItems).toBe(5)
+        expect(log).toHaveLength(1)
+        expect(log[0]).toMatch(/\(SELECT count\(\*\) AS "count" FROM "CL_CUSTOMER"/)
+    })
+
+    it('the filtered relations of the projection restrict the rows and the total alike', async () => {
+        const downtown = new UnitCriteria().name().eq('Downtown')
+        const projection: Customer = { id: PV.i64, unit: PV.filtered({ id: PV.i64, name: PV.str }, downtown) }
+        const { items, totalItems } = await CUSTOMERS.fetchAndCount(projection, noWhere, { ...byId, limit: 1 })
+        expect(items.map((c) => [c.id, c.unit?.name])).toEqual([[1, 'Downtown']])
+        expect(totalItems).toBe(2)
+    })
+
+    it('a slice past the last row asks for the count alone; nothing matching needs no second statement', async () => {
+        const past = await CUSTOMERS.fetchAndCount({ id: PV.i64 }, noWhere, { ...byId, offset: 10, limit: 2 })
+        expect([past.items, past.totalItems]).toEqual([[], 5])
+        expect(log).toHaveLength(2)
+
+        log.length = 0
+        const none = await CUSTOMERS.fetchAndCount({ id: PV.i64 }, (t, q) => q.where(t.ID.lt(0)), {
+            ...byId,
+            limit: 2
+        })
+        expect([none.items, none.totalItems]).toEqual([[], 0])
+        expect(log).toHaveLength(1)
+    })
+})

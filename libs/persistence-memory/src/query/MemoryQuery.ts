@@ -7,7 +7,7 @@
  */
 
 import { RowCap } from 'wdc-persistence-domain'
-import type { Criteria, Criterion } from 'wdc-persistence-domain'
+import type { Counted, Criteria, Criterion } from 'wdc-persistence-domain'
 
 import { valueKey } from '../util/values.js'
 import { runAggregate, type AggregateRow, type MemoryAggregateSpec } from './MemoryAggregate.js'
@@ -328,6 +328,30 @@ export class MemoryQuery<Bean extends object, Row extends object> {
                 limit,
                 rows.map((row) => this.project(row, projection))
             )
+        })
+    }
+
+    /**
+     * The beans of {@link MemoryQuery.fetch} and the count of {@link MemoryQuery.count} — given the same projection,
+     * whose filtered relations restrict both — from one pass over the rows: the matching rows are found and ordered
+     * once, counted, and only the slice is projected. The same answer as the SQL `JsonQuery.fetchAndCount`, under the
+     * same {@link RowCap} rules as `fetch`.
+     */
+    fetchAndCount(criteria: unknown, projection?: Bean | null, options?: MemoryFetchOptions): Counted<Bean> {
+        const offset = options?.offset ?? 0
+        const limit = options?.limit ?? 0
+        return MemoryQueryContext.run(ambientOf(options), () => {
+            const builder = this.#init()
+            if (projection != null && builder.projectionCheck) {
+                builder.projectionCheck(projection)
+            }
+            const queryLimit = RowCap.queryLimit(offset, limit)
+            const rows = this.rows(criteria, projection)
+            const items = RowCap.fetched(
+                limit,
+                rows.slice(offset, offset + queryLimit).map((row) => this.project(row, projection))
+            )
+            return { items, totalItems: rows.length }
         })
     }
 

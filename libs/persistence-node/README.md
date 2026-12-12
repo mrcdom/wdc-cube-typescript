@@ -66,6 +66,8 @@ await storeTransactions.required(async (tx) => {
   the command tag (as `pg` does), that case is detected and reported as a failed commit.
 - Testing over PGlite: PGlite is one session, so a pool over it can lend only one connection at a time. A
   `requiresNew` (or `notSupported` work that reads through the pool) inside an open transaction then waits for a
-  connection that is never released — a deadlock. Test those propagations against a real PostgreSQL (`pg` pool).
+  connection that is never released — a deadlock. Test those propagations against a real PostgreSQL (`pg` pool). In
+  the browser, where there is no `AsyncLocalStorage` either, PGlite runs with
+  [`wdc-persistence-pglite`](../persistence-pglite) instead, which refuses those propagations rather than waiting.
 - A close failure on the error path is attached to the original error in a `suppressed` array. This replaces Java's
   `addSuppressed`.

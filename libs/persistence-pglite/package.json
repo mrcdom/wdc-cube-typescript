@@ -1,0 +1,62 @@
+{
+  "name": "wdc-persistence-pglite",
+  "version": "1.0.0-beta.0",
+  "description": "Transactions of the WDC persistence framework over PGlite, in the browser or any single-threaded runtime: a TransactionService that owns the one session and runs the repositories' statements",
+  "author": "Marcelo Domingos <mrcdom@gmail.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mrcdom/wdc-cube-typescript.git",
+    "directory": "libs/persistence-pglite"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "prepack": "tsc -b && node ../../scripts/sync-license.mjs",
+    "compile": "tsc -b",
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "prepublishOnly": "node ../../scripts/require-pnpm.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "homepage": "https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-pglite#readme",
+  "bugs": {
+    "url": "https://github.com/mrcdom/wdc-cube-typescript/issues"
+  },
+  "keywords": [
+    "wdc",
+    "transaction",
+    "persistence",
+    "postgresql",
+    "pglite",
+    "indexeddb",
+    "browser"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "dependencies": {
+    "wdc-persistence-domain": "workspace:^"
+  },
+  "peerDependencies": {
+    "@electric-sql/pglite": ">=0.2.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "vitest": "^5.1.2"
+  }
+}

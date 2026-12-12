@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, it } from 'vitest'
 import { storeConformance } from 'wdc-persistence-memory/conformance'
 import { TransactionAwareConnectionProvider, TransactionServiceImpl } from 'wdc-persistence-node'
 import { PgConnectionPool } from 'wdc-persistence-node/pg'
+import { PgliteTransactionService } from 'wdc-persistence-pglite'
 
 import { DataGuard } from '../sql/DataGuard.js'
 import type { SqlExecutor } from '../sql/Statement.js'
@@ -44,6 +45,29 @@ describe('store conformance — SQL on PGlite, transactions of wdc-persistence-n
     }
     for (const check of storeConformance(factory)) {
         it.skipIf(NEEDS_TWO_SESSIONS.test(check.name))(check.name, () => check.run(), 30_000)
+    }
+})
+
+// The same suite with the transactions of wdc-persistence-pglite — the service the browser uses: it owns the one
+// session, and its executor runs the repositories' statements. Only requiresNew inside a transaction needs a second
+// session; the service refuses it, so the checks that rely on it are left out.
+const NEEDS_SECOND_SESSION = /requiresNew commits on its own|afterCommit/
+
+describe('store conformance — SQL on PGlite, transactions of wdc-persistence-pglite', () => {
+    let db: PGlite
+    beforeAll(async () => {
+        db = new PGlite()
+        await db.exec(CONFORMANCE_DDL)
+    })
+    afterAll(() => db.close())
+
+    const factory = async () => {
+        await db.exec(CONFORMANCE_RESET)
+        const transactions = new PgliteTransactionService(db)
+        return createSqlStore(DataGuard.wrap(transactions.executor), transactions)
+    }
+    for (const check of storeConformance(factory)) {
+        it.skipIf(NEEDS_SECOND_SESSION.test(check.name))(check.name, () => check.run(), 30_000)
     }
 })
 

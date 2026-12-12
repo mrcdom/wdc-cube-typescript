@@ -9,6 +9,7 @@ packages:
   - libs/persistence-node
   - libs/persistence-memory
   - libs/persistence-sql
+  - libs/persistence-pglite
   # One folder per example, and one package per project inside it.
   - apps/*/*
 

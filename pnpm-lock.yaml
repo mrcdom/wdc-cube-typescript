@@ -634,6 +634,19 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(msw@3.0.8(@types/node@26.6.11)(typescript@7.0.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2))
 
+  libs/persistence-pglite:
+    dependencies:
+      wdc-persistence-domain:
+        specifier: workspace:^
+        version: link:../persistence-domain
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.6.3
+        version: 0.6.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(msw@3.0.8(@types/node@26.6.11)(typescript@7.0.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2))
+
   libs/persistence-sql:
     dependencies:
       wdc-persistence-domain:
@@ -661,6 +674,9 @@ importers:
       wdc-persistence-node:
         specifier: workspace:^
         version: link:../persistence-node
+      wdc-persistence-pglite:
+        specifier: workspace:^
+        version: link:../persistence-pglite
 
 packages:
 

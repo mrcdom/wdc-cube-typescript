@@ -411,8 +411,10 @@ Every check of the suite runs here: the store's schema has what the checks need 
 `PurchaseRepository.replaceItems` (`diffChildren` by key), `PurchaseItemRepository.totalsByProduct` and `grandTotal`
 (`aggregate`).
 
-- **PGlite** runs always (`pnpm test`). PGlite is a single session, so the checks that need a second transaction
-  while one is open (`requiresNew`, and `afterCommit` across one) are skipped there.
+- **PGlite** runs always (`pnpm test`), twice: with `wdc-persistence-node`'s transactions over a pool that lends the
+  one session, and with [`wdc-persistence-pglite`](../persistence-pglite)'s, the service the browser uses. PGlite is a
+  single session, so the checks that need a second transaction while one is open (`requiresNew`, and `afterCommit`
+  across one) are skipped there.
 - **A real PostgreSQL** runs when `WDC_PG_URL` is set; the suite works in a schema of its own and drops it. With Docker:
 
 ```bash

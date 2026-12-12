@@ -29,6 +29,9 @@
       "path": "libs/persistence-sql"
     },
     {
+      "path": "libs/persistence-pglite"
+    },
+    {
       "path": "apps/cube-tutorial/presentation"
     },
     {

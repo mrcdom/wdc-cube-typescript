@@ -1,0 +1,54 @@
+{
+  "name": "wdc-persistence-domain",
+  "version": "1.0.0-beta.0",
+  "description": "Domain contracts of the WDC persistence framework: criteria, projections, repositories, transactions and exceptions",
+  "author": "Marcelo Domingos <mrcdom@gmail.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mrcdom/wdc-cube-typescript.git",
+    "directory": "libs/persistence-domain"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "prepack": "tsc -b && node ../../scripts/sync-license.mjs",
+    "compile": "tsc -b",
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "prepublishOnly": "node ../../scripts/require-pnpm.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "homepage": "https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-domain#readme",
+  "bugs": {
+    "url": "https://github.com/mrcdom/wdc-cube-typescript/issues"
+  },
+  "keywords": [
+    "wdc",
+    "repository",
+    "criteria",
+    "projection",
+    "transaction",
+    "persistence"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

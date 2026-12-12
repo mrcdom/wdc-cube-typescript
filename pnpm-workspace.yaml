@@ -5,10 +5,10 @@ packages:
   - libs/cube-test
   - libs/cube-webc
   - libs/cube-solid
-  - libs/framework-domain
-  - libs/framework-persistence
-  - libs/framework-memory
-  - libs/framework-sql
+  - libs/persistence-domain
+  - libs/persistence-node
+  - libs/persistence-memory
+  - libs/persistence-sql
   # One folder per example, and one package per project inside it.
   - apps/*/*
 

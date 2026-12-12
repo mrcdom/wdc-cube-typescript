@@ -1,0 +1,64 @@
+{
+  "name": "wdc-persistence-sql",
+  "version": "1.0.0-beta.0",
+  "description": "SQL implementation of the WDC persistence framework: a small typed SQL model for PostgreSQL and JSON projections of beans (JsonQueryBuilder, CriterionTranslator)",
+  "author": "Marcelo Domingos <mrcdom@gmail.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mrcdom/wdc-cube-typescript.git",
+    "directory": "libs/persistence-sql"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "prepack": "tsc -b && node ../../scripts/sync-license.mjs",
+    "compile": "tsc -b",
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "prepublishOnly": "node ../../scripts/require-pnpm.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "homepage": "https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-sql#readme",
+  "bugs": {
+    "url": "https://github.com/mrcdom/wdc-cube-typescript/issues"
+  },
+  "keywords": [
+    "wdc",
+    "repository",
+    "criteria",
+    "projection",
+    "sql",
+    "postgresql",
+    "json"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "dependencies": {
+    "wdc-persistence-domain": "workspace:^"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/node": "26.6.11",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "vitest": "^5.1.2",
+    "wdc-persistence-memory": "workspace:^",
+    "wdc-persistence-node": "workspace:^"
+  }
+}

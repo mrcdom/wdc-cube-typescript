@@ -504,27 +504,27 @@ importers:
         specifier: workspace:*
         version: link:../cube
 
-  libs/framework-domain:
+  libs/persistence-domain:
     devDependencies:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(msw@3.0.8(@types/node@26.6.11)(typescript@7.0.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2))
 
-  libs/framework-memory:
+  libs/persistence-memory:
     dependencies:
-      wdc-framework-domain:
+      wdc-persistence-domain:
         specifier: workspace:^
-        version: link:../framework-domain
+        version: link:../persistence-domain
     devDependencies:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(msw@3.0.8(@types/node@26.6.11)(typescript@7.0.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2))
 
-  libs/framework-persistence:
+  libs/persistence-node:
     dependencies:
-      wdc-framework-domain:
+      wdc-persistence-domain:
         specifier: workspace:^
-        version: link:../framework-domain
+        version: link:../persistence-domain
     devDependencies:
       '@electric-sql/pglite':
         specifier: ^0.6.3
@@ -542,11 +542,11 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(msw@3.0.8(@types/node@26.6.11)(typescript@7.0.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2))
 
-  libs/framework-sql:
+  libs/persistence-sql:
     dependencies:
-      wdc-framework-domain:
+      wdc-persistence-domain:
         specifier: workspace:^
-        version: link:../framework-domain
+        version: link:../persistence-domain
     devDependencies:
       '@electric-sql/pglite':
         specifier: ^0.6.3
@@ -563,12 +563,12 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(msw@3.0.8(@types/node@26.6.11)(typescript@7.0.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2))
-      wdc-framework-memory:
+      wdc-persistence-memory:
         specifier: workspace:^
-        version: link:../framework-memory
-      wdc-framework-persistence:
+        version: link:../persistence-memory
+      wdc-persistence-node:
         specifier: workspace:^
-        version: link:../framework-persistence
+        version: link:../persistence-node
 
 packages:
 
@@ -3207,6 +3207,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -3697,6 +3698,7 @@ packages:
   ng-packagr@22.3.0:
     resolution: {integrity: sha512-hua3iDuY2UCzwQBS7Hdrh7zGi0hS+eoMdnHLTyu6ad7lftZwvRGhJcYPMUJYVKPjppk4pih16AzhemcevQ+pdw==}
     engines: {node: ^22.22.3 || ^24.15.0 || >=26.0.0}
+    deprecated: This package is deprecated. Use the Angular CLI library builder (@angular/build:library) instead.
     hasBin: true
     peerDependencies:
       '@angular/compiler-cli': ^22.0.0 || ^22.3.0-next || ^22.4.0-next

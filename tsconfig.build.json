@@ -17,16 +17,16 @@
       "path": "libs/cube-solid"
     },
     {
-      "path": "libs/framework-domain"
+      "path": "libs/persistence-domain"
     },
     {
-      "path": "libs/framework-persistence"
+      "path": "libs/persistence-node"
     },
     {
-      "path": "libs/framework-memory"
+      "path": "libs/persistence-memory"
     },
     {
-      "path": "libs/framework-sql"
+      "path": "libs/persistence-sql"
     },
     {
       "path": "apps/cube-tutorial/presentation"

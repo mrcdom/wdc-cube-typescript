@@ -26,9 +26,11 @@ without jOOQ. It builds on [`wdc-persistence-domain`](../persistence-domain) (cr
   the new tail in one statement, deletes the rest.
 - **`CriterionTranslator`.** Turns `Criteria` into a `Condition`, field by field: every operator, disjunction (`or()`),
   `anyOf` groups, `translateAny` for one field over several columns, and value converters.
-- **`PostgresJsonDialect`.** Builds JSON as `'{' || array_to_string(array[…], ',') || '}'`, which has no 50-field limit
-  the way `json_build_object` does. Collections use `string_agg(… ORDER BY …)`, and binary values are Base64. Other
-  databases implement `JsonDialect`. `JsonSqlUtils` keeps the portable helpers of the Java `JooqUtils`.
+- **`PostgresJsonDialect`.** Builds each object as a row converted whole,
+  `(SELECT to_json(r) FROM (SELECT t.id AS "id", t.name AS "name") AS r)`, and collections with
+  `json_agg(… ORDER BY …)`; binary values are Base64. The JSON stays a `json` value up to the column the application
+  reads, which is text. Other databases implement `JsonDialect`. `JsonSqlUtils` keeps the portable helpers of the Java
+  `JooqUtils`. Why this form, and what it was measured against, is in [How the JSON is built](#how-the-json-is-built).
 
 Statements run through an executor you supply:
 
@@ -332,6 +334,25 @@ What the repositories guarantee, checked end to end by the conformance suite (se
 - `diffChildren` updates the changed positions, inserts the new ones, deletes those past the new length; a column the
   new row does not write keeps its value.
 
+## How the JSON is built
+
+An object is a row whose column aliases are its keys, and `to_json` converts the row whole:
+
+```sql
+(SELECT to_json(r) FROM (SELECT "b1"."id" AS "id", "b1"."title" AS "title", "j4"."a_json" AS "author") AS r)
+```
+
+- **No practical limit on fields:** a row may have 1664 columns, where `json_build_object` stops at 50.
+- **JSON values all the way up:** relations and collections (`json_agg`) stay values of type `json`, and only the
+  column the application reads is text, so the decimals keep their exact digits.
+- **The fastest form measured** on PostgreSQL 19: 7% to 21% faster to build than joining the texts of each value,
+  and ahead of `json_build_object`, `JSON_OBJECT` and the binary `jsonb` forms.
+- **Two cases keep the per-value form:** a key longer than 63 bytes, which PostgreSQL would cut as an alias, and the
+  row of an aggregate, where `count(*)` inside the row would count one row.
+
+The requirements, the alternatives, the measurements and why each alternative lost are in
+[How the JSON is built, and why](../../docs/persistence-architecture.md#how-the-json-is-built-and-why).
+
 ## Declaring a mapping
 
 A mapping is read far more often than it is written, so each field and each relation fits on **one line**, and the
@@ -436,6 +457,13 @@ Behavior changes:
 - **The root slice joins its keys.** The page is `FROM (keys and sort values … LIMIT) k JOIN t ON <key>` ordered by
   the slice's sort values, instead of `WHERE key IN (keys)` ordered by the ordering's expressions again: same rows,
   same order, each sort value computed once. A `key` option must identify the row (an `IN` hid duplicates).
+- **Objects are rows converted by `to_json`, collections are `json_agg`.** Same beans, built faster (see
+  [How the JSON is built](#how-the-json-is-built)). The SQL of a projection changes shape: a test that matched on its
+  text (`array_to_string`, `string_agg`) must match the new one.
+- **`JsonDialect` gained `jsonText`, and `jsonObject` an options argument** (`JsonObjectOptions`, with `aggregates`).
+  What `jsonObject`, `jsonValue` and `jsonArrayAgg` return is a JSON value of the dialect, which goes into another as
+  `RAW_JSON`; `jsonText` makes the text of the column the application reads. A dialect that builds text throughout
+  can keep doing so and return its argument from `jsonText`.
 
 ## License
 

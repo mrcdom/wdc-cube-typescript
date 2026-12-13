@@ -1,16 +1,30 @@
 /**
  * Breaks a statement the libraries rendered on one line before its main clauses, puts a subquery of the select list on
- * a line of its own, and indents what a parenthesis opens — enough to read it, not a pretty-printer. Quoted names and
- * text are left alone.
+ * a line of its own, puts each column of a JSON row (`(SELECT to_json(r) FROM (SELECT a AS "x", …) AS r)`) on a line of
+ * its own, and indents what a parenthesis opens — enough to read it, not a pretty-printer. Quoted names and text are
+ * left alone.
  */
 const CLAUSES =
     /^(SELECT|FROM|WHERE|GROUP BY|HAVING|ORDER BY|LIMIT|OFFSET|LEFT JOIN LATERAL|LEFT JOIN|JOIN|UNION ALL|UNION|VALUES|SET|RETURNING|INSERT INTO|UPDATE|DELETE FROM|WITH)\b/
 
+/** Where the columns of a JSON row begin: the keys are their aliases. */
+const JSON_ROW = '(SELECT to_json(r) FROM (SELECT '
+
 export function formatSql(sql: string): string {
     let out = ''
     let depth = 0
+    // the depths whose commas separate the columns of a JSON row
+    const rows: number[] = []
     let i = 0
+    const indent = () => '\n' + '  '.repeat(depth)
     while (i < sql.length) {
+        if (sql.startsWith(JSON_ROW, i)) {
+            depth += 2
+            rows.push(depth)
+            out += JSON_ROW.trimEnd() + indent()
+            i += JSON_ROW.length
+            continue
+        }
         const ch = sql[i]!
         if (ch === '"' || ch === "'") {
             const end = closing(sql, i, ch)
@@ -25,9 +39,22 @@ export function formatSql(sql: string): string {
             continue
         }
         if (ch === ')') {
+            if (rows.at(-1) === depth) {
+                rows.pop()
+                depth--
+                out += indent() + ch
+                i++
+                continue
+            }
             depth = Math.max(0, depth - 1)
             out += ch
             i++
+            continue
+        }
+        if (ch === ',' && rows.at(-1) === depth) {
+            out += ',' + indent()
+            i++
+            while (sql[i] === ' ') i++
             continue
         }
         if (ch === ',' && depth === 0 && /^\s*\(SELECT\b/.test(sql.slice(i + 1))) {

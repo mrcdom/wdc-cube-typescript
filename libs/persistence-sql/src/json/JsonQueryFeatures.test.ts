@@ -11,8 +11,10 @@ import {
     CUSTOMERS,
     EN_CUSTOMER,
     EN_TAG,
+    EN_UNIT,
     EnCustomer,
     EnTag,
+    EnUnit,
     PHONES,
     Phone,
     Unit,
@@ -460,5 +462,49 @@ describe('fetchAndCount: the slice and the total in one statement', () => {
         })
         expect([none.items, none.totalItems]).toEqual([[], 0])
         expect(log).toHaveLength(1)
+    })
+})
+
+describe('the JSON object of a row', () => {
+    type Named = Record<string, unknown>
+    const longKey = 'aKeyLongerThanTheSixtyThreeBytesPostgresKeepsWholeInAColumnAliasName'
+    const named = (keys: readonly string[]): JsonQuery<Named, EnUnit> => {
+        const qb = new JsonQueryBuilder<Named, EnUnit>()
+            .setAlias('n')
+            .setBeanFactory(() => ({}))
+            .setTableFactory((alias) => EN_UNIT.as(alias))
+            .setExecutor(() => executor)
+        for (const key of keys) {
+            qb.addStr(
+                key,
+                (b) => b[key] as string | undefined,
+                (b, v) => (b[key] = v),
+                (t) => t.NAME
+            )
+        }
+        return qb.build()
+    }
+    const all = (keys: readonly string[]) => {
+        const query = named(keys)
+        const prj: Named = {}
+        for (const key of keys) prj[key] = PV.str
+        return query.fetch(prj, (t, q) => q.where(t.ID.eq(1)))
+    }
+
+    it('converts the row whole, its keys the aliases of the columns', async () => {
+        const keys = ['id', 'with "quotes"', "it's", 'ação', 'ünï ☃']
+        expect(await all(keys)).toEqual([Object.fromEntries(keys.map((k) => [k, 'Downtown']))])
+        expect(log[0]).toContain('SELECT to_json(r) FROM')
+    })
+
+    it('a key PostgreSQL would cut as an alias: each value on its own, the key kept whole', async () => {
+        expect(longKey.length).toBeGreaterThan(63)
+        // 21 ☃ are 63 bytes (an alias kept whole); 22 are 66
+        const keys = ['id', longKey, '☃'.repeat(21), '☃'.repeat(22)]
+        expect(await all(keys)).toEqual([Object.fromEntries(keys.map((k) => [k, 'Downtown']))])
+        expect(log[0]).toContain('array_to_string')
+        log.length = 0
+        await all(['id', '☃'.repeat(21)])
+        expect(log[0]).not.toContain('array_to_string')
     })
 })

@@ -173,23 +173,24 @@ const books = await repos.books.fetch(
    key, so it is read through a lateral join:
 
    ```sql
-   SELECT ('{' || array_to_string(array[
-       '"id":'     || coalesce(to_json(b1.id)::text, 'null'),
-       '"title":'  || coalesce(to_json(b1.title)::text, 'null'),
-       '"author":' || … j4.a_json …
-     ], ',') || '}') AS b_json
+   SELECT (SELECT to_json(r) FROM (SELECT
+             b1.id AS "id",
+             b1.title AS "title",
+             … j4.a_json … AS "author"
+           ) AS r)::text AS b_json
    FROM (SELECT b2.id AS _k1, b2.title AS _o1, b2.id AS _o2
          FROM book b2 ORDER BY _o1, _o2 LIMIT $1) k3        -- the slice, over the keys
    JOIN book b1 ON b1.id = k3._k1
-   LEFT JOIN LATERAL (SELECT ('{' || … || '}') AS a_json
+   LEFT JOIN LATERAL (SELECT (SELECT to_json(r) FROM (SELECT a5.id AS "id", a5.name AS "name") AS r) AS a_json
                       FROM author a5 WHERE a5.id = b1.author_id) j4 ON TRUE
    ORDER BY k3._o1, k3._o2
    ```
 
    - **The slice is cut first**, in a subquery that reads only the keys and the values the rows are ordered by. Only
      the rows that stay are projected, so the JSON of skipped rows is never built.
-   - **Each row comes back as one JSON text** built by the database, shaped like the projection. Building it with
-     `array_to_string` has no 50-field limit, unlike `json_build_object`.
+   - **Each row comes back as one JSON text** built by the database, shaped like the projection: a row whose column
+     aliases are the keys, converted whole by `to_json`. Why this form, and what it was measured against, is in
+     [How the JSON is built, and why](#how-the-json-is-built-and-why).
    - **A to-one relation** is a lateral join, which PostgreSQL turns into an ordinary join. A relation projected by
      its key alone is built from the foreign key column, with no join.
    - **A collection** is a correlated subselect with its own criteria, ordering and slice, aggregated into a JSON
@@ -211,6 +212,84 @@ it were written as a correlated subquery. A `JsonJoin` declares such a join once
 ordering asks for it with `ctx.join(t, JOIN)`, and it is added only to the statements that use it, whether that is
 the page, the slice, the count or an aggregate. A list ordered by name never reads the table that a list ordered by
 category needs.
+
+## How the JSON is built, and why
+
+Every read ends with the database turning rows into JSON text, so the form of that expression is paid for on every
+row of every read. It has to meet six requirements:
+
+1. **Any number of fields.** A projection may ask for every column of a wide table, plus its relations.
+2. **Exact values.** A decimal must reach the reader with its digits as stored (`2.50`, not `2.5`), dates and instants
+   in ISO form, and binary values as Base64.
+3. **Nesting without re-parsing.** A relation or a collection goes into its parent's object. If it arrived as text,
+   the database would have to parse it again to embed it.
+4. **Bound values in place.** A collection with its own criteria carries parameters (`$3`). They must stay in the
+   order the statement is rendered.
+5. **Speed.** The expression runs once per row read, and once per element of each collection.
+6. **Readable SQL.** The statement is what a developer reads in a log or in the lab to understand a read.
+
+### The technique
+
+Each object is a row whose column aliases are its keys, converted whole by `to_json`:
+
+```sql
+(SELECT to_json(r) FROM (SELECT b1.id AS "id", b1.title AS "title", j4.a_json AS "author") AS r)
+```
+
+- **Any number of fields:** a row may have 1664 columns.
+- **Exact values:** `to_json` writes a `numeric` with its stored digits, dates and instants in ISO form. Binary values
+  are converted with `encode(…, 'base64')` before they go into the row.
+- **Nesting:** objects, collections (`json_agg`) and value lists stay values of type `json` inside the statement. A
+  relation goes into its parent as JSON. Only the column the application reads is turned into text (`::text`), so the
+  driver hands the library the text, and the library parses the decimals exactly.
+- **Bound values:** each value is rendered where it stands, in the same pass as the rest of the statement.
+- **Speed:** `to_json` of a row looks up the type of each column once and writes the object in one pass. The
+  measurements are below.
+- **Readable SQL:** each key sits next to its value, as in any `SELECT`.
+
+### What it was measured against
+
+The time to build the JSON on PostgreSQL 19, over 200 000 rows, 15 interleaved runs per form, median. Each figure is
+relative to the form the library used before, where each value was converted on its own and the texts were joined
+(`'{' || array_to_string(array['"id":' || coalesce(to_json(t.id)::text, 'null'), …], ',') || '}'`):
+
+| Form | Flat row | With a to-one relation | Collections |
+| --- | --: | --: | --: |
+| `to_json` of a row (the technique) | −21% | −17% | −7% |
+| `JSON_OBJECT('id': …)` (PostgreSQL 16+) | 0% | +7% | −1% |
+| `json_build_object('id', …)` | +4% | +11% | +1% |
+| `to_jsonb` of a row | +31% | +49% | +9% |
+| `jsonb_build_object`, `JSON_OBJECT … RETURNING jsonb` | +47% | +66% | +19% |
+
+Why each alternative lost:
+
+- **Joining the texts of each value** (the form used before) meets the requirements and is faster than
+  `json_build_object`. But it calls `to_json` once per field and then glues the pieces together, which makes it 7% to
+  21% slower than converting the row, and it is the hardest of the forms to read.
+- **`json_build_object`** is the obvious choice for readability, but it takes two arguments per field, and PostgreSQL
+  caps a function call at 100 arguments (`FUNC_MAX_ARGS`, `SHOW max_function_args`). The cap is fixed when PostgreSQL
+  is compiled, so a projection is limited to 50 fields. Switching to another form above 50 fields would have given two
+  shapes of SQL to test and to read, and it was slower anyway.
+- **`JSON_OBJECT`**, the SQL standard constructor, has no argument cap and reads well. It is slower with relations and
+  needs PostgreSQL 16, which leaves out YugabyteDB.
+- **The binary `jsonb` forms** are the slowest. They build a binary value, sort and deduplicate its keys, and are then
+  turned back into text to be sent: the driver receives JSON as text in any case. `jsonb` pays off for storing and
+  querying JSON, not for building it once to send.
+
+Through the whole library, sending the rows and parsing them in JavaScript take most of the time. Pages of 1000 rows
+with a relation, and units with their customers, came 4% to 5% faster with the same beans.
+
+### Where the other form remains
+
+Two cases fall back to converting each value on its own and joining the texts, read back as `json`:
+
+- **A key longer than 63 bytes in UTF-8.** PostgreSQL cuts a longer column alias, with only a notice, so the key
+  would come out changed.
+- **The row of an aggregate.** Inside the row's own `SELECT`, an aggregate belongs to that `SELECT`: `count(*)` would
+  count the one row instead of the group. The aggregate asks for this form with `jsonObject(entries, { aggregates:
+  true })`.
+
+The suite of `wdc-persistence-sql` covers both forms. The fallback also runs on every aggregate test.
 
 ## A write, step by step
 
@@ -252,6 +331,9 @@ would send them to a server.
   read.
 - **The database builds the JSON.** One round trip per read, however deep the projection. The library does not
   stitch rows together in memory.
+- **Each object is a row converted by `to_json`.** It has no limit on fields, keeps exact values, nests without
+  parsing again, and was the fastest form measured, ahead of `json_build_object`, `JSON_OBJECT` and the binary
+  `jsonb` forms. See [How the JSON is built, and why](#how-the-json-is-built-and-why).
 - **The slice is cut over the keys.** A costly sort value, such as a subquery or a joined table, is computed for the
   rows the slice reads, and the JSON only for the rows that stay.
 - **The total comes in the same statement.** It is a scalar subquery rather than a window function or a shared CTE.

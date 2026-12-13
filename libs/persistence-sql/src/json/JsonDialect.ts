@@ -20,7 +20,7 @@ export type JsonFieldType =
     | 'DATETIME'
     /** BINARY/BLOB — serialized as a Base64 string. */
     | 'BINARY'
-    /** Already valid JSON text (relation subqueries). Included without further formatting. */
+    /** Already a JSON value of the dialect (relation subqueries, what {@link JsonDialect} built). Included as it is. */
     | 'RAW_JSON'
     /** A JSON value of the database (`json`/`jsonb` column or expression), included as its JSON text. */
     | 'JSON'
@@ -38,6 +38,15 @@ export interface JsonFieldEntry {
     readonly type: JsonFieldType
 }
 
+/** How {@link JsonDialect.jsonObject} is to read its entries. */
+export interface JsonObjectOptions {
+    /**
+     * The values hold aggregate functions of the query the object is in (`count(*)`, `sum(…)`): the row of a grouped
+     * query. They must stay at that query's level.
+     */
+    readonly aggregates?: boolean
+}
+
 /** Builds a {@link JsonFieldEntry}. */
 export function jsonFieldEntry(key: string, field: Field<unknown>, type: JsonFieldType): JsonFieldEntry {
     return { key, field, type }
@@ -51,13 +60,23 @@ export function jsonFieldEntry(key: string, field: Field<unknown>, type: JsonFie
  */
 export interface JsonDialect {
     /**
-     * Builds an SQL field that produces a JSON object (as text) from the given entries. Each entry holds the key, the
-     * raw field and the logical type.
+     * Builds an SQL field that produces a JSON object from the given entries. Each entry holds the key, the raw field
+     * and the logical type.
+     *
+     * What this dialect's methods produce is a JSON value in the dialect's own form — a value of type `json`, or JSON
+     * text, as the dialect chooses — that goes into another of them as a `RAW_JSON` entry. Only {@link jsonText} turns
+     * it into the text the application reads.
      */
-    jsonObject(entries: readonly JsonFieldEntry[]): Field<string>
+    jsonObject(entries: readonly JsonFieldEntry[], options?: JsonObjectOptions): Field<string>
 
-    /** The JSON text of one value of the given logical type (`null` included): an element of a value list. */
+    /** One value of the given logical type (`null` included) as a JSON value: an element of a value list. */
     jsonValue(field: Field<unknown>, type: JsonFieldType): Field<string>
+
+    /**
+     * The JSON text of a JSON value built by this dialect: the column the application reads (the root projection, an
+     * aggregate's row). It must be text, so that the numbers reach the reader with their exact digits.
+     */
+    jsonText(json: Field<string>): Field<string>
 
     /**
      * Builds an aggregation expression that produces a JSON array from multiple rows. Used for 1:N relations

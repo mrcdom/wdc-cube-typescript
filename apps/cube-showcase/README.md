@@ -6,7 +6,7 @@ hold up on something with real screens, a real backend and real latency, or only
 on a tutorial?
 
 **Live: <https://mrcdom.github.io/wdc-cube-typescript/>** — published from `master` by
-[`.github/workflows/showcase.yml`](../../.github/workflows/showcase.yml).
+[`.github/workflows/pages.yml`](../../.github/workflows/pages.yml).
 
 Or locally:
 

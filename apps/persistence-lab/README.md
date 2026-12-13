@@ -1,36 +1,86 @@
 # Persistence Lab
 
-A lab for the persistence libraries: every page runs real queries and shows what happened.
+A hands-on tour of the WDC persistence libraries. Every page runs a real query on a real PostgreSQL, started inside
+your browser tab, and shows the answer, the SQL the database received and the code that sent it. Change an input,
+run it again, and see what changes in the SQL.
 
-Each scenario is written once, against the repository contracts, and runs on `wdc-persistence-sql` over
-[PGlite](https://pglite.dev), PostgreSQL compiled to WebAssembly, with transactions from `wdc-persistence-pglite`.
+**Live: <https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/>**, published from `master` by
+[`.github/workflows/pages.yml`](../../.github/workflows/pages.yml). There is nothing to install and no server behind
+it: the first page takes about a second while PostgreSQL starts in the tab.
 
-Everything runs in the browser. The page starts a Web Worker that holds the database, the repositories and the
-scenarios, so there is no server, and nothing to install. The page and the worker exchange JSON
-text, so the criteria and projections a page builds still cross a boundary as they would on the way to a server.
-
-For every run, the page shows:
-
-- the answer, or the typed exception the scenario ended with;
-- the statements the database received, in order, with their parameters and row counts, including the transaction's
-  own `BEGIN`, `COMMIT` and `ROLLBACK`;
-- the regions of the back end's source that ran.
-
-The front end is built with [wdc-cube](../../libs/cube) and SolidJS.
+Or locally:
 
 ```bash
+pnpm install
 pnpm compile      # the libraries and the lab's model, back end and presentation
 pnpm start:lab    # http://localhost:3005
 ```
 
+## The libraries it shows
+
+| Package | What it does |
+| --- | --- |
+| [`wdc-persistence-domain`](../../libs/persistence-domain) | The contracts: criteria (with a JSON wire format shared with the Java framework), projections, repositories, pages and the row cap. |
+| [`wdc-persistence-sql`](../../libs/persistence-sql) | The repositories on PostgreSQL: a projection becomes one statement that returns each bean as JSON, plus a small typed SQL model for everything else. |
+| [`wdc-persistence-pglite`](../../libs/persistence-pglite) | Transactions over PGlite, so those repositories run in a browser. The lab uses it. |
+| [`wdc-persistence-node`](../../libs/persistence-node) | The same transactions on Node, over a pool of connections. The lab does not use it, since it has no server. |
+
+The central idea is the **projection**: a bean whose set fields say what to read or write. The page fills one, the
+repository turns it into a single SQL statement that reads only those columns (and the relations asked for), and the
+answer comes back as beans of the same shape.
+
+## A first tour
+
+Each link opens a scenario and runs it.
+
+1. [Overview](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/overview): the six tables and what each
+   one is there to show.
+2. [Fetch with a projection](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=projections&ch-run=fetch):
+   edit the projection's JSON and watch the statement grow and shrink with it.
+3. [Criteria from the wire](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=criteria&ch-run=filter): criteria built in the page, sent as JSON and translated into a
+   `WHERE`.
+4. [The slice and the total at once](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=paging&ch-run=fetchAndCount): a page and its total in one statement.
+5. [A collection with its own criteria](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=relations&ch-run=collection): for each root category, its three most expensive
+   active products, read in the same statement as the categories.
+6. [Read in a language, on a day](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=ambient&ch-run=read): switch the language or move the reference day, at the
+   top of the page, and the translated names and the computed situation follow.
+7. [Update what changed](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=writes&ch-run=update): only the fields that changed reach the `UPDATE`, and the
+   same update a second time sends nothing.
+8. [A failing participant dooms the transaction](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=transactions&ch-run=participantFails): the caller catches the
+   error, and the transaction still rolls back.
+
+## Reading a page
+
+- **The sidebar** lists the chapters, names the database running in the tab (PGlite and its PostgreSQL version) and
+  has a button to restore the seed.
+- **The top bar** holds the ambient values that reach every query: the language and the reference day.
+- **A chapter** opens with what it is about, and has one tab per scenario. Each scenario explains what to look at,
+  offers its inputs and a **Run** button, and often a "Try:" suggestion.
+- **The result** has the answer (or the typed exception the scenario ended with) and the statements the database
+  received, in order, with their parameters and row counts, including the transaction's own `BEGIN`, `COMMIT` and
+  `ROLLBACK`.
+- **The code that ran** shows the regions of the back end's source behind the run: the scenario and the repository
+  methods it called.
+
+The address carries the chapter, the scenario, its inputs, the language and the day, so a link reopens the same
+experiment, and Back goes to the previous one. Every write scenario runs in a transaction that it marks
+rollback-only, so the data stays the seed whatever you run.
+
+## How it runs
+
+Each scenario is written once, against the repository contracts, and runs on `wdc-persistence-sql` over
+[PGlite](https://pglite.dev), PostgreSQL compiled to WebAssembly, with transactions from `wdc-persistence-pglite`.
+
+The page starts a Web Worker that holds the database, the repositories and the scenarios. The page and the worker
+exchange JSON text, so the criteria and projections a page builds still cross a boundary as they would on the way to
+a server. The front end is built with [wdc-cube](../../libs/cube) and SolidJS.
+
 The production build is a static site: `pnpm --filter wdc-persistence-lab-renderer-solid build` writes it to
 `renderer-solid/build`, which any static server can serve (`vite preview` in that package does). Most of it is
 PGlite: 9.5 MB of WebAssembly (3.5 MB gzipped) and a 6.3 MB data file. The database lives in memory and is rebuilt
-from the seed on every visit, in about a second.
-
-The lab is published at <https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/>, next to the showcase: the
-`Pages` workflow builds it with `PUBLIC_BASE_PATH=/wdc-cube-typescript/persistence-lab/` and puts it in that folder of
-the site.
+from the seed on every visit. On GitHub Pages, the `Pages` workflow builds it with
+`PUBLIC_BASE_PATH=/wdc-cube-typescript/persistence-lab/` and puts it in that folder of the site, next to the
+showcase.
 
 PGlite has a single session. Because of that, `requiresNew` inside a transaction, which would need a second one, is
 refused by `wdc-persistence-pglite`; the transactions chapter shows the refusal, and `requiresNew` with no transaction

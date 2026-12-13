@@ -28,6 +28,8 @@ Transactions of the WDC persistence framework on Node. This is a port of `Transa
 - **`wdc-persistence-node/pg`** provides `PgConnectionPool`, an adapter for a `pg.Pool`. `pg` is an optional peer
   dependency.
 
+The [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) shows the same transaction semantics in the browser, through [`wdc-persistence-pglite`](../persistence-pglite), which follows this library's rules.
+
 ## Usage
 
 ```ts

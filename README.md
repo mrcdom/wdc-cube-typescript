@@ -23,29 +23,42 @@ tutorial drawn four times over by four view technologies, and a showcase — an
 issue tracker with a backend, latency and screens the size of real ones, which
 is [live here](https://mrcdom.github.io/wdc-cube-typescript/).
 
+It also holds the **persistence libraries**, a port of the Java WDC framework's
+persistence: criteria with a JSON wire format, projections that say what to read
+or write, and repositories that answer each projection with one SQL statement on
+PostgreSQL, on a server or in the browser. The
+[persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) is their hands-on tour: every
+page runs a real query on PostgreSQL inside your browser tab and shows the SQL it
+received. See its [README](apps/persistence-lab/README.md).
+
 ## Packages
 
-| Path                                                                         | Package                     | What it is                                                                                                                                                                                                                    |
-| ---------------------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [libs/cube](libs/cube)                                                       | `wdc-cube`                  | The framework core: `Place`, `Presenter`, `CubePresenter`, `ApplicationPresenter`, `Scope`, `FlipIntent`, `CubeKeys`, `PageHistoryManager`, plus utilities. No view technology in it. See its [README](libs/cube/README.md).  |
-| [libs/cube-react](libs/cube-react)                                           | `wdc-cube-react`            | React bindings: `ViewFactory`/`ViewSlot` to resolve a scope to its view, `classToFComponent` and `bindUpdate` to connect a scope to a component. See its [README](libs/cube-react/README.md).                                 |
-| [libs/cube-angular](libs/cube-angular)                                       | `wdc-cube-angular`          | Angular bindings: `bindScope` to answer `scope.forceUpdate()`, `ViewFactory` and the `*cubeViewSlot` directive to resolve a scope to a component.                                                                             |
-| [libs/cube-webc](libs/cube-webc)                                             | `wdc-cube-webc`             | Custom-element bindings: `CubeElement` is the view and the element at once, `Dom` declares a tree by nesting, `ViewFactory` maps a scope to a tag. No framework underneath. See its [README](libs/cube-webc/README.md).       |
-| [libs/cube-solid](libs/cube-solid)                                           | `wdc-cube-solid`            | SolidJS bindings: an instrumentation that gives every observed field a signal of its own, plus `ViewFactory`/`ViewSlot`. See its [README](libs/cube-solid/README.md).                                                         |
-| [libs/cube-test](libs/cube-test)                                             | `wdc-cube-test`             | Test helpers for driving a presentation layer with no view attached. See its [README](libs/cube-test/README.md).                                                                                                              |
-| [apps/cube-tutorial/presentation](apps/cube-tutorial/presentation)           | `…-tutorial-presentation`   | The example, minus anything that draws: places, keys, presenters, scopes and services. Depends on `wdc-cube` only, so a renderer in any technology can drive it. See its [README](apps/cube-tutorial/presentation/README.md). |
-| [apps/cube-tutorial/presentation-test](apps/cube-tutorial/presentation-test) | `…-presentation-test`       | That presentation layer exercised with nothing drawing it, beside the three projects that render it. See its [README](apps/cube-tutorial/presentation-test/README.md).                                                        |
-| [apps/cube-tutorial/renderer-react](apps/cube-tutorial/renderer-react)       | `…-renderer-react`          | The same presentation drawn by React and MUI, and a runnable app. See its [README](apps/cube-tutorial/renderer-react/README.md).                                                                                              |
-| [apps/cube-tutorial/renderer-angular](apps/cube-tutorial/renderer-angular)   | `…-renderer-angular`        | The same presentation drawn by Angular and Angular Material, so the two differ only in the binding. See its [README](apps/cube-tutorial/renderer-angular/README.md).                                                          |
-| [apps/cube-tutorial/renderer-webc](apps/cube-tutorial/renderer-webc)         | `…-renderer-webc`           | The same presentation drawn by custom elements and Spectrum Web Components — no framework underneath. See its [README](apps/cube-tutorial/renderer-webc/README.md).                                                           |
-| [apps/cube-tutorial/renderer-solid](apps/cube-tutorial/renderer-solid)       | `…-renderer-solid`          | The same presentation drawn by SolidJS: the component runs once and a signal per field wakes one expression. See its [README](apps/cube-tutorial/renderer-solid/README.md).                                                   |
-| [apps/cube-showcase/api](apps/cube-showcase/api)                             | `…-showcase-api`            | The showcase's backend: the data it runs on and the endpoints that answer for it, served by a worker rather than a server.                                                                                                    |
-| [apps/cube-showcase/presentation](apps/cube-showcase/presentation)           | `…-showcase-presentation`   | The showcase, minus anything that draws. Every filter, page and open dialog is a place, so the address bar carries them.                                                                                                      |
-| [apps/cube-showcase/renderer-solid](apps/cube-showcase/renderer-solid)       | `…-showcase-renderer-solid` | The showcase drawn by SolidJS, with Kobalte, TanStack Table and pragmatic-drag-and-drop. See the example's [README](apps/cube-showcase/README.md).                                                                            |
+| Path                                                                         | Package                     | What it is                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [libs/cube](libs/cube)                                                       | `wdc-cube`                  | The framework core: `Place`, `Presenter`, `CubePresenter`, `ApplicationPresenter`, `Scope`, `FlipIntent`, `CubeKeys`, `PageHistoryManager`, plus utilities. No view technology in it. See its [README](libs/cube/README.md).           |
+| [libs/cube-react](libs/cube-react)                                           | `wdc-cube-react`            | React bindings: `ViewFactory`/`ViewSlot` to resolve a scope to its view, `classToFComponent` and `bindUpdate` to connect a scope to a component. See its [README](libs/cube-react/README.md).                                          |
+| [libs/cube-angular](libs/cube-angular)                                       | `wdc-cube-angular`          | Angular bindings: `bindScope` to answer `scope.forceUpdate()`, `ViewFactory` and the `*cubeViewSlot` directive to resolve a scope to a component.                                                                                      |
+| [libs/cube-webc](libs/cube-webc)                                             | `wdc-cube-webc`             | Custom-element bindings: `CubeElement` is the view and the element at once, `Dom` declares a tree by nesting, `ViewFactory` maps a scope to a tag. No framework underneath. See its [README](libs/cube-webc/README.md).                |
+| [libs/cube-solid](libs/cube-solid)                                           | `wdc-cube-solid`            | SolidJS bindings: an instrumentation that gives every observed field a signal of its own, plus `ViewFactory`/`ViewSlot`. See its [README](libs/cube-solid/README.md).                                                                  |
+| [libs/cube-test](libs/cube-test)                                             | `wdc-cube-test`             | Test helpers for driving a presentation layer with no view attached. See its [README](libs/cube-test/README.md).                                                                                                                       |
+| [apps/cube-tutorial/presentation](apps/cube-tutorial/presentation)           | `…-tutorial-presentation`   | The example, minus anything that draws: places, keys, presenters, scopes and services. Depends on `wdc-cube` only, so a renderer in any technology can drive it. See its [README](apps/cube-tutorial/presentation/README.md).          |
+| [apps/cube-tutorial/presentation-test](apps/cube-tutorial/presentation-test) | `…-presentation-test`       | That presentation layer exercised with nothing drawing it, beside the three projects that render it. See its [README](apps/cube-tutorial/presentation-test/README.md).                                                                 |
+| [apps/cube-tutorial/renderer-react](apps/cube-tutorial/renderer-react)       | `…-renderer-react`          | The same presentation drawn by React and MUI, and a runnable app. See its [README](apps/cube-tutorial/renderer-react/README.md).                                                                                                       |
+| [apps/cube-tutorial/renderer-angular](apps/cube-tutorial/renderer-angular)   | `…-renderer-angular`        | The same presentation drawn by Angular and Angular Material, so the two differ only in the binding. See its [README](apps/cube-tutorial/renderer-angular/README.md).                                                                   |
+| [apps/cube-tutorial/renderer-webc](apps/cube-tutorial/renderer-webc)         | `…-renderer-webc`           | The same presentation drawn by custom elements and Spectrum Web Components — no framework underneath. See its [README](apps/cube-tutorial/renderer-webc/README.md).                                                                    |
+| [apps/cube-tutorial/renderer-solid](apps/cube-tutorial/renderer-solid)       | `…-renderer-solid`          | The same presentation drawn by SolidJS: the component runs once and a signal per field wakes one expression. See its [README](apps/cube-tutorial/renderer-solid/README.md).                                                            |
+| [apps/cube-showcase/api](apps/cube-showcase/api)                             | `…-showcase-api`            | The showcase's backend: the data it runs on and the endpoints that answer for it, served by a worker rather than a server.                                                                                                             |
+| [apps/cube-showcase/presentation](apps/cube-showcase/presentation)           | `…-showcase-presentation`   | The showcase, minus anything that draws. Every filter, page and open dialog is a place, so the address bar carries them.                                                                                                               |
+| [apps/cube-showcase/renderer-solid](apps/cube-showcase/renderer-solid)       | `…-showcase-renderer-solid` | The showcase drawn by SolidJS, with Kobalte, TanStack Table and pragmatic-drag-and-drop. See the example's [README](apps/cube-showcase/README.md).                                                                                     |
+| [libs/persistence-domain](libs/persistence-domain)                           | `wdc-persistence-domain`    | The persistence contracts: criteria and their JSON wire format, projections, repositories, pages, the row cap. See its [README](libs/persistence-domain/README.md).                                                                    |
+| [libs/persistence-sql](libs/persistence-sql)                                 | `wdc-persistence-sql`       | The repositories on PostgreSQL: one statement per projection, each bean as JSON, plus a small typed SQL model. See its [README](libs/persistence-sql/README.md).                                                                       |
+| [libs/persistence-node](libs/persistence-node)                               | `wdc-persistence-node`      | Transactions on Node, over a pool of connections, with an adapter for `pg`. See its [README](libs/persistence-node/README.md).                                                                                                         |
+| [libs/persistence-pglite](libs/persistence-pglite)                           | `wdc-persistence-pglite`    | Transactions over PGlite, so the SQL repositories run in a browser. See its [README](libs/persistence-pglite/README.md).                                                                                                               |
+| [apps/persistence-lab](apps/persistence-lab)                                 | `…-lab-*`                   | The persistence libraries' hands-on tour, [live here](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/): every page runs a real query in the browser and shows the SQL. See its [README](apps/persistence-lab/README.md). |
 
-The example packages are prefixed `wdc-cube-tutorial-` and `wdc-cube-showcase-`,
-elided as `…` above. The six libraries are published; the example projects are
-private.
+The example packages are prefixed `wdc-cube-tutorial-`, `wdc-cube-showcase-` and
+`wdc-persistence-lab-`, elided as `…` above. The ten libraries are published; the
+example projects are private.
 
 ## Requirements
 
@@ -105,6 +118,10 @@ libs/cube-angular/src/              Angular bindings
 libs/cube-webc/src/                 custom-element bindings
 libs/cube-solid/src/                SolidJS bindings
 libs/cube-test/src/                 test helpers, for a presentation layer with no view
+libs/persistence-domain/src/        persistence contracts: criteria, projections, repositories
+libs/persistence-sql/src/           the repositories on PostgreSQL, and a typed SQL model
+libs/persistence-node/src/          transactions on Node
+libs/persistence-pglite/src/        transactions over PGlite, in the browser
 apps/cube-tutorial/                 one example, one folder per project
     presentation/                   places, keys, presenters, scopes, services
     presentation-test/              the same presentation, drawn by nothing
@@ -116,6 +133,11 @@ apps/cube-showcase/                 the other example: an issue tracker
     api/                            its backend, answered by a worker
     presentation/                   places, keys, presenters, scopes, services
     renderer-solid/                 drawn by SolidJS
+apps/persistence-lab/               the persistence libraries' hands-on tour
+    model/                          beans, criteria and contracts shared by page and back end
+    backend/                        schema, seed, repositories and scenarios, run in a worker
+    presentation/                   the catalog of chapters, places, presenters, scopes
+    renderer-solid/                 drawn by SolidJS, and the worker
 skills/cube-architecture/           how to write Cube code, as a Claude Code skill
 .oxlintrc.json                      one lint config for the whole workspace
 .prettierrc.json                    one formatting config for the whole workspace

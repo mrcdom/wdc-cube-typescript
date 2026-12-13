@@ -30,6 +30,9 @@ Transactions of the WDC persistence framework on Node. This is a port of `Transa
 
 The [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) shows the same transaction semantics in the browser, through [`wdc-persistence-pglite`](../persistence-pglite), which follows this library's rules.
 
+For how the packages fit together, see [the persistence architecture](../../docs/persistence-architecture.md); to
+build an application step by step, [the usage guide](../../docs/persistence-guide.md).
+
 ## Usage
 
 ```ts

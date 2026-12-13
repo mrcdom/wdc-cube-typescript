@@ -29,6 +29,9 @@ The central idea is the **projection**: a bean whose set fields say what to read
 repository turns it into a single SQL statement that reads only those columns (and the relations asked for), and the
 answer comes back as beans of the same shape.
 
+To build an application with these libraries, read [the persistence architecture](../../docs/persistence-architecture.md)
+and [the usage guide](../../docs/persistence-guide.md).
+
 ## A first tour
 
 Each link opens a scenario and runs it.

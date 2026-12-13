@@ -29,7 +29,9 @@ or write, and repositories that answer each projection with one SQL statement on
 PostgreSQL, on a server or in the browser. The
 [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) is their hands-on tour: every
 page runs a real query on PostgreSQL inside your browser tab and shows the SQL it
-received. See its [README](apps/persistence-lab/README.md).
+received. See its [README](apps/persistence-lab/README.md). [The persistence
+architecture](docs/persistence-architecture.md) explains how the pieces fit, and
+[the usage guide](docs/persistence-guide.md) builds an application step by step.
 
 ## Packages
 

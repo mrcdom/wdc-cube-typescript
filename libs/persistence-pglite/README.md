@@ -22,6 +22,9 @@ The package uses no Node API, and needs neither PGlite's code nor its types: it 
 
 The [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) runs on this library: PGlite in a Web Worker, with its transactions. Its [transactions chapter](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=transactions&ch-run=commit) shows each propagation, including `requiresNew` refused inside a transaction.
 
+For how the packages fit together, see [the persistence architecture](../../docs/persistence-architecture.md); to
+build an application step by step, [the usage guide](../../docs/persistence-guide.md).
+
 ## Usage
 
 ```ts

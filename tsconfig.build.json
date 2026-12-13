@@ -17,6 +17,18 @@
       "path": "libs/cube-solid"
     },
     {
+      "path": "libs/persistence-domain"
+    },
+    {
+      "path": "libs/persistence-node"
+    },
+    {
+      "path": "libs/persistence-sql"
+    },
+    {
+      "path": "libs/persistence-pglite"
+    },
+    {
       "path": "apps/cube-tutorial/presentation"
     },
     {
@@ -24,6 +36,15 @@
     },
     {
       "path": "apps/cube-showcase/api"
+    },
+    {
+      "path": "apps/persistence-lab/model"
+    },
+    {
+      "path": "apps/persistence-lab/backend"
+    },
+    {
+      "path": "apps/persistence-lab/presentation"
     }
   ]
 }

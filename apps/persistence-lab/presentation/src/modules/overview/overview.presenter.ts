@@ -1,0 +1,95 @@
+import { CubePresenter, FlipIntent, Logger } from 'wdc-cube'
+
+import { CHAPTERS, LIBRARIES } from '../../catalog'
+import { LabService } from '../../services'
+import { ChapterKeys } from '../chapter/chapter.key'
+import type { RootPresenter } from '../root.presenter'
+import { OverviewKeys } from './overview.key'
+import { ChapterCardScope, OverviewScope, TableRowScope } from './overview.scope'
+
+const LOG = Logger.get('Lab.OverviewPresenter')
+
+// @Inject
+const service = LabService.INSTANCE
+
+/** What each table of the lab is there to show. Not a system: every column earns its place by a feature. */
+const PURPOSES: Readonly<Record<string, string>> = {
+    category:
+        'A tree (parent_id points to the same table) with a translated name; one category has no translation, to ' +
+        'show the fallback.',
+    tag: 'A unique name, and the far side of a many-to-many link.',
+    product:
+        'One column of every kind: bigint, text, an enum, NUMERIC, double, boolean, dates, timestamps with and ' +
+        'without a zone, bytes, JSON; a nullable foreign key and a key with no foreign key at all.',
+    product_tag: 'A link table whose primary key is composite: read as a Set of tags and as a list of tag ids.',
+    product_note: 'An owned list ordered by position, with a text column per language.',
+    stock_move: 'Enough rows to cross the row cap, to sum into a stock and to group by month.'
+}
+
+export class OverviewPresenter extends CubePresenter<RootPresenter, OverviewScope> {
+    /** Which request is still allowed to speak. Never put back by a failed flip. */
+    private pending = 0
+
+    public constructor(app: RootPresenter) {
+        super(app, new OverviewScope())
+    }
+
+    public override async applyParameters(intent: FlipIntent, initialization: boolean): Promise<boolean> {
+        const keys = new OverviewKeys(this.app, intent)
+
+        if (initialization) {
+            this.scope.onRefresh = this.action(this.load)
+            this.scope.chapters = CHAPTERS.map((chapter) => {
+                const card = new ChapterCardScope()
+                card.identity = chapter.id
+                card.title = chapter.title
+                card.summary = chapter.summary
+                card.icon = chapter.icon
+                card.libraries = chapter.libraries.map((library) => LIBRARIES[library])
+                card.scenarios = chapter.scenarios.length
+                card.onOpen = this.action(async () => {
+                    const target = new ChapterKeys(this.app)
+                    target.chapter = chapter.id
+                    target.scenario = undefined
+                    await target.flip()
+                })
+                card.update = this.update
+                return card
+            })
+            LOG.info('Initialized')
+        }
+
+        this.app.markCurrent('overview')
+        keys.parentSlot(this.scope)
+
+        if (initialization) {
+            await this.load()
+        }
+        return true
+    }
+
+    private async load() {
+        const token = ++this.pending
+        this.scope.loading = true
+        this.scope.error = undefined
+        try {
+            const info = await service.fetchInfo()
+            if (token !== this.pending) return
+            this.scope.database = info.database
+            this.scope.version = info.version
+            this.scope.tables = info.tables.map((table) => {
+                const row = new TableRowScope()
+                row.identity = table.name
+                row.name = table.name
+                row.rows = table.rows
+                row.purpose = PURPOSES[table.name] ?? ''
+                row.update = this.update
+                return row
+            })
+        } catch (caught) {
+            this.scope.error = caught instanceof Error ? caught.message : 'Could not reach the lab’s back end.'
+        } finally {
+            if (token === this.pending) this.scope.loading = false
+        }
+    }
+}

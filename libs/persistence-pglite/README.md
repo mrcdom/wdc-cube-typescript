@@ -1,0 +1,86 @@
+# wdc-persistence-pglite
+
+Transactions of the WDC persistence framework over [PGlite](https://pglite.dev), the PostgreSQL that runs in
+WebAssembly. With it, the repositories of [`wdc-persistence-sql`](../persistence-sql) run in the browser, on a real
+PostgreSQL kept in IndexedDB or OPFS, with the same `TransactionService` contract they have on a server.
+
+- **`PgliteTransactionService`** implements the `TransactionService` of
+  [`wdc-persistence-domain`](../persistence-domain): `required`, `requiresNew`, `mandatory`, `supports`,
+  `notSupported`, `never` and `afterCommit`, with the semantics of `TransactionServiceImpl` in
+  [`wdc-persistence-node`](../persistence-node).
+  - The work commits when it completes and rolls back when it throws. Its error is rethrown intact.
+  - `tx.setRollbackOnly()` rolls back without throwing.
+  - A call inside the transaction that fails dooms it, even when its caller catches the error: a participant, or a
+    statement (PostgreSQL aborts the transaction on any failed statement). The owner then rolls back and throws
+    `TransactionSystemException`.
+  - `afterCommit` tasks run after the commit, outside the transaction, and may open one of their own.
+- **`executor`** is how the repositories run their statements: inside the current transaction, or on their own
+  (autocommit) when there is none. It is a `SqlExecutor` of `wdc-persistence-sql` as it is.
+
+The package uses no Node API, and needs neither PGlite's code nor its types: it takes anything with PGlite's
+`query(sql, params)`, which `PGlite` and `PGliteWorker` both have.
+
+## Usage
+
+```ts
+import { PGlite } from '@electric-sql/pglite'
+import { PgliteTransactionService } from 'wdc-persistence-pglite'
+import { DataGuard } from 'wdc-persistence-sql'
+
+const db = await PGlite.create('idb://my-app') // kept in IndexedDB; 'opfs-ahp://my-app' in a worker; none in memory
+export const transactions = new PgliteTransactionService(db)
+export const executor = DataGuard.wrap(transactions.executor) // what the repositories run on
+
+// In a use case
+await transactions.required(async (tx) => {
+  await products.insert(product) // a repository over `executor`
+  transactions.afterCommit(() => console.log('saved'))
+  if (product.price > limit) tx.setRollbackOnly()
+})
+```
+
+## One session
+
+PGlite is a single PostgreSQL session, and the service owns it: it sends `BEGIN`, `COMMIT` and `ROLLBACK`, and every
+statement of the `executor` runs on it. Two consequences:
+
+- **One flow at a time.** Browsers have no `AsyncLocalStorage`, so nothing ties a transaction to an asynchronous flow.
+  The service keeps one flow instead: a stack of frames whose top is the current transaction, and a queue. A call made with no flow running (a propagation, or a statement of the
+  `executor`) takes the queue and holds it until it ends, after its after-commit tasks. Anything called while a flow
+  runs is taken as part of it.
+
+  A flow that awaits something between two calls (a handler that reads, then writes) must hold the queue for its whole
+  length, or another flow may start in the gap and see, or join, its transaction. Run it inside `exclusive`:
+
+  ```ts
+  await transactions.exclusive(async () => {
+    const order = await orders.fetchById(id) // the read and the write are one flow
+    await transactions.required(() => orders.update({ ...order, status: 'PAID' }))
+  })
+  ```
+
+- **No second transaction while one is open.** A suspended transaction still holds the session. So `requiresNew`
+  inside a transaction throws `TransactionSystemException`; with none open it is a `required`. Inside `notSupported`
+  under a transaction, the work runs, but a statement or a new transaction throws the same exception, since on the
+  session it would join the suspended transaction. The message is `SINGLE_SESSION`.
+
+## In the browser
+
+- **Download.** PGlite is about 3 MB of WebAssembly, compressed, and takes a few hundred milliseconds to open the first
+  time.
+- **More than one tab.** PGlite does not support two instances over the same `idb://` database, one per tab. Open it in a
+  `PGliteWorker` (`@electric-sql/pglite/worker`) instead: one tab is elected to hold the database and the others send
+  their queries to it. Pass the `PGliteWorker` to `PgliteTransactionService` as it is.
+- **Speed of IndexedDB.** Each commit is written to IndexedDB. PGlite's `relaxedDurability` option returns before the
+  write ends, which is faster, at the cost of losing the last commit if the tab closes in the middle of it.
+- **Space.** The database counts against the browser's storage quota for the site. For data meant to last, ask for
+  `navigator.storage.persist()`, so the browser does not evict it under pressure.
+
+## Tests
+
+`pnpm test` runs the service on a PGlite in memory: commit and rollback for real, dooming by a participant and by a
+failed statement, the propagations, `afterCommit`, the queue, and failures of `BEGIN`, `COMMIT` and `ROLLBACK`.
+
+The store conformance suite of `wdc-persistence-sql` also runs with this service
+(`src/test-fixtures/conformance.test.ts`). Every check passes except the two that need `requiresNew` inside a
+transaction.

@@ -1,0 +1,37 @@
+{
+  "name": "wdc-persistence-lab-presentation",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The lab, minus anything that draws: the chapters, places, keys, presenters, scopes and the service that calls the lab’s back end.",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./root": {
+      "types": "./lib/modules/index.d.ts",
+      "default": "./lib/modules/index.js"
+    },
+    "./overview": {
+      "types": "./lib/modules/overview/index.d.ts",
+      "default": "./lib/modules/overview/index.js"
+    },
+    "./chapter": {
+      "types": "./lib/modules/chapter/index.d.ts",
+      "default": "./lib/modules/chapter/index.js"
+    }
+  },
+  "scripts": {
+    "compile": "tsc -b",
+    "build": "tsc -b",
+    "typecheck": "tsc -b"
+  },
+  "dependencies": {
+    "wdc-cube": "workspace:*",
+    "wdc-persistence-domain": "workspace:*",
+    "wdc-persistence-lab-model": "workspace:*"
+  }
+}

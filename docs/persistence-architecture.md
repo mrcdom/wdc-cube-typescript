@@ -173,23 +173,25 @@ const books = await repos.books.fetch(
    key, so it is read through a lateral join:
 
    ```sql
-   SELECT ('{' || array_to_string(array[
-       '"id":'     || coalesce(to_json(b1.id)::text, 'null'),
-       '"title":'  || coalesce(to_json(b1.title)::text, 'null'),
-       '"author":' || … j4.a_json …
-     ], ',') || '}') AS b_json
+   SELECT (SELECT to_json(r) FROM (SELECT
+             b1.id AS "id",
+             b1.title AS "title",
+             … j4.a_json … AS "author"
+           ) AS r)::text AS b_json
    FROM (SELECT b2.id AS _k1, b2.title AS _o1, b2.id AS _o2
          FROM book b2 ORDER BY _o1, _o2 LIMIT $1) k3        -- the slice, over the keys
    JOIN book b1 ON b1.id = k3._k1
-   LEFT JOIN LATERAL (SELECT ('{' || … || '}') AS a_json
+   LEFT JOIN LATERAL (SELECT (SELECT to_json(r) FROM (SELECT a5.id AS "id", a5.name AS "name") AS r) AS a_json
                       FROM author a5 WHERE a5.id = b1.author_id) j4 ON TRUE
    ORDER BY k3._o1, k3._o2
    ```
 
    - **The slice is cut first**, in a subquery that reads only the keys and the values the rows are ordered by. Only
      the rows that stay are projected, so the JSON of skipped rows is never built.
-   - **Each row comes back as one JSON text** built by the database, shaped like the projection. Building it with
-     `array_to_string` has no 50-field limit, unlike `json_build_object`.
+   - **Each row comes back as one JSON text** built by the database, shaped like the projection: a row whose column
+     aliases are the keys, converted whole by `to_json`. It has no practical limit on the number of fields, unlike
+     `json_build_object` (50), and it was the fastest form measured, the binary `jsonb` included
+     ([How the JSON is built](../libs/persistence-sql/README.md#how-the-json-is-built)).
    - **A to-one relation** is a lateral join, which PostgreSQL turns into an ordinary join. A relation projected by
      its key alone is built from the foreign key column, with no join.
    - **A collection** is a correlated subselect with its own criteria, ordering and slice, aggregated into a JSON

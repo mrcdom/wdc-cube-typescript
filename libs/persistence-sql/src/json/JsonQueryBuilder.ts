@@ -1019,7 +1019,8 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
 
     /**
      * `SELECT <projection> FROM <from>` with the lateral joins of the projection; no condition yet. `extra` are more
-     * columns of the select list (the total of {@link fetchAndCount}).
+     * columns of the select list (the total of {@link fetchAndCount}). `root` makes the projection the text the
+     * application reads; otherwise it stays a JSON value of the dialect, for a parent projection.
      */
     #projected(
         ctx: QueryContext,
@@ -1027,11 +1028,13 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         table: T,
         from: SqlNode,
         isAgg: boolean,
-        extra: readonly Selectable[] = []
+        extra: readonly Selectable[] = [],
+        root = false
     ): Select {
         const joins: LateralJoin[] = []
         const projection = this.projection(ctx, table, prjBean, joins)
-        const prjField = isAgg ? ctx.dialect().jsonArrayAgg(projection) : projection
+        const json = isAgg ? ctx.dialect().jsonArrayAgg(projection) : projection
+        const prjField = root ? ctx.dialect().jsonText(json) : json
         return ctx.attachJoins(
             addJoins(select(prjField.as(this.#me.tableName() + '_json'), ...extra).from(from), joins),
             table
@@ -1062,7 +1065,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const tbRoot = this.#me.newTable(name + ctx.nextUniqueInt())
 
         if (limit == null && offset == null) {
-            const query = this.#projected(ctx, prjBean, tbRoot, tbRoot, false, extra)
+            const query = this.#projected(ctx, prjBean, tbRoot, tbRoot, false, extra, true)
             where(tbRoot, query, ctx)
             const sort = order?.(tbRoot, ctx)
             if (sort != null && sort.length > 0) query.orderBy(sort)
@@ -1087,7 +1090,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         if (keyColumns.length === 0) {
             // No key to say which rows: the whole rows are cut in a derived table, read under the root's alias.
             const slice = cut(select(...tbKey.fields()).from(tbKey), tbKey, order?.(tbKey, ctx))
-            const query = this.#projected(ctx, prjBean, tbRoot, slice.asTable(tbRoot.qualifier), false, extra)
+            const query = this.#projected(ctx, prjBean, tbRoot, slice.asTable(tbRoot.qualifier), false, extra, true)
             const sort = order?.(tbRoot, ctx)
             if (sort != null && sort.length > 0) query.orderBy(sort)
             return query
@@ -1112,7 +1115,13 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const rootKey = fieldList(keyOf(tbRoot))
         const joins: LateralJoin[] = []
         const projection = this.projection(ctx, tbRoot, prjBean, joins)
-        const query = select(projection.as(name + '_json'), ...extra)
+        const query = select(
+            ctx
+                .dialect()
+                .jsonText(projection)
+                .as(name + '_json'),
+            ...extra
+        )
             .from(tbSlice)
             .join(tbRoot, ...rootKey.map((column, i) => column.eq(new Column(tbSlice, keyNames[i]!))))
         ctx.attachJoins(addJoins(query, joins), tbRoot)
@@ -1430,8 +1439,11 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
             ctx.requireExactNumbers()
         }
 
-        const json = dialect.jsonObject(all.map((x) => jsonFieldEntry(x.name, x.expr, x.kind.type)))
-        const query = ctx.attachJoins(select(json.as('agg_json')).from(table), table)
+        const json = dialect.jsonObject(
+            all.map((x) => jsonFieldEntry(x.name, x.expr, x.kind.type)),
+            { aggregates: true }
+        )
+        const query = ctx.attachJoins(select(dialect.jsonText(json).as('agg_json')).from(table), table)
         this.#filtered(ctx, spec.projection, spec.where ?? (() => undefined))(table, query, ctx)
         if (groups.length > 0) {
             query.groupBy(...groups.map((g) => g.expr))

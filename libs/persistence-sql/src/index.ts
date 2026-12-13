@@ -71,7 +71,13 @@ export { DataGuard } from './sql/DataGuard.js'
 export { diffChildren, sameValue, type ChildListSpec, type ChildListDiff } from './sql/diffChildren.js'
 
 // :: JSON projection
-export { jsonFieldEntry, type JsonDialect, type JsonFieldEntry, type JsonFieldType } from './json/JsonDialect.js'
+export {
+    jsonFieldEntry,
+    type JsonDialect,
+    type JsonFieldEntry,
+    type JsonFieldType,
+    type JsonObjectOptions
+} from './json/JsonDialect.js'
 export { PostgresJsonDialect } from './json/PostgresJsonDialect.js'
 export { QueryContext, type QueryAmbient } from './json/QueryContext.js'
 export { JsonJoin, type JoinSpec } from './json/JsonJoin.js'

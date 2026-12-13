@@ -339,40 +339,19 @@ What the repositories guarantee, checked end to end by the conformance suite (se
 An object is a row whose column aliases are its keys, and `to_json` converts the row whole:
 
 ```sql
-(SELECT to_json(r) FROM (SELECT
-  "b1"."id" AS "id",
-  "b1"."title" AS "title",
-  "j4"."a_json" AS "author"
-) AS r)
+(SELECT to_json(r) FROM (SELECT "b1"."id" AS "id", "b1"."title" AS "title", "j4"."a_json" AS "author") AS r)
 ```
 
-`to_json` of a row finds the type of each column once and writes the object in one pass. A row may have 1664 columns,
-so there is no practical limit on the fields of a projection. The relations and collections inside stay values of type
-`json` (`json_agg` for the collections); only the column the application reads is turned into text, so the decimals
-reach the reader with their exact digits.
+- **No practical limit on fields:** a row may have 1664 columns, where `json_build_object` stops at 50.
+- **JSON values all the way up:** relations and collections (`json_agg`) stay values of type `json`, and only the
+  column the application reads is text, so the decimals keep their exact digits.
+- **The fastest form measured** on PostgreSQL 19: 7% to 21% faster to build than joining the texts of each value,
+  and ahead of `json_build_object`, `JSON_OBJECT` and the binary `jsonb` forms.
+- **Two cases keep the per-value form:** a key longer than 63 bytes, which PostgreSQL would cut as an alias, and the
+  row of an aggregate, where `count(*)` inside the row would count one row.
 
-Measured on PostgreSQL 19 over 200 000 rows, the time to build the JSON, against the form used before, each value
-converted with `to_json` and the texts joined (`'{' || array_to_string(array['"id":' || …], ',') || '}'`):
-
-| Form | Flat row | With a to-one relation | Collections |
-| --- | --: | --: | --: |
-| `to_json` of a row (this one) | −21% | −17% | −7% |
-| `JSON_OBJECT('id': …)` (PostgreSQL 16+) | 0% | +7% | −1% |
-| `json_build_object('id', …)` | +4% | +11% | +1% |
-| `to_jsonb` of a row | +31% | +49% | +9% |
-| `jsonb_build_object`, `JSON_OBJECT … RETURNING jsonb` | +47% | +66% | +19% |
-
-- **`json_build_object` takes two arguments per field**, and PostgreSQL caps a call at 100 arguments (`FUNC_MAX_ARGS`,
-  fixed when PostgreSQL is compiled): 50 fields. `SHOW max_function_args` reports it.
-- **The binary `jsonb` is slower here**: it builds a binary value, sorts its keys, and is turned back into text to be
-  sent. It pays off for storing and querying JSON, not for building it once to send.
-- **Through the library**, pages of 1000 rows with a relation and units with their customers came 4% to 5% faster:
-  sending the rows and parsing them in JavaScript take the rest of the time.
-
-Two cases keep the other form, each value converted on its own and the texts joined, read back as JSON:
-
-- **A key longer than 63 bytes in UTF-8.** PostgreSQL cuts a longer column alias, with only a notice.
-- **The row of an aggregate.** In the row's own `SELECT`, `count(*)` would count that one row instead of the group.
+The requirements, the alternatives, the measurements and why each alternative lost are in
+[How the JSON is built, and why](../../docs/persistence-architecture.md#how-the-json-is-built-and-why).
 
 ## Declaring a mapping
 

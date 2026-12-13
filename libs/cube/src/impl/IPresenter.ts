@@ -10,6 +10,7 @@ import { Place } from './Place.js'
 import { FlipIntent, ValidParamTypes } from './FlipIntent.js'
 import { Scope, ScopeConstructor } from './Scope.js'
 import { ActionQueue } from './ActionQueue.js'
+import type { HistoryUpdateOptions } from './HistoryManager.js'
 
 export type AlertSeverity = 'error' | 'success' | 'info' | 'warning'
 
@@ -36,7 +37,7 @@ export interface IUpdateManager extends IDisposable {
 }
 
 export interface IPresenterOwner {
-    updateHistory(): void
+    updateHistory(options?: HistoryUpdateOptions): void
     unexpected(message: string, error: unknown): void
 
     alert(severity: AlertSeverity, title: string, message: string, onClose?: () => Promise<void>): void
@@ -47,7 +48,7 @@ export interface IPresenter extends IPresenterOwner, IDisposable {
 
     get updateManager(): IUpdateManager
 
-    updateHistory(): void
+    updateHistory(options?: HistoryUpdateOptions): void
 
     update(optionalScope?: Scope): void
 
@@ -61,7 +62,7 @@ export interface ICubePresenter extends IPresenter {
 
     publishParameters?(intent: FlipIntent): void
 
-    updateHistory(): void
+    updateHistory(options?: HistoryUpdateOptions): void
 
     flip(
         place: Place,

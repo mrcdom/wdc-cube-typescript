@@ -17,6 +17,20 @@ const LOG = Logger.get('HistoryManager')
 
 export type HistoryChangeListener = (sender: HistoryManager) => void
 
+/** How an address is published. */
+export interface HistoryUpdateOptions {
+    /**
+     * Writes over the current history entry instead of adding one.
+     *
+     * For an address that completes the one already on screen rather than
+     * moving away from it: a presenter that fills in a value it only learned
+     * after opening, say. Pushed, that leaves behind an entry with the
+     * incomplete address, and Back lands on it — a state the presenter does not
+     * open again, because nothing changed for it.
+     */
+    readonly replace?: boolean
+}
+
 export class HistoryManager {
     public static NOOP = new HistoryManager()
 
@@ -113,7 +127,7 @@ export class HistoryManager {
         return decoded
     }
 
-    public update(app: Application, place: Place): void {
+    public update(app: Application, place: Place, options?: HistoryUpdateOptions): void {
         // NOOP
     }
 

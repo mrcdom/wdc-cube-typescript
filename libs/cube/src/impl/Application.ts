@@ -10,7 +10,7 @@ import { Logger } from './utils/Logger.js'
 import { Comparators } from './utils/Comparators.js'
 import { Place } from './Place.js'
 import { FlipIntent, ValidParamTypes } from './FlipIntent.js'
-import { HistoryManager } from './HistoryManager.js'
+import { HistoryManager, type HistoryUpdateOptions } from './HistoryManager.js'
 import { FlipContext } from './FlipContext.js'
 import { ScopeJournal } from './ScopeJournal.js'
 import { ActionQueue } from './ActionQueue.js'
@@ -216,8 +216,8 @@ export class Application implements IPresenterOwner {
         return intent
     }
 
-    public updateHistory(): void {
-        this.historyManager.update(this, this.lastPlace)
+    public updateHistory(options?: HistoryUpdateOptions): void {
+        this.historyManager.update(this, this.lastPlace, options)
     }
 
     /**

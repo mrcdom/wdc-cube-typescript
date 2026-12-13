@@ -10,6 +10,7 @@ import { Logger } from './utils/Logger.js'
 import { NOOP_VOID } from './utils/EmptyFunctions.js'
 import type { Scope } from './Scope.js'
 import { ScopeJournal } from './ScopeJournal.js'
+import type { HistoryUpdateOptions } from './HistoryManager.js'
 import {
     type AlertSeverity,
     type IDisposable,
@@ -178,8 +179,8 @@ export abstract class ChildPresenter<O extends IChildOwner, S extends Scope> imp
         this.__owner.updateIfNotDirty(scope)
     }
 
-    public updateHistory(): void {
-        this.__owner.updateHistory()
+    public updateHistory(options?: HistoryUpdateOptions): void {
+        this.__owner.updateHistory(options)
     }
 
     public unexpected(message: string, error: unknown): void {

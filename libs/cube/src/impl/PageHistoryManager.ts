@@ -9,7 +9,7 @@
 import { History, createBrowserHistory, createHashHistory, Path } from 'history'
 import { Application } from './Application.js'
 import { Place } from './Place.js'
-import { HistoryManager } from './HistoryManager.js'
+import { HistoryManager, type HistoryUpdateOptions } from './HistoryManager.js'
 
 export class PageHistoryManager extends HistoryManager {
     private __debounceHandler?: number
@@ -17,6 +17,9 @@ export class PageHistoryManager extends HistoryManager {
     private __history: History
 
     private __publishing = false
+
+    /** Whether one of the updates waiting out the debounce asked to replace the entry. */
+    private __replacePending = false
 
     public constructor(useHash = false) {
         super()
@@ -36,8 +39,15 @@ export class PageHistoryManager extends HistoryManager {
         return location.pathname + (query ? '?' + query : '')
     }
 
-    public override update(app: Application, place: Place): void {
+    public override update(app: Application, place: Place, options?: HistoryUpdateOptions): void {
         this.clearDebounceHandler()
+        // Sticky until it is published: the debounce folds several updates into
+        // one, and the ordinary update every action ends with
+        // (`actionOnFinally`) would otherwise turn a requested replace back into
+        // a push.
+        if (options?.replace) {
+            this.__replacePending = true
+        }
         this.__debounceHandler = setTimeout(this.doUpdate.bind(this, app, place), 16)
     }
 
@@ -49,6 +59,9 @@ export class PageHistoryManager extends HistoryManager {
     }
 
     private doUpdate(app: Application, place: Place): void {
+        const replaceAsked = this.__replacePending
+        this.__replacePending = false
+
         const currentUri = app.newFlipIntent(place)
         const oldLocation = this.__history.location
 
@@ -78,19 +91,34 @@ export class PageHistoryManager extends HistoryManager {
         // obvious moments — and then the state is the same while what should
         // travel is not. Asking *whether* there is an envelope stays stable for
         // a codec that never repeats one; asking which envelope would not.
-        const changed =
-            newLocation.pathname !== oldLocation.pathname ||
-            query !== wasQuery ||
-            this.isEnvelope(wasSearch) !== this.isEnvelope(encoded)
+        const stateChanged = newLocation.pathname !== oldLocation.pathname || query !== wasQuery
+        const formChanged = this.isEnvelope(wasSearch) !== this.isEnvelope(encoded)
 
-        if (changed) {
+        if (stateChanged || formChanged) {
+            // Only the form changed: the same state, now sealed or now plain. It
+            // writes over the entry it belongs to — a new one would make Back
+            // stop at the same place twice.
+            //
+            // A requested replace holds only while the place on screen stays the
+            // same. The debounce can fold it together with a flip, either way
+            // round: a presenter completing its address and then a move
+            // elsewhere, or a move here and then the opened presenter completing
+            // an address that was never published. Both are moves, and written
+            // over they would take the previous place out of Back.
+            const samePlace = newLocation.pathname === oldLocation.pathname
+            const replace = (replaceAsked && samePlace) || !stateChanged
+
             // `history` tells its listeners about a push too, synchronously. That
             // is the application's own address coming back, not the user moving,
             // and while a flip runs the application would take it for a move made
             // during the flip and travel there once the flip landed.
             this.__publishing = true
             try {
-                this.__history.push(newLocation)
+                if (replace) {
+                    this.__history.replace(newLocation)
+                } else {
+                    this.__history.push(newLocation)
+                }
             } finally {
                 this.__publishing = false
             }

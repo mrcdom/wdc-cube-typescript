@@ -10,6 +10,7 @@ import { Logger } from './utils/Logger.js'
 import { NOOP_VOID } from './utils/EmptyFunctions.js'
 import { Scope, ScopeConstructor } from './Scope.js'
 import { CallbackManager } from './CallbackManager.js'
+import type { HistoryUpdateOptions } from './HistoryManager.js'
 import {
     type IPresenterOwner,
     type IUpdateManager,
@@ -104,8 +105,8 @@ export class Presenter<S extends Scope, OWNER extends IPresenterOwner = IPresent
         return this.__updateManager
     }
 
-    public updateHistory() {
-        this.__owner.updateHistory()
+    public updateHistory(options?: HistoryUpdateOptions) {
+        this.__owner.updateHistory(options)
     }
 
     public unexpected(message: string, error: unknown): void {

@@ -84,7 +84,14 @@ decorator plugin in Babel BREAKS it.
   action. Rule 19 of the skill.
 - `publishParameters(intent)`: each live presenter writes what it shows. The URL is the sum.
 - `this.updateHistory()`: republishes the URL from the state, without navigating. It is
-  what you call after changing the state of your own place.
+  what you call after changing the state of your own place. It adds a history entry when
+  the state changed; `this.updateHistory({ replace: true })` writes over the current one
+  instead, for a value that completes the address already on screen (one the presenter
+  only learned after opening): pushed, Back would land on the incomplete address, which
+  the presenter does not open again. The request survives the 16 ms debounce, so the
+  ordinary update that ends every action does not turn it back into a push, but it holds
+  only while the place on screen stays the same: folded with a flip elsewhere, the flip
+  is still pushed.
 - `intent.redirect(place)`: a new intent for another place, copying the parameters and
   attributes of the intent at hand. Use it to redirect DURING a flip.
 - `app.newFlipIntent(place)`: a new intent already filled in by the live presenters.
@@ -226,7 +233,10 @@ does `vi.spyOn` on the method.
   Installed later, the sealed address arrives as a meaningless parameter and the screen
   opens empty.
 - Swapping the codec while the application is running: assign it and call
-  `app.updateHistory()`.
+  `app.updateHistory()`. A change of form alone (the same state, now sealed or now
+  plain) writes over the current entry instead of adding one, so a codec that can only
+  seal an address later — a signature that arrives from a server — does not make Back
+  stop at the same place twice.
 - An address without an envelope is returned as it came (an old bookmark opens); an
   unreadable payload opens the place in its default state.
 - The key goes in `sessionStorage`, never `localStorage`.

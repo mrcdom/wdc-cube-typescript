@@ -17,6 +17,16 @@ The domain contracts of the WDC persistence framework, ported from the Java modu
   `Counted`, `RowCap` (the row cap and the slice rules) and `Repository.changed`. `fetchAndCount(criteria, offset,
   limit)` answers a slice and the total that match (`{ items, totalItems }`); its default asks `count` and then
   `fetch`, a backend that can ask both at once overrides it, and `fetchPage` goes through it.
+- **Cursors and exports**: `fetchAfter(criteria, cursor, limit)` answers a `Slice` (`{ items, next }`): the rows after
+  the cursor in the criteria's order, and the cursor of the next ones (`null` when none is left). `stream(criteria,
+  { max, batch })` reads every row a step at a time, for an export, and throws `ResultTooLargeException` before the
+  first row when more than `max` match. The defaults carry an offset; a backend that can carries the values of the last
+  row instead (`wdc-persistence-sql` does). `Cursor` writes and checks the cursors: a cursor of another order, or edited,
+  is refused with `InvalidRequestException`.
+- **Aggregates**: `AggregatingRepository.aggregate(criteria, spec)`, a capability a repository declares by implementing
+  it, takes an `AggregateSpec` — group keys and `Measure`s (`count`, `countDistinct`, `sum`, `avg`, `min`, `max`) over
+  the bean's fields by name, an order and a `limit` (a top-N) — and answers one flat row per group. A backend answers
+  every spec alike, and may take more (`wdc-persistence-sql` also takes expressions of its tables).
 - **Transactions**: `TransactionService` (one method per propagation: `required`, `requiresNew`, `mandatory`,
   `supports`, `notSupported`, `never`, plus `afterCommit`), `TransactionContext` and `AfterCommitTasks`.
 - **Exceptions**: `BusinessException`, `InvalidRequestException`, `NotFoundException`,
@@ -80,6 +90,22 @@ criteria.price().between('10', null)
 const wire = {}
 CriterionCodec.write(wire, 'name', criteria.name(), CriterionCodec.STRING_OUT)
 
+// A cursor: the rows after the last one seen, in the criteria's order; pass `next` back to continue
+async function allNames(products: AbstractRepository<Product, ProductCriteria, number>) {
+  const names: (string | undefined)[] = []
+  let cursor: string | null = null
+  do {
+    const slice = await products.fetchAfter(criteria, cursor, 500)
+    names.push(...slice.items.map((p) => p.name))
+    cursor = slice.next
+  } while (cursor !== null)
+  return names
+}
+
+// Word search: every word asked for starts some word of the name, accents and case aside
+// ("farm sao" matches "Farmácia São João"). Sent as {"o":"WORDS","v":["farm sao"]}.
+new ProductCriteria().name().matchingWords('farm sao')
+
 // Projection: fetch only id and name
 const PV = ProjectionValues.INSTANCE
 const projection: Product = { id: PV.i64, name: PV.str }
@@ -96,6 +122,18 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 ## Changelog
 
 ### Unreleased
+
+Added: `ReadOnlyRepository.fetchAfter` and `stream`, with `Slice`, `StreamOptions`, `Cursor` and
+`ResultTooLargeException`; `AbstractReadOnlyRepository` and the `ReadOnlyRepository` defaults implement them over
+`fetch` and `count`. An implementation of `ReadOnlyRepository` that is not a subclass delegates them to the defaults.
+
+Added: the aggregate contract — `AggregatingRepository`, `AggregateSpec`, `Measure`, `AggregateOrder`, `AggregateRow`,
+`AggregateValue` — moved here from `wdc-persistence-sql`, with `limit`.
+
+Added: `TextCriterion.matchingWords(text)` and the `WORDS` operator, with `Words` (`fold`, `split`, `matches`), the
+rule every backend follows: a word is a longest run of letters and digits once accents and case are folded, and each
+word asked for must be the start of some word of the field. A text with no word adds no condition; `WORDS` restored
+from the wire is refused on a field that is not text, and when its value has no word.
 
 Added: `ProjectionValues.filtered`/`criteriaOf` (criteria of a to-one relation), `QueryAmbient`, `BeanKeys`,
 `beanGetter`/`beanSetter`.

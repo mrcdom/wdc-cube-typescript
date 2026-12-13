@@ -13,7 +13,13 @@ import {
     ProjectionValues,
     TextCriterion
 } from 'wdc-persistence-domain'
-import type { Criteria, TransactionService } from 'wdc-persistence-domain'
+import type {
+    AggregateRow,
+    AggregateSpec,
+    AggregatingRepository,
+    Criteria,
+    TransactionService
+} from 'wdc-persistence-domain'
 
 // The store example of the Java framework (`br.com.wdc.store.domain`), as the conformance suite uses it: four
 // entities, their criteria and their repositories. The rules each repository must keep are on its abstract class.
@@ -143,7 +149,11 @@ export const ProductOrderBy = {
     NEWEST_FIRST: 'NEWEST_FIRST',
     NAME_A_TO_Z: 'NAME_A_TO_Z',
     CHEAPEST_FIRST: 'CHEAPEST_FIRST',
-    MOST_EXPENSIVE_FIRST: 'MOST_EXPENSIVE_FIRST'
+    MOST_EXPENSIVE_FIRST: 'MOST_EXPENSIVE_FIRST',
+    /** By description, the product without one last. */
+    DESCRIPTION_A_TO_Z: 'DESCRIPTION_A_TO_Z',
+    /** By description backwards, the product without one first. */
+    DESCRIPTION_Z_TO_A: 'DESCRIPTION_Z_TO_A'
 } as const
 export type ProductOrderBy = (typeof ProductOrderBy)[keyof typeof ProductOrderBy]
 
@@ -207,6 +217,7 @@ export class ProductCriteria implements Criteria {
  * - `update` without a projection writes the fields with a value, the image included.
  * - `delete` requires the `productId` criterion.
  * - `fetchImage` throws `NotFoundException` for an unknown product; `updateImage` returns whether a row changed.
+ * - `fetchAfter` carries the values of the last row (keyset): a row written before the cursor moves no row after it.
  */
 export abstract class ProductRepository extends AbstractRepository<Product, ProductCriteria, number> {
     newProjection(): Product {
@@ -464,8 +475,12 @@ export interface ItemsTotal {
  * - `delete` requires some criterion.
  * - `totalsByProduct` aggregates the items of the criteria by product, ordered by the product's key; `grandTotal`
  *   over all of them (one result, also when no item matches).
+ * - `aggregate` takes the domain's `AggregateSpec` over the item's fields (`amount`, `price`).
  */
-export abstract class PurchaseItemRepository extends AbstractRepository<PurchaseItem, PurchaseItemCriteria, number> {
+export abstract class PurchaseItemRepository
+    extends AbstractRepository<PurchaseItem, PurchaseItemCriteria, number>
+    implements AggregatingRepository<PurchaseItemCriteria>
+{
     newProjection(): PurchaseItem {
         return { id: PV.i64, amount: PV.i32, price: PV.f64, purchase: { id: PV.i64 }, product: { id: PV.i64 } }
     }
@@ -479,6 +494,10 @@ export abstract class PurchaseItemRepository extends AbstractRepository<Purchase
     }
     abstract totalsByProduct(criteria: PurchaseItemCriteria): Promise<ProductTotals[]>
     abstract grandTotal(criteria: PurchaseItemCriteria): Promise<ItemsTotal>
+    abstract aggregate<G extends string = never, M extends string = never>(
+        criteria: PurchaseItemCriteria,
+        spec: AggregateSpec<G, M>
+    ): Promise<AggregateRow<G | M>[]>
 }
 
 // :: The store

@@ -16,11 +16,13 @@ export {
     AccessDeniedException,
     TransactionConflictException,
     TooManyRequestsException,
-    TransactionLimitExceededException
+    TransactionLimitExceededException,
+    ResultTooLargeException
 } from './exception/BusinessException.js'
 
 // :: Criteria
 export { Operator } from './criteria/Operator.js'
+export { Words } from './criteria/Words.js'
 export { Criterion, ComparableCriterion, TextCriterion, Predicate } from './criteria/Criterion.js'
 export type { Criteria } from './criteria/Criteria.js'
 export {
@@ -50,6 +52,7 @@ export {
 
 // :: Repository
 export { Page, type Counted } from './pagination/Page.js'
+export { Cursor, type Slice, type CursorValue } from './pagination/Cursor.js'
 export { RowCap } from './repository/RowCap.js'
 export { deepEquals } from './repository/deepEquals.js'
 export type { QueryAmbient } from './repository/QueryAmbient.js'
@@ -57,8 +60,19 @@ export {
     ReadOnlyRepository,
     Repository,
     AbstractReadOnlyRepository,
-    AbstractRepository
+    AbstractRepository,
+    type StreamOptions
 } from './repository/Repository.js'
+export {
+    Measure,
+    type AggregateFunction,
+    type MeasureOptions,
+    type AggregateOrder,
+    type AggregateSpec,
+    type AggregateValue,
+    type AggregateRow,
+    type AggregatingRepository
+} from './repository/Aggregate.js'
 
 // :: Transaction
 export type { TransactionContext } from './transaction/TransactionContext.js'

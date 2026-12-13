@@ -9,19 +9,23 @@
 import {
     ConstraintViolationException,
     InvalidRequestException,
+    Measure,
+    ResultTooLargeException,
     NotFoundException,
     ProjectionList,
     ProjectionValues,
     RowCap,
     TransactionNotAllowedException,
     TransactionRequiredException,
-    TransactionSystemException
+    TransactionSystemException,
+    type Slice
 } from 'wdc-persistence-domain'
 
 import { assert } from './assert.js'
 import {
     type Product,
     ProductCriteria,
+    ProductOrderBy,
     type ProductDetails,
     type Purchase,
     PurchaseCriteria,
@@ -469,6 +473,64 @@ export function storeConformance(factory: StoreFactory): ConformanceCheck[] {
         )
     })
 
+    // :: Cursor
+
+    check('cursor: fetchAfter walks every order step by step, ties and nulls included', async (s) => {
+        const orders = Object.values(ProductOrderBy)
+        for (const orderBy of orders) {
+            const criteria = new ProductCriteria().withOrderBy(orderBy)
+            const expected = (await s.products.fetch(criteria)).map((p) => p.name)
+            for (const step of [1, 2, 5, 6]) {
+                const names: (string | undefined)[] = []
+                let cursor: string | null = null
+                for (let steps = 0; steps < 10; steps++) {
+                    const slice: Slice<Product> = await s.products.fetchAfter(criteria, cursor, step)
+                    names.push(...slice.items.map((p) => p.name))
+                    cursor = slice.next
+                    if (cursor === null) break
+                }
+                assert.equal(names, expected, `${orderBy} by ${step}`)
+                assert.equal(cursor, null, `${orderBy} by ${step}: the last step says so`)
+            }
+        }
+        const described = new ProductCriteria().withOrderBy('DESCRIPTION_A_TO_Z')
+        assert.equal((await s.products.fetch(described)).at(-1)?.name, 'Cocoa', 'no description: last ascending')
+        const backwards = new ProductCriteria().withOrderBy('DESCRIPTION_Z_TO_A')
+        assert.equal((await s.products.fetch(backwards))[0]?.name, 'Cocoa', 'no description: first descending')
+    })
+
+    check('cursor: a row written before the cursor moves no row after it; a foreign cursor is refused', async (s) => {
+        const byName = new ProductCriteria().withOrderBy('NAME_A_TO_Z')
+        const first = await s.products.fetchAfter(byName, null, 2)
+        assert.equal(
+            first.items.map((p) => p.name),
+            ['Cake', 'Cocoa']
+        )
+        await s.products.insert({ name: 'Apple', price: 1 })
+        const second = await s.products.fetchAfter(byName, first.next, 2)
+        assert.equal(
+            second.items.map((p) => p.name),
+            ['Coffee', 'Juice']
+        )
+        const cheapest = new ProductCriteria().withOrderBy('CHEAPEST_FIRST')
+        await assert.rejects(s.products.fetchAfter(cheapest, first.next, 2), InvalidRequestException)
+        await assert.rejects(s.products.fetchAfter(byName, 'not-a-cursor', 2), InvalidRequestException)
+        await assert.rejects(s.products.fetchAfter(byName, null, 0), InvalidRequestException)
+        await assert.rejects(s.products.fetchAfter(byName, null, RowCap.MAX_ROWS + 1), InvalidRequestException)
+    })
+
+    check('cursor: stream reads every row in its order, and refuses past its max before any row', async (s) => {
+        const byPrice = new ProductCriteria().withOrderBy('MOST_EXPENSIVE_FIRST')
+        const names: (string | undefined)[] = []
+        for await (const p of s.products.stream(byPrice, { max: 5, batch: 2 })) names.push(p.name)
+        assert.equal(names, ['Coffee', 'Cake', 'Cocoa', 'Tea', 'Juice'])
+        const read: unknown[] = []
+        await assert.rejects(async () => {
+            for await (const p of s.products.stream(byPrice, { max: 4 })) read.push(p)
+        }, ResultTooLargeException)
+        assert.equal(read, [])
+    })
+
     // :: Aggregates
 
     check('aggregate: totals by product over the criteria, ordered by product; a grand total', async (s, d) => {
@@ -497,6 +559,66 @@ export function storeConformance(factory: StoreFactory): ConformanceCheck[] {
         assert.equal(await s.purchaseItems.grandTotal(new PurchaseItemCriteria()), { items: 6, amount: 22 })
         assert.equal(await s.purchaseItems.grandTotal(none), { items: 0, amount: null })
     })
+
+    check(
+        'aggregate: the domain spec — fields by name, order by a measure, a top-N, a group of every row',
+        async (s, d) => {
+            const items = s.purchaseItems
+            const all = new PurchaseItemCriteria()
+            const byPrice = { price: 'price' }
+            const counts = {
+                items: Measure.count(),
+                amount: Measure.sum('amount'),
+                avg: Measure.avg('amount', { scale: 1 })
+            }
+            assert.equal(await items.aggregate(all, { groupBy: byPrice, measures: counts }), [
+                { price: 3, items: 1, amount: 10, avg: 10 },
+                { price: 4.25, items: 1, amount: 1, avg: 1 },
+                { price: 7, items: 1, amount: 5, avg: 5 },
+                { price: 10.5, items: 3, amount: 6, avg: 2 }
+            ])
+            assert.equal(
+                await items.aggregate(all, {
+                    groupBy: byPrice,
+                    measures: { amount: Measure.sum('amount') },
+                    orderBy: [{ by: 'amount', desc: true }],
+                    limit: 2
+                }),
+                [
+                    { price: 3, amount: 10 },
+                    { price: 10.5, amount: 6 }
+                ]
+            )
+            const alice = new PurchaseItemCriteria()
+            alice.userId().eq(d.users.alice)
+            assert.equal(
+                await items.aggregate(alice, {
+                    measures: {
+                        lines: Measure.count(),
+                        prices: Measure.countDistinct('price'),
+                        cheapest: Measure.min('price'),
+                        dearest: Measure.max('price')
+                    }
+                }),
+                [{ lines: 3, prices: 3, cheapest: 3, dearest: 10.5 }]
+            )
+            const none = new PurchaseItemCriteria()
+            none.amount().gt(100)
+            assert.equal(await items.aggregate(none, { groupBy: byPrice, measures: counts }), [])
+            assert.equal(
+                await items.aggregate(none, { measures: { items: Measure.count(), amount: Measure.sum('amount') } }),
+                [{ items: 0, amount: null }]
+            )
+            await assert.rejects(
+                items.aggregate(all, { measures: { n: Measure.count() }, limit: 0 }),
+                InvalidRequestException
+            )
+            await assert.rejects(
+                items.aggregate(all, { groupBy: { x: 'nothing' }, measures: { n: Measure.count() } }),
+                InvalidRequestException
+            )
+        }
+    )
 
     // :: Owned lists
 
@@ -604,6 +726,27 @@ export function storeConformance(factory: StoreFactory): ConformanceCheck[] {
         assert.equal(await names(s, (c) => c.description().like('%\\_%')), ['Tea'])
         assert.equal(await names(s, (c) => c.description().startingWith('ORANGE')), ['Juice'])
         assert.equal(await names(s, (c) => c.description().containing('CAKE')), ['Cake'])
+    })
+
+    check('operator: matchingWords — each word starts some word, accents and case aside', async (s) => {
+        assert.equal(await names(s, (c) => c.description().matchingWords('choc cake')), ['Cake'])
+        assert.equal(await names(s, (c) => c.description().matchingWords('CAKE chóc')), ['Cake'])
+        assert.equal(await names(s, (c) => c.description().matchingWords('green leaf')), ['Tea'])
+        assert.equal(await names(s, (c) => c.description().matchingWords('ROAST 10')), ['Coffee'])
+        assert.equal(await names(s, (c) => c.description().matchingWords('Ju')), ['Juice'])
+        assert.equal(await names(s, (c) => c.description().matchingWords('oast')), [])
+        assert.equal(await names(s, (c) => c.description().matchingWords('cake xyz')), [])
+        assert.equal(await names(s, (c) => c.description().matchingWords(' -.- ')), [
+            'Cake',
+            'Cocoa',
+            'Coffee',
+            'Juice',
+            'Tea'
+        ])
+        assert.equal(
+            await names(s, (c) => c.description().or().matchingWords('green').description().matchingWords('orange')),
+            ['Juice', 'Tea']
+        )
     })
 
     check('operator: a pattern ending in a lone escape is refused', async (s) => {

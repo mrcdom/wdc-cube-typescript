@@ -138,6 +138,32 @@ is 1.5 to 10 times slower when the page can use an index or the filter matches m
 CTE has to read and keep every matching row before the slice is cut. The scalar subquery is never slower than two
 statements, and is the default.
 
+`fetchAfter(prj, where, { orderBy, after, limit, key, ambient, executor })` is keyset pagination: it answers a
+`Slice` (`{ items, next }`) of the rows after the cursor `after` (none: from the first row), in the order, with the key
+added after it so every row has one place. The cursor carries the last row's values of the order and the key, and a
+signature of the order (its SQL over a fixed alias, with its bound values); a cursor of another order, of another
+mapping or edited is refused with `InvalidRequestException`. A repository answers `ReadOnlyRepository.fetchAfter`
+with it, and the domain's `stream` follows.
+
+The rows past the cursor are branches, each of which an index on the order's columns reads as one range: a run of
+fields in one direction is one row comparison, and the nulls the order puts after the values are branches of their
+own. With more than one branch, each is a select of its own, cut at the limit, and their union is ordered and cut
+again:
+
+```sql
+SELECT <projection>, (k._o1)::text AS _c1, (k._o2)::text AS _c2
+FROM (SELECT _k1, _o1, _o2 FROM ((SELECT id AS _k1, name AS _o1, id AS _o2 FROM product p WHERE ("name", "id") > ($1, $2)
+                      ORDER BY _o1, _o2 LIMIT 21)
+                     UNION ALL (SELECT … WHERE "name" IS NULL ORDER BY _o1, _o2 LIMIT 21)) u
+      ORDER BY _o1, _o2 LIMIT 21) k JOIN product p1 ON p1.id = k._k1 ORDER BY k._o1, k._o2
+```
+
+PostgreSQL drops the branch of the nulls of a `NOT NULL` column. One row more than the limit tells whether any is
+left. Measured on PostgreSQL 19, walking 300 000 rows of a 500 000-row table in steps of 1000 with an index on
+`(name, id)`: a step costs 1 to 2 ms at any depth, by the key or by a nullable `name` (4 to 10 s for the walk with a
+single `OR` of the branches, which reads the index from its start; 1 s with the union). An order no index answers reads the
+table at each step either way.
+
 Each row is parsed with the native `JSON.parse` unless the projection holds a decimal (`addDec`, a value list or a
 measure of decimals): then with `parseJsonText`, which keeps each number's exact text and is two to three times
 slower. Readers accept both forms (`JsonText` now includes `number`).
@@ -257,6 +283,26 @@ qb.addValueListField('recipientIds', { table: EN_CAMPAIGN_RECIPIENT, value: (r) 
 `kind` is any `JsonValueKinds` name: `'i64'`, `'i32'`, `'f64'`, `'dec'`, `'str'`, `'bit'`, `'odt'`, `'ldt'`, `'date'`,
 `'bin'`, `'json'`. `orderBy` gives a column (ascending) or sort fields.
 
+## Word search
+
+`criteria.name().matchingWords('farm sao')` (see `wdc-persistence-domain`) becomes
+`wdc_words(col) @@ wdc_words_query($1)`: a `tsvector` of the folded words of the column, against a prefix `tsquery` of
+the folded words asked for. The two functions, and the `unaccent` extension they use, come from `wordsDdl()`;
+`wordsIndex(name, table, column)` gives the GIN index that answers the condition, in custom and generic plans alike.
+
+```ts
+await db.exec(wordsDdl()) // CREATE EXTENSION IF NOT EXISTS unaccent …; CREATE OR REPLACE FUNCTION wdc_words …
+await db.exec(wordsIndex('IX_PRODUCT_NAME_WORDS', 'EN_PRODUCT', 'NAME'))
+```
+
+The functions are created in the first schema of the `search_path`; `wordsDdl({ unaccentSchema })` says where
+`unaccent` lives (default `public`). Inside them every name is schema-qualified, since an index build runs with a
+restricted `search_path`. On PGlite, load the extension: `new PGlite({ extensions: { unaccent } })`, from
+`@electric-sql/pglite/contrib/unaccent`.
+
+Measured on PostgreSQL 19 over 1 000 000 rows, the `tsvector` index counts a short prefix ("sa") in 18 ms where a
+trigram index takes 514 ms, and takes 12 MB against 41 MB.
+
 ## Aggregates
 
 `JsonQuery.aggregate(spec, options)` groups the rows of a mapping and computes measures:
@@ -267,7 +313,14 @@ qb.addValueListField('recipientIds', { table: EN_CAMPAIGN_RECIPIENT, value: (r) 
   name or an expression. `sum` of a decimal field (or `kind: 'dec'`) keeps the exact text, `avg` is a number,
   `min`/`max` read as the field (a date stays a `Date`); `scale` rounds a `sum`/`avg` (`round(…, scale)`).
 - `where` (the repository's translation of its criteria), `projection` (its filtered relations restrict the rows),
-  `having` (over the expressions of the keys and measures), `orderBy` (by the keys ascending by default).
+  `having` (over the expressions of the keys and measures), `orderBy` (by the keys ascending by default), `limit` (the
+  first groups only: a top-N).
+
+The spec extends the domain's `AggregateSpec`, and `Measure` the domain's `Measure` (with `kind` and expressions): a
+repository that implements `AggregatingRepository` passes the domain's spec on with its conditions —
+`QUERY.aggregate({ ...spec, where: (t, q) => q.where(conditions(t, criteria)) })`. A name that is not a scalar field,
+a name declared twice, an order by an unknown name or a `limit` that is not a positive integer is refused with
+`InvalidRequestException`.
 
 ```ts
 const rows = await SALES.aggregate(
@@ -331,6 +384,8 @@ What the repositories guarantee, checked end to end by the conformance suite (se
   over a decimal (`addDec`, or `kind: 'dec'`) is exact text; `scale` rounds a `sum`/`avg`. With group keys, one result
   per group (a null key is a group of its own), none over no row; without, one result even over no row. Ordered by the
   group keys ascending (nulls last) unless `orderBy` says otherwise (descending: nulls first).
+- `matchingWords` matches when every word asked for starts some word of the column, accents and case aside; words are
+  runs of letters and digits, so `S.A.` is the words `s` and `a`. A text with no word adds no condition.
 - `diffChildren` updates the changed positions, inserts the new ones, deletes those past the new length; a column the
   new row does not write keeps its value.
 
@@ -423,6 +478,13 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: the `WORDS` operator (`matchingWords`), as `Field.matchesWords`, with `wordsDdl` and `wordsIndex` for the
+functions and the GIN index it uses.
+
+Added: `JsonQuery.fetchAfter` (keyset pagination, `CursorOptions`). Changed: the aggregate spec builds on the domain's
+(`AggregateFunction`, `AggregateOrder`, `AggregateRow` and `AggregateValue` are the domain's, re-exported; `Measure`
+and `MeasureOptions` extend the domain's), gains `limit`, and its errors are `InvalidRequestException`.
 
 Added: fetch options (`orderBy`, `offset`/`limit` cut over the key, composite keys, `key`, `ambient`, `executor`), the
 ambient values (`QueryContext.ambient`, typed by the `QueryAmbient` of `wdc-persistence-domain`, re-exported here), the

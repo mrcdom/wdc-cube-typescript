@@ -6,12 +6,28 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
+import { InvalidRequestException, ResultTooLargeException } from '../exception/BusinessException.js'
+import { Cursor, type Slice } from '../pagination/Cursor.js'
 import { Page, type Counted } from '../pagination/Page.js'
 import { deepEquals } from './deepEquals.js'
 import { RowCap } from './RowCap.js'
 
 /** Largest offset a query takes — the Java `int` range the contract was written for. */
 const MAX_OFFSET = 2147483647
+
+/** The signature of the cursors of the default `fetchAfter`, which carry an offset. */
+const OFFSET_CURSOR = 'offset'
+
+/** How many rows a step of `stream` asks for by default. */
+const STREAM_BATCH = 500
+
+/** How to read every row of a criteria: {@link ReadOnlyRepository.stream}. */
+export interface StreamOptions {
+    /** The most rows the reading may bring. More than these match: `ResultTooLargeException`, before any row. */
+    readonly max: number
+    /** How many rows each step asks for (1 to `RowCap.MAX_ROWS`); 500 by default. */
+    readonly batch?: number
+}
 
 /**
  * Contract of a repository that only reads: count, fetch, fetch a page and fetch by key.
@@ -49,6 +65,25 @@ export interface ReadOnlyRepository<E, C, K> {
      * say — beyond any table this holds — is empty, with the real total, instead of wrapping round to another page.
      */
     fetchPage(criteria: C, page: number, pageSize: number): Promise<Page<E>>
+
+    /**
+     * The `limit` rows (1 to {@link RowCap.MAX_ROWS}) that come after `cursor` in the criteria's order, and the cursor
+     * of the next ones; `null` starts at the first row. Pass back the `next` of the answer, with the same criteria, to
+     * continue; with `next` `null`, no row is left.
+     *
+     * The default carries an offset: a row inserted or deleted before the cursor moves the rows after it. A backend
+     * that can (SQL, Elasticsearch) carries the values of the last row instead — the next step starts after that row
+     * whatever changed before it, and costs the same at any depth.
+     *
+     * @throws InvalidRequestException if the cursor is not one this repository wrote for this order
+     */
+    fetchAfter(criteria: C, cursor: string | null, limit: number): Promise<Slice<E>>
+
+    /**
+     * Every row of the criteria, in its order, a step of `fetchAfter` at a time — for an export. `max` is required:
+     * when more rows match, it throws `ResultTooLargeException` before the first row, instead of cutting the reading.
+     */
+    stream(criteria: C, options: StreamOptions): AsyncIterable<E>
 
     /**
      * Fetches by key — typically by building the `XxxCriteria` with equality on the key and delegating to `fetch`.
@@ -124,8 +159,67 @@ export const ReadOnlyRepository = {
             ? await repository.fetchAndCount(criteria, offset, pageSize)
             : await ReadOnlyRepository.fetchAndCount(repository, criteria, offset, pageSize)
         return Page.of(items, page, pageSize, totalItems)
+    },
+
+    /** The default `fetchAfter`: a cursor that carries the offset of the next row (see the interface). */
+    async fetchAfter<E, C>(
+        repository: Pick<ReadOnlyRepository<E, C, unknown>, 'fetch'>,
+        criteria: C,
+        cursor: string | null,
+        limit: number
+    ): Promise<Slice<E>> {
+        checkStep(limit)
+        const offset = cursor === null ? 0 : offsetOf(cursor)
+        const items = await repository.fetch(criteria, offset, limit)
+        const next = items.length < limit ? null : Cursor.encode(OFFSET_CURSOR, [offset + items.length])
+        return { items, next }
+    },
+
+    /** The default `stream`: `count` against `max`, then `fetchAfter` step by step (see the interface). */
+    async *stream<E, C>(
+        repository: Pick<ReadOnlyRepository<E, C, unknown>, 'count' | 'fetchAfter'>,
+        criteria: C,
+        options: StreamOptions
+    ): AsyncGenerator<E, void, undefined> {
+        const { max } = options
+        const batch = options.batch ?? STREAM_BATCH
+        if (!Number.isInteger(max) || max < 1) {
+            throw new InvalidRequestException(`'max' must be a positive integer, not ${String(max)}`)
+        }
+        checkStep(batch)
+        const total = await repository.count(criteria)
+        if (total > max) {
+            throw new ResultTooLargeException(`${total} rows match, more than the ${max} the reading may bring`)
+        }
+        let cursor: string | null = null
+        let read = 0
+        do {
+            const slice: Slice<E> = await repository.fetchAfter(criteria, cursor, Math.min(batch, max - read + 1))
+            for (const item of slice.items) {
+                // rows written since the count: still no cut in silence
+                if (++read > max) {
+                    throw new ResultTooLargeException(`more than the ${max} rows the reading may bring`)
+                }
+                yield item
+            }
+            cursor = slice.next
+        } while (cursor !== null)
     }
 } as const
+
+function checkStep(limit: number): void {
+    if (!Number.isInteger(limit) || limit < 1 || limit > RowCap.MAX_ROWS) {
+        throw new InvalidRequestException(`a step of a cursor takes 1 to ${RowCap.MAX_ROWS} rows, not ${String(limit)}`)
+    }
+}
+
+function offsetOf(cursor: string): number {
+    const [offset] = Cursor.decode(cursor, OFFSET_CURSOR, 1)
+    if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > MAX_OFFSET) {
+        throw new InvalidRequestException('the cursor is not one this backend wrote')
+    }
+    return offset
+}
 
 /** The defaults and helpers of {@link Repository}. */
 export const Repository = {
@@ -154,8 +248,9 @@ export const Repository = {
 } as const
 
 /**
- * Base of a read-only repository: implements {@link ReadOnlyRepository.fetchAndCount} over `count` and `fetch`, and
- * {@link ReadOnlyRepository.fetchPage} over `fetchAndCount` — overriding the first is enough for both.
+ * Base of a read-only repository: implements {@link ReadOnlyRepository.fetchAndCount} over `count` and `fetch`,
+ * {@link ReadOnlyRepository.fetchPage} over `fetchAndCount` — overriding the first is enough for both — and
+ * {@link ReadOnlyRepository.fetchAfter} over `fetch`, with {@link ReadOnlyRepository.stream} over it.
  */
 export abstract class AbstractReadOnlyRepository<E, C, K> implements ReadOnlyRepository<E, C, K> {
     abstract count(criteria: C): Promise<number>
@@ -168,6 +263,14 @@ export abstract class AbstractReadOnlyRepository<E, C, K> implements ReadOnlyRep
 
     fetchPage(criteria: C, page: number, pageSize: number): Promise<Page<E>> {
         return ReadOnlyRepository.fetchPage(this, criteria, page, pageSize)
+    }
+
+    fetchAfter(criteria: C, cursor: string | null, limit: number): Promise<Slice<E>> {
+        return ReadOnlyRepository.fetchAfter(this, criteria, cursor, limit)
+    }
+
+    stream(criteria: C, options: StreamOptions): AsyncIterable<E> {
+        return ReadOnlyRepository.stream(this, criteria, options)
     }
 
     abstract fetchById(id: K, projection?: E | null): Promise<E | null>

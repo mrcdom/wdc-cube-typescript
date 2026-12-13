@@ -11,7 +11,7 @@ import type { Select, SqlExecutor } from '../sql/Statement.js'
 import type { Table } from '../sql/Table.js'
 import type { AggregateRow, AggregateSpec } from './JsonAggregate.js'
 import type { JsonText } from './JsonText.js'
-import type { Counted, QueryAmbient } from 'wdc-persistence-domain'
+import type { Counted, QueryAmbient, Slice } from 'wdc-persistence-domain'
 
 import type { QueryContext } from './QueryContext.js'
 
@@ -50,6 +50,18 @@ export interface FetchOptions<T> extends QueryOptions {
      * The columns that identify a row, for the slice: the table's primary key by default (composite included). With
      * neither, the slice is cut in a derived table of the whole rows.
      */
+    readonly key?: (table: T) => Field<unknown> | readonly Field<unknown>[]
+}
+
+/** The options of a step of a cursor: {@link JsonQuery.fetchAfter}. */
+export interface CursorOptions<T> extends QueryOptions {
+    /** The order of the rows; the key is added after it, so every row has one place. */
+    readonly orderBy?: OrderFunction<T>
+    /** How many rows the step brings: 1 to `RowCap.MAX_ROWS`. */
+    readonly limit: number
+    /** The cursor a step answered as `next`; none: from the first row. */
+    readonly after?: string | null
+    /** The columns that identify a row: the table's primary key by default (composite included). */
     readonly key?: (table: T) => Field<unknown> | readonly Field<unknown>[]
 }
 
@@ -192,6 +204,21 @@ export interface JsonQuery<B, T extends Table> {
         whereClause: WhereClause<T>,
         options?: FetchOptions<T>
     ): Promise<Counted<B>>
+
+    /**
+     * The rows after a cursor, in an order, and the cursor of the next ones — keyset pagination. The cursor carries the
+     * values of the last row (the order's and the key's), and the next step asks for the rows past them:
+     *
+     * ```sql
+     * … WHERE <conditions> AND ("name" > $1 OR "name" IS NULL OR ("name" = $1 AND "id" > $2))
+     *   ORDER BY "name" ASC, "id" ASC LIMIT <limit + 1>
+     * ```
+     *
+     * A row inserted or deleted before the cursor moves no row after it, and a deep step costs what the first does.
+     * One more row than the limit tells whether any is left. A cursor of another order (or another mapping, or edited)
+     * is refused with `InvalidRequestException`.
+     */
+    fetchAfter(prjBean: B | null | undefined, whereClause: WhereClause<T>, options: CursorOptions<T>): Promise<Slice<B>>
 
     /** Counts records. */
     fetchCount(whereClause: WhereClause<T>, options?: CountOptions<B>): Promise<number>

@@ -8,6 +8,7 @@
 
 import { InvalidRequestException } from '../exception/BusinessException.js'
 import { Operator } from './Operator.js'
+import { Words } from './Words.js'
 
 /** A comparison request: the operator and the values that go with it. */
 export class Predicate<T> {
@@ -203,8 +204,11 @@ export class Criterion<C, T> {
         if (!Operator.comparesWithNull(operator) && list.includes(null)) {
             throw new InvalidRequestException(`criterion '${this.#name}': ${operator} doesn't accept a null value`)
         }
-        if ((operator === 'LIKE' || operator === 'ILIKE') && !this.acceptsPattern()) {
+        if ((operator === 'LIKE' || operator === 'ILIKE' || operator === 'WORDS') && !this.acceptsPattern()) {
             throw new InvalidRequestException(`criterion '${this.#name}': ${operator} only applies to text`)
+        }
+        if (operator === 'WORDS' && (typeof list[0] !== 'string' || Words.split(list[0]).length === 0)) {
+            throw new InvalidRequestException(`criterion '${this.#name}': WORDS needs a text with a word in it`)
         }
         this.#predicates.push(new Predicate<T>(operator, list))
     }
@@ -344,6 +348,20 @@ export class TextCriterion<C> extends ComparableCriterion<C, string> {
      */
     startingWith(prefix: string | null | undefined): C {
         return empty(prefix) ? this.owner() : this.ilike(TextCriterion.escape(prefix) + '%')
+    }
+
+    /**
+     * Each word of the text starts some word of the field, accents and case aside: `matchingWords('farm sao')` matches
+     * `Farmácia São José`. It is the search a person types into a box — the words in any order, each one cut short.
+     *
+     * A word is a run of letters and digits ({@link Words}), so `'s.a.'` asks for `s` and `a`, and a text with no word
+     * in it (null, empty, only punctuation) adds no request.
+     *
+     * Unlike {@link TextCriterion.containing}, it does not scan the text: each backend answers it from an index of the
+     * words (in PostgreSQL, the words DDL of `wdc-persistence-sql`), which is what keeps it fast on large tables.
+     */
+    matchingWords(text: string | null | undefined): C {
+        return Words.split(text).length === 0 ? this.owner() : this.add('WORDS', text as string)
     }
 
     /** The text as a literal inside a pattern: `%`, `_` and {@link TextCriterion.ESCAPE} itself get the escape in front. */

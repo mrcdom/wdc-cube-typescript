@@ -275,6 +275,18 @@ export abstract class Field<T = unknown> implements SqlNode {
         return this.#like('ILIKE', pattern, escape)
     }
 
+    /**
+     * `wdc_words(this) @@ wdc_words_query(text)`: each word of the text starts some word of this column, accents and
+     * case aside (`Words` of `wdc-persistence-domain`). The two functions come from `wordsDdl`, and an index on
+     * `wdc_words(column)` answers it (`wordsIndex`); both are resolved through the session's `search_path`.
+     */
+    matchesWords(text: FieldOrValue<string>): Condition {
+        const t = arg(text)
+        return new TemplateCondition({
+            render: (ctx) => `wdc_words(${this.render(ctx)}) @@ wdc_words_query(${t.render(ctx)})`
+        })
+    }
+
     #like(operator: string, pattern: FieldOrValue<string>, escape: string | undefined): Condition {
         const p = arg(pattern)
         const esc = escape === undefined ? '' : ` ESCAPE ${quoteText(escape)}`

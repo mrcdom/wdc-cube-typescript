@@ -15,6 +15,7 @@ import {
     ProjectionValues,
     Repository,
     RowCap,
+    type AggregateSpec,
     type Criteria,
     type TransactionService
 } from 'wdc-persistence-domain'
@@ -43,6 +44,7 @@ import type { JsonQuery } from '../json/JsonQuery.js'
 import { JsonQueryBuilder } from '../json/JsonQueryBuilder.js'
 import { toUtcLdt } from '../json/JsonText.js'
 import { diffChildren } from '../sql/diffChildren.js'
+import { wordsDdl, wordsIndex } from '../sql/Words.js'
 import { exists, noCondition, sql, subquery, val, type Condition, type Field, type SortField } from '../sql/Field.js'
 import { deleteFrom, insertInto, nextval, select, selectOne, update, type SqlExecutor } from '../sql/Statement.js'
 import {
@@ -116,6 +118,8 @@ CREATE TABLE "EN_PURCHASEITEM" (
 CREATE SEQUENCE "SQ_PURCHASEITEM" START WITH 1 INCREMENT BY 1;
 CREATE INDEX "IX_PURCHASEITEM_PURCHASE" ON "EN_PURCHASEITEM" ("PURCHASEID");
 CREATE INDEX "IX_PURCHASEITEM_PRODUCT" ON "EN_PURCHASEITEM" ("PRODUCTID");
+${wordsDdl()}
+${wordsIndex('IX_PRODUCT_DESCRIPTION_WORDS', 'EN_PRODUCT', 'DESCRIPTION')}
 `
 
 /** Empties the store tables and restarts their sequences: each conformance check starts from an empty store. */
@@ -203,6 +207,10 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
                 return [t.PRICE.asc(), t.ID.asc()]
             case 'MOST_EXPENSIVE_FIRST':
                 return [t.PRICE.desc(), t.ID.asc()]
+            case 'DESCRIPTION_A_TO_Z':
+                return [t.DESCRIPTION.asc()]
+            case 'DESCRIPTION_Z_TO_A':
+                return [t.DESCRIPTION.desc()]
             default:
                 return [t.ID.asc()]
         }
@@ -469,6 +477,14 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
             )
             return { items: RowCap.fetched(limit, [...items]), totalItems }
         }
+        fetchAfter(criteria: ProductCriteria, cursor: string | null, limit: number) {
+            const prj = projectionFrom(criteria?.projection, () => this.newProjection())
+            return PRODUCT.fetchAfter(prj, (t, q) => q.where(productConditions(t, criteria)), {
+                orderBy: (t) => productOrdering(t, criteria),
+                after: cursor,
+                limit
+            })
+        }
         async insert(product: Product) {
             const price = decimal(product.price)
             product.id ??= await nextval(executor, SQ_PRODUCT)
@@ -695,6 +711,12 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
                 where: (t, q) => q.where(itemConditions(t, criteria))
             })
             return total as unknown as ItemsTotal
+        }
+        aggregate<G extends string = never, M extends string = never>(
+            criteria: PurchaseItemCriteria,
+            spec: AggregateSpec<G, M>
+        ) {
+            return ITEM.aggregate({ ...spec, where: (t, q) => q.where(itemConditions(t, criteria)) })
         }
         async update(newBean: PurchaseItem, oldBean?: PurchaseItem | null, projection?: PurchaseItem | null) {
             const id = requireKey(newBean?.id, 'update of PurchaseItem')

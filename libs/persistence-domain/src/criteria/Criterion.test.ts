@@ -56,7 +56,7 @@ describe('Operator', () => {
         expect(Operator.parse('ge')).toBeNull()
         expect(Operator.parse('toString')).toBeNull()
         expect(Operator.parse(1)).toBeNull()
-        expect(Operator.values()).toHaveLength(12)
+        expect(Operator.values()).toHaveLength(13)
     })
 })
 

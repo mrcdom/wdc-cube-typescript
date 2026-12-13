@@ -10,6 +10,7 @@ import {
     InvalidRequestException,
     Operator,
     TextCriterion,
+    Words,
     type Criterion,
     type Predicate
 } from 'wdc-persistence-domain'
@@ -50,6 +51,16 @@ function pattern(op: Operator, value: unknown): string {
 }
 
 /** A value compared by order: nothing is not before or after anything — refused (400) rather than matching no row. */
+function words(value: unknown): string {
+    if (typeof value !== 'string') {
+        throw new InvalidRequestException('criterion: WORDS only applies to text')
+    }
+    if (Words.split(value).length === 0) {
+        throw new InvalidRequestException('criterion: WORDS needs a text with a word in it')
+    }
+    return value
+}
+
 function compared<B>(op: Operator, value: B | null | undefined): B {
     if (value == null) {
         throw new InvalidRequestException(`criterion: ${op} needs a value`)
@@ -112,6 +123,9 @@ function condition<A, B>(
             return column.like(pattern(op, first), TextCriterion.ESCAPE)
         case 'ILIKE':
             return column.likeIgnoreCase(pattern(op, first), TextCriterion.ESCAPE)
+        // the words are cut and folded in the database, by the same functions that build the index (wordsDdl)
+        case 'WORDS':
+            return (column as unknown as Field<string>).matchesWords(words(first))
         case 'BETWEEN':
             return column.between(compared(op, first), compared(op, values[1]))
         case 'IN':

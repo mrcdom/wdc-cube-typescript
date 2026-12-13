@@ -6,40 +6,44 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
+import {
+    InvalidRequestException,
+    type AggregateOrder,
+    type Measure as DomainMeasure,
+    type MeasureOptions as DomainMeasureOptions
+} from 'wdc-persistence-domain'
 import { inline, sql, type Condition, type Field } from '../sql/Field.js'
 import type { WhereClause } from './JsonQuery.js'
 import type { QueryContext } from './QueryContext.js'
 import { JsonValueKinds, type JsonValueKind, type JsonValueKindName } from './JsonValueKind.js'
 
-/** The aggregate functions of a {@link Measure} — the same as the memory ones. */
-export type AggregateFunction = 'count' | 'countDistinct' | 'sum' | 'avg' | 'min' | 'max'
+export type { AggregateFunction, AggregateOrder, AggregateRow, AggregateValue } from 'wdc-persistence-domain'
 
 /** An expression of the mapping's table, for a group key or a measure over something that is not a field. */
 export type MeasureExpression<T> = (table: T, ctx: QueryContext) => Field<unknown>
 
-/** How a measure answers. */
-export interface MeasureOptions {
+/** How a measure answers: the domain's options (`scale`, `round(…, scale)`) and the kind it reads as. */
+export interface MeasureOptions extends DomainMeasureOptions {
     /** The kind the value reads as (`'dec'`: the exact text); a field's own kind by default, a number otherwise. */
     readonly kind?: JsonValueKindName
-    /** Rounds a `sum`/`avg` to this many decimal places (`round(…, scale)`). */
-    readonly scale?: number
 }
 
 /**
- * One value computed per group of an aggregate: a function over a field of the mapping (by its name, as declared in the
- * builder: `'price'`) or over an expression of its table.
+ * The domain's {@link DomainMeasure | Measure} over a field of the mapping (by its name, as declared in the builder:
+ * `'price'`) or over an expression of its table, and the kind its value reads as. A measure built by the domain's
+ * `Measure` is one of these.
  */
-export interface Measure<T> {
-    readonly fn: AggregateFunction
-    /** The field (by name) or the expression; absent for `count()`. */
-    readonly over?: string | { bivariance(table: T, ctx: QueryContext): Field<unknown> }['bivariance']
+export interface Measure<T> extends DomainMeasure<
+    string | { bivariance(table: T, ctx: QueryContext): Field<unknown> }['bivariance']
+> {
     /** The kind the value reads as. */
     readonly kind?: JsonValueKindName
-    /** The decimal places a `sum`/`avg` is rounded to. */
-    readonly scale?: number
 }
 
-/** The measures of an aggregate — the same names, arguments and answers as the memory `Measure`. */
+/**
+ * The measures of an aggregate: the domain's `Measure`, over an expression of the table as well, and with the kind the
+ * value reads as.
+ */
 export const Measure = {
     /** `count(*)`: the rows of the group. */
     count<T = never>(): Measure<T> {
@@ -74,15 +78,10 @@ export const Measure = {
 export type GroupKey<T> =
     string | MeasureExpression<T> | { readonly over: string | MeasureExpression<T>; readonly kind?: JsonValueKindName }
 
-/** One key of the order of an aggregate: a group key or a measure, by name. */
-export interface AggregateOrder<N extends string = string> {
-    readonly by: N
-    readonly desc?: boolean
-}
-
 /**
  * What to aggregate over a mapping (`JsonQuery.aggregate`): the rows its conditions select, grouped by keys, with one
- * value per measure — the shape of the memory `MemoryAggregateSpec`.
+ * value per measure. The domain's `AggregateSpec` is one of these (a repository passes it on, with its `where`); this
+ * one also takes expressions, the conditions, a projection and `HAVING`.
  *
  * @typeParam B the mapping's bean
  * @typeParam T the mapping's table
@@ -102,13 +101,9 @@ export interface AggregateSpec<B, T, G extends string, M extends string> {
     readonly having?: (values: { readonly [K in NoInfer<G | M>]: Field<unknown> }) => Condition | null | undefined
     /** The order of the results; by default, by the group keys in their order, ascending (nulls last). */
     readonly orderBy?: readonly AggregateOrder<NoInfer<G | M>>[]
+    /** The first groups only, in that order (`LIMIT`); none: every group. */
+    readonly limit?: number
 }
-
-/** A value of an aggregate. */
-export type AggregateValue = number | string | boolean | Date | Uint8Array | null
-
-/** One result of an aggregate: the group keys and the measures, by name — the same shape as in memory. */
-export type AggregateRow<K extends string> = { readonly [P in K]: AggregateValue }
 
 /** @internal The SQL of a measure and how its value reads, given the field's own expression and kind. */
 export function measureSql(
@@ -117,7 +112,8 @@ export function measureSql(
     fieldKind: JsonValueKind<unknown> | undefined
 ): { expr: Field<unknown>; kind: JsonValueKind<unknown> } {
     const need = (): Field<unknown> => {
-        if (field === undefined) throw new Error(`aggregate: ${measure.fn} needs a field or an expression`)
+        if (field === undefined)
+            throw new InvalidRequestException(`aggregate: ${measure.fn} needs a field or an expression`)
         return field
     }
     const own = measure.kind === undefined ? fieldKind : JsonValueKinds[measure.kind]

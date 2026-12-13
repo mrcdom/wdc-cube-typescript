@@ -1,18 +1,18 @@
 import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, it } from 'vitest'
-import { storeConformance } from 'wdc-persistence-memory/conformance'
 import { TransactionAwareConnectionProvider, TransactionServiceImpl } from 'wdc-persistence-node'
 import { PgConnectionPool } from 'wdc-persistence-node/pg'
 import { PgliteTransactionService } from 'wdc-persistence-pglite'
 
 import { DataGuard } from '../sql/DataGuard.js'
 import type { SqlExecutor } from '../sql/Statement.js'
+import { storeConformance } from './conformance/index.js'
 import { CONFORMANCE_DDL, CONFORMANCE_RESET, createSqlStore } from './conformanceStore.js'
 import { PglitePool } from './PglitePool.js'
 
-// The store conformance suite of wdc-persistence-memory, run over SQL with the transactions of
-// wdc-persistence-node: the repositories get their connection from the TransactionAwareConnectionProvider.
+// The store conformance suite (./conformance), run over SQL with the transactions of wdc-persistence-node: the
+// repositories get their connection from the TransactionAwareConnectionProvider.
 
 function storeOver(pool: PglitePool | PgConnectionPool) {
     const transactions = new TransactionServiceImpl(pool)

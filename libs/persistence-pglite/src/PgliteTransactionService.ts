@@ -47,8 +47,8 @@ export const PARTICIPANT_FAILED = 'The transaction was rolled back: a call insid
 
 /** Message of the `TransactionSystemException` for work that would need a second session. */
 export const SINGLE_SESSION =
-    'PGlite is a single session, and a suspended transaction holds it: a new transaction or a statement cannot run ' +
-    'until that one ends.'
+    'PGlite is a single session, and an open transaction holds it: a second transaction, or a statement outside ' +
+    'that one, cannot run until it ends.'
 
 /** A physical transaction: its state and its after-commit tasks. The session holds the rest. */
 class PhysicalTransaction {
@@ -89,8 +89,8 @@ interface Frame {
  *   same exception — on the session it would join the suspended transaction.
  *
  * **How the current transaction is tracked.** Browsers have no `AsyncLocalStorage`, so nothing ties a transaction to
- * an asynchronous flow. The service keeps **one** flow, as `MemoryTransactionService` does: a stack of frames whose
- * top is the current transaction, and a queue so that flows never interleave:
+ * an asynchronous flow. The service keeps **one** flow instead: a stack of frames whose top is the current
+ * transaction, and a queue so that flows never interleave:
  *
  * - a call — a propagation, or a statement of the {@link executor} — made with no flow running takes the queue and
  *   holds it until it ends (after its after-commit tasks): **one flow at a time**;

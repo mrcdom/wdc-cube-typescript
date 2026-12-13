@@ -127,9 +127,9 @@ function products(build: (c: ProductCriteria) => unknown): ProductCriteria {
 }
 
 /**
- * The conformance suite of a store backend: named, framework-agnostic async checks that a backend (memory, SQL) must
- * pass to answer the repositories' contract alike. Each check gets a fresh store from `factory`, seeds it
- * ({@link seedStore}) and asserts with a tiny assert — so it runs under any test runner:
+ * The conformance suite of the store: named async checks of the repositories' contract, run end to end on a store
+ * built by `factory` — SQL over PGlite or PostgreSQL, with one transaction service or another. Each check gets a
+ * fresh store, seeds it ({@link seedStore}) and asserts with a tiny assert — so it runs under any test runner:
  *
  * ```ts
  * for (const check of storeConformance(() => createStore())) it(check.name, () => check.run())

@@ -21,7 +21,7 @@ export type MeasureExpression<T> = (table: T, ctx: QueryContext) => Field<unknow
 export interface MeasureOptions {
     /** The kind the value reads as (`'dec'`: the exact text); a field's own kind by default, a number otherwise. */
     readonly kind?: JsonValueKindName
-    /** Rounds a `sum`/`avg` to this many decimal places (`round(…, scale)`), as the memory backend does. */
+    /** Rounds a `sum`/`avg` to this many decimal places (`round(…, scale)`). */
     readonly scale?: number
 }
 

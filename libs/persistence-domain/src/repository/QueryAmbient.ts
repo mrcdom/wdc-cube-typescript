@@ -8,12 +8,10 @@
 
 /**
  * The ambient values of a query: what a static mapping needs to build its expressions and that changes from one
- * request to the next — the language of a translatable column, the reference day of a derived field, the tenant, the
- * request's database (in memory)…
+ * request to the next — the language of a translatable column, the reference day of a derived field, the tenant…
  *
- * Empty here; an application declares its own **once**, by augmenting this interface, and both backends see it: the
- * SQL `JsonQueryBuilder` and the memory `MemoryQueryBuilder` take the values with each query (`{ ambient }`) and give
- * them to the mapping's callbacks as `ctx.ambient`.
+ * Empty here; an application declares its own **once**, by augmenting this interface: the SQL `JsonQueryBuilder` takes
+ * the values with each query (`{ ambient }`) and gives them to the mapping's callbacks as `ctx.ambient`.
  *
  * ```ts
  * declare module 'wdc-persistence-domain' {

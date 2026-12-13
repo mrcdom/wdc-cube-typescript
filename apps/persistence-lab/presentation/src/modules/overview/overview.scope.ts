@@ -1,11 +1,10 @@
 import { Observable, observe, Scope } from 'wdc-cube'
 
-/** One table of the lab: how many rows each backend holds, and what it is there to show. */
+/** One table of the lab: how many rows it holds, and what it is there to show. */
 @Observable
 export class TableRowScope extends Scope {
     @observe() name = ''
-    @observe() sql = 0
-    @observe() memory = 0
+    @observe() rows = 0
     @observe() purpose = ''
 }
 

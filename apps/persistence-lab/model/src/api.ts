@@ -2,8 +2,8 @@
  * The contract between the lab's pages and its back end, which the page runs in a Web Worker.
  *
  * One operation runs everything: `run` with a chapter, a scenario and its parameters. The back end runs the scenario
- * on each backend asked for and answers what each one did — the result, the SQL statements it sent, the events of
- * its transactions — and whether the two answered the same. Requests and answers cross to the worker as JSON text.
+ * on PGlite and answers what it did — the result, the SQL statements it sent, the steps it narrated. Requests and
+ * answers cross to the worker as JSON text.
  */
 
 /** What the page asks the back end. */
@@ -20,14 +20,6 @@ export interface LabCall {
 export type LabReply =
     | { readonly id: number; readonly ok: true; readonly body: string }
     | { readonly id: number; readonly ok: false; readonly message: string }
-
-/** Where a scenario runs. */
-export const Backend = {
-    SQL: 'sql',
-    MEMORY: 'memory'
-} as const
-export type Backend = (typeof Backend)[keyof typeof Backend]
-export const BACKENDS = Object.values(Backend)
 
 /** One statement the database received, in the order it was sent. */
 export interface StatementRecord {
@@ -48,43 +40,35 @@ export interface RunError {
     message: string
 }
 
-/** What one backend did with one scenario. */
-export interface BackendRun {
-    backend: Backend
+/** What one run of a scenario did. */
+export interface ScenarioRun {
     ok: boolean
     /** The scenario's answer, made JSON-safe by {@link toJsonSafe}. */
     result?: unknown
     error?: RunError
-    /** SQL only: the statements, with their parameters. */
+    /** The statements, with their parameters, in order. */
     statements: StatementRecord[]
-    /** What the scenario narrated: the steps of a transaction, the rows a memory commit changed. */
+    /** What the scenario narrated: the steps of a transaction, what it caught. */
     events: string[]
     ms: number
-    /** Set when the scenario cannot run here, and why (PGlite, one session, cannot `requiresNew` inside a transaction). */
-    skipped?: string
 }
 
 export interface RunRequest {
     chapter: string
     scenario: string
     params?: Record<string, unknown>
-    /** Default: both. */
-    backends?: Backend[]
 }
 
 export interface RunResponse {
     chapter: string
     scenario: string
-    runs: BackendRun[]
-    /** Whether the backends that ran answered the same result (or failed with the same error class). */
-    parity: 'same' | 'different' | 'single'
+    run: ScenarioRun
 }
 
-/** A table of the lab, as the overview counts it on each backend. */
+/** A table of the lab, as the overview counts it. */
 export interface TableInfo {
     name: string
-    sql: number
-    memory: number
+    rows: number
 }
 
 export interface DatabaseInfo {
@@ -155,7 +139,7 @@ function base64Of(bytes: Uint8Array): string {
 /**
  * The text two answers are compared by: {@link toJsonSafe}, with the keys of every object sorted. A `jsonb` column
  * does not keep the order its keys were written in — PostgreSQL stores them sorted by length — so the same document
- * read from SQL and from memory can list its keys differently and still be the same value.
+ * read two ways can list its keys differently and still be the same value.
  */
 export function canonicalJson(value: unknown): string {
     return JSON.stringify(sortKeys(toJsonSafe(value)))

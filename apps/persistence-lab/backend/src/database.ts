@@ -4,7 +4,6 @@ import type { LabRepositories, DatabaseInfo, TableInfo } from 'wdc-persistence-l
 import { PgliteTransactionService, type PgliteResult, type PgliteSession } from 'wdc-persistence-pglite'
 import { DataGuard, insertInto, type SqlExecutor } from 'wdc-persistence-sql'
 
-import { createMemoryRepositories, loadMemory, memoryCounts } from './memory/store.js'
 import { Recorder } from './recorder.js'
 import {
     CATEGORY,
@@ -79,15 +78,14 @@ function firstValue(row: unknown): unknown {
 export interface LabDatabase {
     info(): Promise<DatabaseInfo>
     reset(): Promise<void>
-    /** The repositories of one request, over SQL or over memory. */
-    sql(ambient: QueryAmbient): LabRepositories
-    memory(ambient: QueryAmbient): LabRepositories
+    /** The repositories of one request: its ambient values, over SQL. */
+    repositories(ambient: QueryAmbient): LabRepositories
     /** Statements outside the repositories (the SQL chapter): the same recorded, guarded path. */
     readonly executor: SqlExecutor
     close(): Promise<void>
 }
 
-/** Opens a PGlite in memory, creates the lab's tables and loads the seed into it and into the memory backend. */
+/** Opens a PGlite (its data in memory, gone with the page), creates the lab's tables and loads the seed. */
 export async function openLabDatabase(): Promise<LabDatabase> {
     const db = await PGlite.create()
     // #region executor
@@ -110,7 +108,6 @@ export async function openLabDatabase(): Promise<LabDatabase> {
             SELECT setval('sq_product', (SELECT max(id) FROM product));
             SELECT setval('sq_stock_move', (SELECT max(id) FROM stock_move));
         `)
-        loadMemory(data)
     }
 
     await reset()
@@ -118,17 +115,15 @@ export async function openLabDatabase(): Promise<LabDatabase> {
     return {
         executor,
         async info() {
-            const memory = memoryCounts()
             const tables: TableInfo[] = []
             for (const name of LAB_TABLES) {
                 const { rows } = await executor.query(`SELECT count(*) AS n FROM ${name}`, [])
-                tables.push({ name, sql: Number(rows[0]!.n), memory: memory[name] ?? 0 })
+                tables.push({ name, rows: Number(rows[0]!.n) })
             }
             return { database: 'PGlite', version, tables }
         },
         reset,
-        sql: (ambient) => createSqlRepositories(executor, transactions, ambient),
-        memory: (ambient) => createMemoryRepositories(ambient),
+        repositories: (ambient) => createSqlRepositories(executor, transactions, ambient),
         close: () => db.close()
     }
 }

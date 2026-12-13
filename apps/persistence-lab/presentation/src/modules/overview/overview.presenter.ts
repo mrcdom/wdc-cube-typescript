@@ -81,8 +81,7 @@ export class OverviewPresenter extends CubePresenter<RootPresenter, OverviewScop
                 const row = new TableRowScope()
                 row.identity = table.name
                 row.name = table.name
-                row.sql = table.sql
-                row.memory = table.memory
+                row.rows = table.rows
                 row.purpose = PURPOSES[table.name] ?? ''
                 row.update = this.update
                 return row

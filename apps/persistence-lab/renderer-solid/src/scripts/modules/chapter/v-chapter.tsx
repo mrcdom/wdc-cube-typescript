@@ -2,9 +2,9 @@ import { type JSX } from '@solidjs/web'
 import { For, Match, Show, Switch } from 'solid-js'
 import type { ViewProps } from 'wdc-cube-solid'
 import {
-    BackendRunScope,
     ChapterScope,
     InputScope,
+    RunScope,
     SourceScope,
     StatementScope
 } from 'wdc-persistence-lab-presentation/chapter'
@@ -80,13 +80,13 @@ export function ChapterView(props: ViewProps<ChapterScope>): JSX.Element {
                 <p class={Css.failure}>{props.scope.error}</p>
             </Show>
 
-            <Show when={props.scope.parity}>
-                <Parity parity={props.scope.parity} />
+            <Show when={props.scope.run}>
+                {(run) => (
+                    <div class={{ [Css.runs]: true, [Css.stale]: props.scope.running }}>
+                        <RunCard scope={run()} />
+                    </div>
+                )}
             </Show>
-
-            <div class={{ [Css.runs]: true, [Css.stale]: props.scope.running }}>
-                <For each={props.scope.runs}>{(run) => <RunCard scope={run} />}</For>
-            </div>
 
             <Show when={props.scope.source.length > 0}>
                 <section class={Css.source}>
@@ -168,45 +168,24 @@ function Input(props: { scope: InputScope }): JSX.Element {
 
 // :: The answer
 
-const PARITY: Record<string, { text: string; class: string }> = {
-    same: { text: 'SQL and memory answered the same.', class: Css.paritySame },
-    different: { text: 'SQL and memory answered differently.', class: Css.parityDifferent },
-    single: { text: 'One backend ran.', class: Css.paritySingle }
-}
-
-function Parity(props: { parity: string }): JSX.Element {
-    const parity = () => PARITY[props.parity] ?? PARITY.single!
-    return <p class={[Css.parity, parity().class]}>{parity().text}</p>
-}
-
-function RunCard(props: { scope: BackendRunScope }): JSX.Element {
-    const name = () => (props.scope.backend === 'sql' ? 'SQL' : 'Memory')
+function RunCard(props: { scope: RunScope }): JSX.Element {
     return (
-        <article class={[Css.runCard, props.scope.backend === 'sql' ? Css.sql : Css.memory]}>
+        <article class={Css.runCard}>
             <header class={Css.runHead}>
-                <span class={Css.backend}>{name()}</span>
-                <Switch>
-                    <Match when={props.scope.skipped}>
-                        <span class={[Css.status, Css.statusSkipped]}>skipped</span>
-                    </Match>
-                    <Match when={props.scope.ok}>
-                        <span class={[Css.status, Css.statusOk]}>answered</span>
-                    </Match>
-                    <Match when={true}>
-                        <span class={[Css.status, Css.statusError]}>{props.scope.errorType}</span>
-                    </Match>
-                </Switch>
+                <span class={Css.backend}>SQL · PGlite</span>
+                <Show
+                    when={props.scope.ok}
+                    fallback={<span class={[Css.status, Css.statusError]}>{props.scope.errorType}</span>}
+                >
+                    <span class={[Css.status, Css.statusOk]}>answered</span>
+                </Show>
                 <span class={Css.figures}>
                     {props.scope.statements.length} statement{props.scope.statements.length === 1 ? '' : 's'} ·{' '}
                     {props.scope.ms} ms
                 </span>
             </header>
 
-            <Show when={props.scope.skipped}>
-                <p class={Css.skipped}>{props.scope.skipped}</p>
-            </Show>
-
-            <Show when={!props.scope.ok && !props.scope.skipped}>
+            <Show when={!props.scope.ok}>
                 <p class={Css.errorBox}>
                     <strong>{props.scope.errorType}</strong>: {props.scope.errorMessage}
                 </p>
@@ -225,14 +204,7 @@ function RunCard(props: { scope: BackendRunScope }): JSX.Element {
                 </details>
             </Show>
 
-            <Show
-                when={props.scope.statements.length > 0}
-                fallback={
-                    <Show when={props.scope.backend === 'memory' && !props.scope.skipped}>
-                        <p class={Css.note}>Memory sends no statements: it reads and writes its own tables.</p>
-                    </Show>
-                }
-            >
+            <Show when={props.scope.statements.length > 0}>
                 <details class={Css.block} open>
                     <summary>Statements</summary>
                     <ol class={Css.statements}>

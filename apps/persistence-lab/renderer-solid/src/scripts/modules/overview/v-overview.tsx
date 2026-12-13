@@ -13,11 +13,10 @@ export function OverviewView(props: ViewProps<OverviewScope>): JSX.Element {
                 <h1>The persistence libraries, running</h1>
                 <p>
                     Every page of this lab runs real queries, here in your browser: a Web Worker holds a PostgreSQL
-                    compiled to WebAssembly ({props.scope.database || 'PGlite'}) and the memory backend. A scenario is
-                    written once, against the repository contracts, and runs twice: on SQL —{' '}
-                    <code>wdc-persistence-sql</code>, with transactions from <code>wdc-persistence-pglite</code> — and
-                    on memory, with <code>wdc-persistence-memory</code>. The page shows what each backend answered, the
-                    statements the database received, whether the two answers agree, and the code that ran.
+                    compiled to WebAssembly ({props.scope.database || 'PGlite'}). A scenario is written once, against
+                    the repository contracts, and runs on <code>wdc-persistence-sql</code>, with transactions from{' '}
+                    <code>wdc-persistence-pglite</code>. The page shows the answer, the statements the database
+                    received, and the code that ran.
                 </p>
                 <p class={Css.muted}>
                     The tables are not a system: each column is there because it shows a feature. Writes are rolled back
@@ -39,8 +38,7 @@ export function OverviewView(props: ViewProps<OverviewScope>): JSX.Element {
                     <thead>
                         <tr>
                             <th>Table</th>
-                            <th class={Css.number}>SQL rows</th>
-                            <th class={Css.number}>Memory rows</th>
+                            <th class={Css.number}>Rows</th>
                             <th>What it is there to show</th>
                         </tr>
                     </thead>
@@ -49,7 +47,7 @@ export function OverviewView(props: ViewProps<OverviewScope>): JSX.Element {
                             when={!props.scope.loading || props.scope.tables.length > 0}
                             fallback={
                                 <tr>
-                                    <td colspan={4} class={Css.muted}>
+                                    <td colspan={3} class={Css.muted}>
                                         Opening the database and loading the seed…
                                     </td>
                                 </tr>
@@ -61,8 +59,7 @@ export function OverviewView(props: ViewProps<OverviewScope>): JSX.Element {
                                         <td>
                                             <code>{table.name}</code>
                                         </td>
-                                        <td class={Css.number}>{table.sql}</td>
-                                        <td class={Css.number}>{table.memory}</td>
+                                        <td class={Css.number}>{table.rows}</td>
                                         <td class={Css.muted}>{table.purpose}</td>
                                     </tr>
                                 )}

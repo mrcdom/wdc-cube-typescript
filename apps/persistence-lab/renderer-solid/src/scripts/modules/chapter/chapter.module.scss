@@ -226,32 +226,7 @@
     color: var(--bad);
 }
 
-.parity {
-    padding: 8px 12px;
-    border-radius: var(--radius);
-    font-weight: 500;
-}
-
-.paritySame {
-    background: var(--ok-soft);
-    color: var(--ok);
-}
-
-.parityDifferent {
-    background: var(--bad-soft);
-    color: var(--bad);
-}
-
-.paritySingle {
-    background: var(--surface-sunken);
-    color: var(--text-muted);
-}
-
 .runs {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-    gap: 16px;
-    align-items: start;
     transition: opacity 0.15s;
 }
 
@@ -266,19 +241,9 @@
     min-width: 0;
     padding: 14px;
     border: 1px solid var(--border);
-    border-top: 3px solid var(--backend);
+    border-top: 3px solid var(--sql);
     border-radius: var(--radius-lg);
     background: var(--surface);
-}
-
-.sql {
-    --backend: var(--sql);
-    --backend-soft: var(--sql-soft);
-}
-
-.memory {
-    --backend: var(--memory);
-    --backend-soft: var(--memory-soft);
 }
 
 .runHead {
@@ -290,8 +255,8 @@
 .backend {
     padding: 2px 9px;
     border-radius: 999px;
-    background: var(--backend-soft);
-    color: var(--backend);
+    background: var(--sql-soft);
+    color: var(--sql);
     font-weight: 600;
     font-size: 12px;
 }
@@ -309,22 +274,11 @@
     color: var(--bad);
 }
 
-.statusSkipped {
-    color: var(--warn);
-}
-
 .figures {
     margin-left: auto;
     font-size: 12px;
     color: var(--text-faint);
     font-variant-numeric: tabular-nums;
-}
-
-.skipped {
-    padding: 8px 10px;
-    border-radius: var(--radius);
-    background: var(--warn-soft);
-    color: var(--warn);
 }
 
 .errorBox {
@@ -339,17 +293,12 @@
     margin: 0;
     padding: 8px 10px 8px 30px;
     border-radius: var(--radius);
-    background: var(--backend-soft);
+    background: var(--sql-soft);
     font-size: 13px;
 
     li + li {
         margin-top: 2px;
     }
-}
-
-.note {
-    font-size: 12px;
-    color: var(--text-faint);
 }
 
 .block {

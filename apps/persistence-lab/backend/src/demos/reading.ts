@@ -25,7 +25,7 @@ const PV = ProjectionValues.INSTANCE
 
 export const fields: Chapter = {
     one: {
-        source: ['demo-fields', 'mappings', 'memory-mappings'],
+        source: ['demo-fields', 'mappings'],
         // #region demo-fields
         async run({ repos }, params) {
             // One product, with every scalar: a column of each kind, and two computed by the query.
@@ -57,7 +57,7 @@ export const projections: Chapter = {
 
 export const criteria: Chapter = {
     filter: {
-        source: ['demo-criteria', 'conditions', 'memory-mappings'],
+        source: ['demo-criteria', 'conditions'],
         // #region demo-criteria
         async run({ repos }, params) {
             // The criteria arrive as the Java-compatible JSON of CriterionCodec, and are read back into the class.
@@ -120,7 +120,7 @@ export const paging: Chapter = {
         // #endregion demo-page
     },
     fetchAndCount: {
-        source: ['demo-fetch-and-count', 'sql-fetch-and-count', 'memory-fetch-and-count'],
+        source: ['demo-fetch-and-count', 'sql-fetch-and-count'],
         // #region demo-fetch-and-count
         async run({ repos, narrate }, params) {
             const criteria = () => {
@@ -270,7 +270,7 @@ export const relations: Chapter = {
 
 export const ambient: Chapter = {
     read: {
-        source: ['demo-ambient', 'translated', 'situation', 'memory-computed'],
+        source: ['demo-ambient', 'translated', 'situation'],
         // #region demo-ambient
         async run({ repos }) {
             // The same static mapping, read in the request's language and against its reference day.
@@ -351,7 +351,7 @@ export const joins: Chapter = {
 
 export const aggregates: Chapter = {
     products: {
-        source: ['sql-summary', 'memory-summary'],
+        source: ['sql-summary'],
         async run({ repos }, params) {
             const criteria = new ProductCriteria()
             const kind = params.kind
@@ -363,7 +363,7 @@ export const aggregates: Chapter = {
         }
     },
     moves: {
-        source: ['sql-totals', 'memory-totals'],
+        source: ['sql-totals'],
         async run({ repos }, params) {
             const criteria = new StockMoveCriteria()
             const productId = int(params, 'productId', 0, 0, 1_000_000)

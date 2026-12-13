@@ -3,8 +3,7 @@ import { TagCriteria } from 'wdc-persistence-lab-model'
 import type { Chapter, ScenarioContext } from '../lab.js'
 
 /**
- * Transactions: the same service contract (`TransactionService`) over PGlite's session (wdc-persistence-pglite) and
- * over memory (wdc-persistence-memory). The scenarios write scratch tags with fixed ids and look for them
+ * Transactions: the service contract (`TransactionService`) over PGlite's session (wdc-persistence-pglite). The scenarios write scratch tags with fixed ids and look for them
  * afterwards; whatever one leaves committed, its cleanup removes.
  */
 
@@ -104,19 +103,24 @@ export const transactions: Chapter = {
     },
     requiresNew: {
         source: ['demo-tx-requires-new'],
-        needsSecondSession: true,
         cleanup: removeScratch,
         // #region demo-tx-requires-new
         async run(ctx) {
-            // requiresNew suspends the current transaction and runs in one of its own: what it commits stays, even
-            // though the outer transaction is rolled back. It needs a second session, so only memory runs it here.
+            // requiresNew opens a transaction of its own. Beside an open one it would need a second session, and
+            // PGlite has one: wdc-persistence-pglite refuses it there instead of waiting forever. The outer
+            // transaction is not doomed by the refusal, and commits.
             const { repos, narrate } = ctx
             await repos.transactions.required(async (tx) => {
                 await repos.tags.insert({ id: A, name: 'scratch-a' })
-                await repos.transactions.requiresNew(() => repos.tags.insert({ id: B, name: 'scratch-b' }))
-                narrate('the inner transaction committed; the outer one is marked rollback-only')
-                tx.setRollbackOnly()
+                try {
+                    await repos.transactions.requiresNew(() => repos.tags.insert({ id: B, name: 'scratch-b' }))
+                } catch (error) {
+                    narrate(`inside a transaction — ${(error as Error).constructor.name}: ${(error as Error).message}`)
+                }
+                narrate(`the outer transaction carries on; rollback-only? ${tx.isRollbackOnly()}`)
             })
+            await repos.transactions.requiresNew(() => repos.tags.insert({ id: B, name: 'scratch-b' }))
+            narrate('with no transaction open, requiresNew opened one and committed it')
             return { afterwards: await present(ctx) }
         }
         // #endregion demo-tx-requires-new

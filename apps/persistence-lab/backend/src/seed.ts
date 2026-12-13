@@ -1,8 +1,7 @@
 import { DEFAULT_DAY, type ProductAttributes, type ProductKind } from 'wdc-persistence-lab-model'
 
 /**
- * The lab's data: the same rows for both backends, generated from a fixed seed — every start, and every reset,
- * gives the same database.
+ * The lab's data, generated from a fixed seed — every start, and every reset, gives the same database.
  *
  * The edge cases are planted on purpose, so each feature has something to show:
  *
@@ -14,7 +13,7 @@ import { DEFAULT_DAY, type ProductAttributes, type ProductKind } from 'wdc-persi
  *   aggregates).
  */
 
-// :: Rows — the memory backend keeps exactly these; the SQL backend inserts them
+// :: Rows — what the seed inserts, one interface per table
 
 export interface CategoryRow {
     id: number

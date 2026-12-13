@@ -30,7 +30,7 @@ export class InputScope extends Scope {
     onPreset = Scope.ASYNC_ACTION_NUMBER
 }
 
-/** One statement a backend sent to the database, as the recording session saw it. */
+/** One statement the run sent to the database, as the recording session saw it. */
 @Observable
 export class StatementScope extends Scope {
     /** Its place in the run, from 1. */
@@ -44,12 +44,10 @@ export class StatementScope extends Scope {
     @observe() control = false
 }
 
-/** What one backend did with the scenario. */
+/** What the run of the scenario did. */
 @Observable
-export class BackendRunScope extends Scope {
-    @observe() backend = ''
+export class RunScope extends Scope {
     @observe() ok = true
-    @observe() skipped?: string
     @observe() errorType?: string
     @observe() errorMessage?: string
     @observe() ms = 0
@@ -86,9 +84,8 @@ export class ChapterScope extends Scope {
 
     @observe() running = false
     @observe() error?: string
-    /** `same`, `different`, `single`, or empty before the first answer. */
-    @observe() parity = ''
-    @observe() runs: BackendRunScope[] = []
+    /** The last answer; absent before the first. */
+    @observe() run?: RunScope
     @observe() source: SourceScope[] = []
 
     onRun = Scope.ASYNC_ACTION

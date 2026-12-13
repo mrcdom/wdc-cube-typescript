@@ -6,14 +6,13 @@ import { CategoryCriteria, ProductCriteria, StockMoveCriteria, TagCriteria } fro
 /**
  * The repository contracts of the lab.
  *
- * Each one is written twice in the back end — over SQL (`wdc-persistence-sql`) and over memory
- * (`wdc-persistence-memory`) — and the lab runs the same use case on both and compares the answers. What a
- * repository must keep, whichever backend is underneath, is written here, on the abstract class.
+ * The back end implements them over SQL (`wdc-persistence-sql`); the scenarios are written against these contracts
+ * only. What a repository must keep is written here, on the abstract class.
  */
 
 const PV = ProjectionValues.INSTANCE
 
-/** What an owned list's write did (`diffChildren` on both backends). */
+/** What an owned list's write did (`diffChildren`). */
 export interface ListDiff {
     inserted: number
     updated: number
@@ -100,8 +99,8 @@ export abstract class TagRepository extends AbstractRepository<Tag, TagCriteria,
  *
  * - `insert` gives the id from the sequence when absent, and writes the fields that have a value. The `sku` is
  *   unique: a second one throws `ConstraintViolationException`. A `sku` longer than 12 characters, or a price that is
- *   not a finite number, throws `InvalidRequestException` — on SQL, the database refuses it and `DataGuard` translates
- *   the error; on memory, the repository checks it.
+ *   not a finite number, throws `InvalidRequestException` — the database refuses it and `DataGuard` translates
+ *   the error.
  * - `update(new, old, projection)` writes only the projected fields whose value changed (`Repository.changed`), and
  *   reports `false` when there was nothing to write.
  * - `replaceNotes` makes the product's notes be `notes`, position by position, in the request's language: a changed

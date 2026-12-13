@@ -19,7 +19,7 @@ import { int } from './params.js'
 
 /**
  * The typed SQL model of wdc-persistence-sql, under the repositories: statements built from `Table` and `Column`
- * objects, rendered with bound parameters, run on the executor. SQL only — memory has no statements.
+ * objects, rendered with bound parameters, run on the executor.
  */
 
 async function shown(executor: SqlExecutor, query: Select) {
@@ -29,7 +29,6 @@ async function shown(executor: SqlExecutor, query: Select) {
 
 export const sqlModel: Chapter = {
     select: {
-        backends: ['sql'],
         source: ['demo-sql-select', 'schema'],
         // #region demo-sql-select
         async run({ db }, params) {
@@ -47,7 +46,6 @@ export const sqlModel: Chapter = {
         // #endregion demo-sql-select
     },
     groupBy: {
-        backends: ['sql'],
         source: ['demo-sql-group-by'],
         // #region demo-sql-group-by
         async run({ db }, params) {
@@ -66,7 +64,6 @@ export const sqlModel: Chapter = {
         // #endregion demo-sql-group-by
     },
     exists: {
-        backends: ['sql'],
         source: ['demo-sql-exists'],
         // #region demo-sql-exists
         async run({ db }) {
@@ -83,7 +80,6 @@ export const sqlModel: Chapter = {
         // #endregion demo-sql-exists
     },
     rowValue: {
-        backends: ['sql'],
         source: ['demo-sql-row-value'],
         // #region demo-sql-row-value
         async run({ db }) {
@@ -113,7 +109,6 @@ export const sqlModel: Chapter = {
         // #endregion demo-sql-row-value
     },
     lateral: {
-        backends: ['sql'],
         source: ['demo-sql-lateral'],
         // #region demo-sql-lateral
         async run({ db }) {
@@ -143,7 +138,6 @@ export const sqlModel: Chapter = {
         // #endregion demo-sql-lateral
     },
     insertReturning: {
-        backends: ['sql'],
         source: ['demo-sql-insert'],
         // #region demo-sql-insert
         async run({ db, repos }) {

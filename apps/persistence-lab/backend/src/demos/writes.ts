@@ -12,10 +12,10 @@ import { ALL_SCALARS, int, ints, oneOf, text } from './params.js'
 
 const PV = ProjectionValues.INSTANCE
 
-/** The id the inserted product takes: explicit, so both backends answer the same (a sequence is not rolled back). */
+/** The id the inserted product takes: explicit, so every run answers the same (a sequence is not rolled back). */
 const NEW_PRODUCT_ID = 5001
 
-/** A fixed moment, so the two backends write the same `created_at`. */
+/** A fixed moment, so every run writes the same `created_at`. */
 const CREATED_AT = new Date('2026-12-01T09:30:00Z')
 
 export const writes: Chapter = {
@@ -77,7 +77,7 @@ export const writes: Chapter = {
         // #endregion demo-update
     },
     notes: {
-        source: ['demo-notes', 'sql-replace-notes', 'memory-replace-notes'],
+        source: ['demo-notes', 'sql-replace-notes'],
         // #region demo-notes
         async run({ repos, narrate }, params) {
             // An owned, ordered list: the notes become exactly these, position by position, in the request's

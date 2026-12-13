@@ -118,8 +118,8 @@ export const SQ_STOCK_MOVE = new Sequence('sq_stock_move')
 // #endregion schema
 
 /**
- * The DDL. Text columns are `COLLATE "C"`: text orders by code point, as the memory backend orders it, whatever the
- * server's locale — so the two backends can be compared row by row.
+ * The DDL. Text columns are `COLLATE "C"`: text orders by code point, whatever the locale the database was built
+ * with — so every run orders the same.
  */
 // #region ddl
 export const LAB_DDL = `

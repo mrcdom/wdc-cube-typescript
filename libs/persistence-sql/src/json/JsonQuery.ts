@@ -198,7 +198,7 @@ export interface JsonQuery<B, T extends Table> {
 
     /**
      * Aggregates the rows the where clause selects: grouped by keys (fields of the mapping or expressions), with one
-     * value per measure — one flat result per group, as the memory `MemoryQuery.aggregate` answers.
+     * value per measure — one flat result per group.
      *
      * ```ts
      * const totals = await SALES.aggregate({

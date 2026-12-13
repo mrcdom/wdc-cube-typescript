@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "SolidJS view layer of the persistence lab, and the worker that runs its back end — PGlite and the memory backend — in the browser.",
+  "description": "SolidJS view layer of the persistence lab, and the worker that runs its back end — PGlite, the repositories and the scenarios — in the browser.",
   "scripts": {
     "start": "vite",
     "dev": "vite",

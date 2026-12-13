@@ -33,7 +33,7 @@ export const Recorder = {
         current?.statements.push(record)
     },
 
-    /** Narrates a step: what a scenario did, what a memory commit changed. */
+    /** Narrates a step of the scenario. */
     event(text: string): void {
         current?.events.push(text)
     }

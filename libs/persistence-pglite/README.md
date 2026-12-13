@@ -45,8 +45,7 @@ PGlite is a single PostgreSQL session, and the service owns it: it sends `BEGIN`
 statement of the `executor` runs on it. Two consequences:
 
 - **One flow at a time.** Browsers have no `AsyncLocalStorage`, so nothing ties a transaction to an asynchronous flow.
-  The service keeps one flow, as `MemoryTransactionService` (`wdc-persistence-memory`) does: a stack of frames whose
-  top is the current transaction, and a queue. A call made with no flow running (a propagation, or a statement of the
+  The service keeps one flow instead: a stack of frames whose top is the current transaction, and a queue. A call made with no flow running (a propagation, or a statement of the
   `executor`) takes the queue and holds it until it ends, after its after-commit tasks. Anything called while a flow
   runs is taken as part of it.
 
@@ -82,6 +81,6 @@ statement of the `executor` runs on it. Two consequences:
 `pnpm test` runs the service on a PGlite in memory: commit and rollback for real, dooming by a participant and by a
 failed statement, the propagations, `afterCommit`, the queue, and failures of `BEGIN`, `COMMIT` and `ROLLBACK`.
 
-The store conformance suite of `wdc-persistence-memory` also runs over SQL with this service, in `wdc-persistence-sql`
+The store conformance suite of `wdc-persistence-sql` also runs with this service
 (`src/test-fixtures/conformance.test.ts`). Every check passes except the two that need `requiresNew` inside a
 transaction.

@@ -11,7 +11,7 @@ import type {
 
 const LOG = Logger.get('LabService')
 
-/** What a run answers: every backend's run, their parity, and the back end's source that ran. */
+/** What a run answers: the run, and the back end's source that ran. */
 export type RunAnswer = RunResponse & { source: SourceRegion[] }
 
 /** Where the back end listens: a `Worker` fits it as it is. */
@@ -21,12 +21,12 @@ export interface LabPort {
 }
 
 /**
- * The page's one way out: the lab's back end, which runs in a Web Worker — PGlite and the memory backend, the
- * repositories and the scenarios.
+ * The page's one way out: the lab's back end, which runs in a Web Worker — PGlite, the repositories and the
+ * scenarios.
  *
- * `info` describes the database, `reset` puts the seed back, `run` runs one scenario on the backends and answers what
- * each one did. Every call crosses to the worker as JSON text and comes back as JSON text. The renderer creates the
- * worker and {@link connect}s it before the first call.
+ * `info` describes the database, `reset` puts the seed back, `run` runs one scenario and answers what it did. Every
+ * call crosses to the worker as JSON text and comes back as JSON text. The renderer creates the worker and
+ * {@link connect}s it before the first call.
  */
 export class LabService implements ServiceLike {
     public static readonly INSTANCE = new LabService()

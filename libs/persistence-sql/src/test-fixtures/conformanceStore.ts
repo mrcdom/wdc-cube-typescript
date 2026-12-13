@@ -6,8 +6,8 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-// The store's repositories of the conformance suite (`wdc-persistence-memory/conformance`) over SQL: the same schema
-// and the same rules as `repositories.ts`, written against the suite's domain. Test-only: not compiled into `lib/`.
+// The store's repositories of the conformance suite (`./conformance`) over SQL: the same schema and the same rules
+// as `repositories.ts`, written against the suite's domain. Test-only: not compiled into `lib/`.
 
 import {
     InvalidRequestException,
@@ -34,7 +34,7 @@ import {
     type User,
     UserCriteria,
     UserRepository
-} from 'wdc-persistence-memory/conformance'
+} from './conformance/index.js'
 
 import { CriterionTranslator } from '../json/CriterionTranslator.js'
 import type { JsonChildQueryBuilder } from '../json/JsonChildQueryBuilder.js'
@@ -66,7 +66,7 @@ const changed = Repository.changed
 /**
  * The store schema as the conformance suite needs it. Unlike the Java `DBCreate`, the description is optional (the
  * seed has a product without one), and every text column is `COLLATE "C"`, so text orders by code point on any
- * server — as the memory backend does — instead of by the server's default locale.
+ * server instead of by the server's default locale.
  */
 export const CONFORMANCE_DDL = `
 CREATE TABLE "EN_USER" (

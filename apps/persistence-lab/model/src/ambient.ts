@@ -3,9 +3,8 @@ import type { Locale } from './beans.js'
 /**
  * The ambient values of a query: what a request changes that a static mapping needs.
  *
- * Declared **once**, here, for both backends: `wdc-persistence-sql` and `wdc-persistence-memory` read the same
- * interface (`QueryAmbient` of `wdc-persistence-domain`), so a column getter, a criterion or an ordering receives
- * `ctx.ambient.locale` and `ctx.ambient.day` typed, on either side.
+ * Declared **once**, here: `wdc-persistence-sql` reads this interface (`QueryAmbient` of `wdc-persistence-domain`), so a
+ * column getter, a criterion or an ordering receives `ctx.ambient.locale` and `ctx.ambient.day` typed.
  */
 declare module 'wdc-persistence-domain' {
     interface QueryAmbient {

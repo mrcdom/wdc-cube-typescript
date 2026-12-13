@@ -236,7 +236,7 @@ export class RootPresenter extends ApplicationPresenter<RootScope> {
         this.scope.resetting = true
         try {
             await service.reset()
-            this.alert('success', 'Seed restored', 'The tables of both backends hold the seed again.')
+            this.alert('success', 'Seed restored', 'The tables hold the seed again.')
         } finally {
             this.scope.resetting = false
         }

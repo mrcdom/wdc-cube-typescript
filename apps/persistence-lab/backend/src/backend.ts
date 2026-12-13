@@ -8,9 +8,9 @@ import { LabRequestError, runScenario } from './lab.js'
  * The lab's back end, as the page's worker calls it: an operation and its body as JSON text in, the answer as JSON
  * text out — the criteria and projections of a request still travel as text, as they would to a server.
  *
- * - `info`  — the database and the row counts of each table on both backends
+ * - `info`  — the database and the row count of each table
  * - `run`   — `{ chapter, scenario, params, backends? }`: runs a scenario, answers a `RunResponse`
- * - `reset` — rebuilds both backends from the seed
+ * - `reset` — rebuilds the tables from the seed
  *
  * The database opens on the first call: PGlite loads in about a second, and creating the back end costs nothing.
  */

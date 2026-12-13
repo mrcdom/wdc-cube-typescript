@@ -60,7 +60,7 @@ export interface Category {
     products?: Product[]
 }
 
-/** A tag. Its name is unique (`UNIQUE` in SQL, a unique constraint of the memory table). */
+/** A tag. Its name is unique (`UNIQUE`). */
 export interface Tag {
     id?: number
     name?: string

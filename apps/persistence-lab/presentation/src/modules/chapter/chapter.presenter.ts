@@ -1,18 +1,11 @@
 import { CubePresenter, FlipIntent, Logger, Scope, untracked } from 'wdc-cube'
-import type { BackendRun, Locale, StatementRecord } from 'wdc-persistence-lab-model'
+import type { Locale, ScenarioRun, StatementRecord } from 'wdc-persistence-lab-model'
 
 import { CHAPTERS, LIBRARIES, chapterById, type ChapterSpec, type InputSpec, type ScenarioSpec } from '../../catalog'
 import { LabService, type RunAnswer } from '../../services'
 import type { RootPresenter } from '../root.presenter'
 import { ChapterKeys } from './chapter.key'
-import {
-    BackendRunScope,
-    ChapterScope,
-    InputScope,
-    ScenarioTabScope,
-    SourceScope,
-    StatementScope
-} from './chapter.scope'
+import { ChapterScope, InputScope, RunScope, ScenarioTabScope, SourceScope, StatementScope } from './chapter.scope'
 
 const LOG = Logger.get('Lab.ChapterPresenter')
 
@@ -30,7 +23,7 @@ interface Where {
 }
 
 /**
- * One chapter: its scenarios as tabs, the open scenario's inputs, and the answer of every backend.
+ * One chapter: its scenarios as tabs, the open scenario's inputs, and the answer of the last run.
  *
  * Arriving by address and pressing Run end in the same place, {@link moveTo}: show what is asked, run it, and only
  * then become it — so the address names the run on screen, and a run that fails leaves the last good one in place.
@@ -162,15 +155,13 @@ export class ChapterPresenter extends CubePresenter<RootPresenter, ChapterScope>
     }
 
     private clearAnswer() {
-        this.scope.runs = []
+        this.scope.run = undefined
         this.scope.source = []
-        this.scope.parity = ''
         this.scope.error = undefined
     }
 
     private showAnswer(answer: RunAnswer) {
-        this.scope.parity = answer.parity
-        this.scope.runs = answer.runs.map((run) => this.buildRun(run))
+        this.scope.run = this.buildRun(answer.run)
         this.scope.source = answer.source.map((region) => {
             const scope = new SourceScope()
             scope.identity = region.name
@@ -222,12 +213,9 @@ export class ChapterPresenter extends CubePresenter<RootPresenter, ChapterScope>
         return scope
     }
 
-    private buildRun(run: BackendRun): BackendRunScope {
-        const scope = new BackendRunScope()
-        scope.identity = run.backend
-        scope.backend = run.backend
+    private buildRun(run: ScenarioRun): RunScope {
+        const scope = new RunScope()
         scope.ok = run.ok
-        scope.skipped = run.skipped
         scope.errorType = run.error?.type
         scope.errorMessage = run.error?.message
         scope.ms = Math.round(run.ms * 10) / 10

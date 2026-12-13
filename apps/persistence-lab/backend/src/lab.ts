@@ -1,16 +1,13 @@
 import type { QueryAmbient } from 'wdc-persistence-domain'
 import {
-    BACKENDS,
     DEFAULT_AMBIENT,
     LOCALES,
-    canonicalJson,
     toJsonSafe,
-    type Backend,
-    type BackendRun,
     type LabRepositories,
     type Locale,
     type RunRequest,
     type RunResponse,
+    type ScenarioRun,
     type SourceRegion
 } from 'wdc-persistence-lab-model'
 
@@ -21,14 +18,13 @@ import { readRegions } from './source.js'
 /**
  * The scenarios the pages run, and how a run is carried out.
  *
- * A scenario is a use case written once, against the repository contracts: the lab runs it on SQL and on memory,
- * each inside a recording of its own, and compares the two answers.
+ * A scenario is a use case written once, against the repository contracts: the lab runs it on PGlite, inside a
+ * recording that keeps every statement the database received and every step the scenario narrated.
  */
 
 export type Params = Readonly<Record<string, unknown>>
 
 export interface ScenarioContext {
-    readonly backend: Backend
     readonly repos: LabRepositories
     readonly db: LabDatabase
     readonly ambient: QueryAmbient
@@ -38,10 +34,6 @@ export interface ScenarioContext {
 
 export interface Scenario {
     run(ctx: ScenarioContext, params: Params): Promise<unknown>
-    /** Where it can run. Default: both. */
-    readonly backends?: readonly Backend[]
-    /** Needs a second session while a transaction is open, which PGlite — one session — does not have. */
-    readonly needsSecondSession?: boolean
     /** Runs after the scenario, unrecorded — for a scenario that leaves something behind to clean it up. */
     readonly cleanup?: (ctx: ScenarioContext) => Promise<void>
     /** The regions of the back end's source to show beside the answer. */
@@ -69,55 +61,36 @@ export async function runScenario(
     }
     const params = request.params ?? {}
     const ambient = ambientOf(params)
-    const wanted = (request.backends ?? BACKENDS).filter((b) => BACKENDS.includes(b))
-    const allowed = scenario.backends ?? BACKENDS
+    const ctx: ScenarioContext = {
+        repos: db.repositories(ambient),
+        db,
+        ambient,
+        narrate: (text) => Recorder.event(text)
+    }
 
-    const runs: BackendRun[] = []
-    for (const backend of wanted) {
-        if (!allowed.includes(backend)) {
-            continue
-        }
-        if (backend === 'sql' && scenario.needsSecondSession) {
-            runs.push({
-                backend,
-                ok: false,
-                statements: [],
-                events: [],
-                ms: 0,
-                skipped:
-                    'PGlite is a single session, and a transaction that is open holds it: wdc-persistence-pglite ' +
-                    'refuses a second transaction beside it (TransactionSystemException). Memory runs it.'
-            })
-            continue
-        }
-        const repos = backend === 'sql' ? db.sql(ambient) : db.memory(ambient)
-        const ctx: ScenarioContext = { backend, repos, db, ambient, narrate: (text) => Recorder.event(text) }
-        const started = performance.now()
-        const { recording, outcome } = await Recorder.run(() => scenario.run(ctx, params))
-        const run: BackendRun = { backend, ok: true, statements: recording.statements, events: recording.events, ms: 0 }
-        if (outcome.status === 'fulfilled') {
-            run.result = toJsonSafe(outcome.value)
-        } else {
-            run.ok = false
-            run.error = errorOf(outcome.reason)
-        }
-        run.ms = performance.now() - started
-        if (scenario.cleanup) {
-            await scenario.cleanup(ctx).catch(() => undefined)
-        }
-        runs.push(run)
+    const started = performance.now()
+    const { recording, outcome } = await Recorder.run(() => scenario.run(ctx, params))
+    const run: ScenarioRun = { ok: true, statements: recording.statements, events: recording.events, ms: 0 }
+    if (outcome.status === 'fulfilled') {
+        run.result = toJsonSafe(outcome.value)
+    } else {
+        run.ok = false
+        run.error = errorOf(outcome.reason)
+    }
+    run.ms = performance.now() - started
+    if (scenario.cleanup) {
+        await scenario.cleanup(ctx).catch(() => undefined)
     }
 
     return {
         chapter: request.chapter,
         scenario: request.scenario,
-        runs,
-        parity: parityOf(runs),
+        run,
         source: scenario.source ? readRegions(scenario.source) : []
     }
 }
 
-/** The page asked for something that does not exist: answered as a 400, not as a failure of the scenario. */
+/** The page asked for something that does not exist: refused, not counted as a failure of the scenario. */
 export class LabRequestError extends Error {}
 
 function errorOf(caught: unknown) {
@@ -125,13 +98,4 @@ function errorOf(caught: unknown) {
         return { type: caught.constructor.name, message: caught.message }
     }
     return { type: 'Error', message: String(caught) }
-}
-
-function parityOf(runs: readonly BackendRun[]): RunResponse['parity'] {
-    const ran = runs.filter((run) => !run.skipped)
-    if (ran.length < 2) return 'single'
-    const [a, b] = ran as [BackendRun, BackendRun]
-    if (a.ok !== b.ok) return 'different'
-    if (!a.ok) return a.error?.type === b.error?.type ? 'same' : 'different'
-    return canonicalJson(a.result) === canonicalJson(b.result) ? 'same' : 'different'
 }

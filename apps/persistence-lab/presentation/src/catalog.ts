@@ -17,12 +17,11 @@ import {
  */
 
 /** The four libraries, as a chapter names them. */
-export type Library = 'domain' | 'sql' | 'memory' | 'pglite'
+export type Library = 'domain' | 'sql' | 'pglite'
 
 export const LIBRARIES: Readonly<Record<Library, string>> = {
     domain: 'wdc-persistence-domain',
     sql: 'wdc-persistence-sql',
-    memory: 'wdc-persistence-memory',
     pglite: 'wdc-persistence-pglite'
 }
 
@@ -92,8 +91,8 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'fields',
         title: 'Fields and value kinds',
         icon: 'columns',
-        summary: 'One mapping, one column of every kind, read the same way from SQL and from memory.',
-        libraries: ['sql', 'memory'],
+        summary: 'One mapping, one column of every kind, each read as the value it is.',
+        libraries: ['sql'],
         intro: [
             'A repository answers beans, never rows. The mapping says, field by field, where each value comes from: a ' +
                 'column of the table, an expression the query computes, or a related table.',
@@ -107,7 +106,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                 title: 'Every scalar of one product',
                 lesson: [
                     'The SQL statement is one SELECT that builds the JSON of the bean in the database: no row is ' +
-                        'mapped in JavaScript. Memory reads the same mapping over its own tables.',
+                        'mapped in JavaScript.',
                     '`situation` and `stock` are not columns: the query computes them — the first against the ' +
                         "request's reference day, the second by summing the stock moves."
                 ],
@@ -121,7 +120,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         title: 'Projections',
         icon: 'eye',
         summary: 'The caller says which fields it wants; the statement reads only those.',
-        libraries: ['domain', 'sql', 'memory'],
+        libraries: ['domain', 'sql'],
         intro: [
             'A projection is a bean whose fields hold markers (`ProjectionValues`): the fields present are the ones ' +
                 'to read, and the marker says the kind. A field absent from the projection is absent from the SQL.',
@@ -171,14 +170,13 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'criteria',
         title: 'Criteria',
         icon: 'filter',
-        summary: 'Typed filters, written once, translated to SQL and to memory predicates.',
-        libraries: ['domain', 'sql', 'memory'],
+        summary: 'Typed filters, written once, translated to SQL conditions.',
+        libraries: ['domain', 'sql'],
         intro: [
             'A criteria class lists what can be asked about a bean, field by field, each with its operators: ' +
                 '`eq`, `ne`, `in`, `lt`, `between`, `isNull`, `startingWith`, `containing`…',
-            'The SQL repository translates each field into a condition (`CriterionTranslator`); the memory ' +
-                'repository into a predicate. The criteria travel as JSON in the format the Java implementation ' +
-                'reads (`CriterionCodec`).'
+            'The SQL repository translates each field into a condition (`CriterionTranslator`). The criteria ' +
+                'travel as JSON in the format the Java implementation reads (`CriterionCodec`).'
         ],
         scenarios: [
             {
@@ -236,12 +234,12 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         title: 'Ordering, paging and the cap',
         icon: 'pages',
         summary: 'A page is a count and a slice; no query brings more than a thousand rows.',
-        libraries: ['domain', 'sql', 'memory'],
+        libraries: ['domain', 'sql'],
         intro: [
             '`fetchPage` answers a `Page`: the items, the page, the total of pages and of items. The slice is cut ' +
                 'over the keys first — ordered by the criteria’s order — and only then are the rows projected.',
-            '`fetchAndCount` brings the slice and the total in one go, and `fetchPage` goes through it: on SQL one ' +
-                'statement, the count a scalar subquery of the page’s select list; in memory one pass over the rows.',
+            '`fetchAndCount` brings the slice and the total in one go, and `fetchPage` goes through it: one ' +
+                'statement, the count a scalar subquery of the page’s select list.',
             '`RowCap` guards every fetch: a slice may not ask for more than 1000 rows, and a fetch without a ' +
                 'limit fails instead of silently cutting a list that has more.'
         ],
@@ -299,7 +297,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         title: 'Relations',
         icon: 'link',
         summary: 'To-one, loose keys, filtered relations, collections with their own criteria, sets and value lists.',
-        libraries: ['domain', 'sql', 'memory'],
+        libraries: ['domain', 'sql'],
         intro: [
             'A relation is projected like any field: `category: { id }` reads only the foreign key, with no join; ' +
                 'asking for more reads the related row through a lateral join.',
@@ -356,7 +354,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         title: 'Ambient values',
         icon: 'globe',
         summary: 'The request’s language and reference day reach every query without a parameter.',
-        libraries: ['domain', 'sql', 'memory'],
+        libraries: ['domain', 'sql'],
         intro: [
             '`QueryAmbient` is a typed bag of values the application declares (here: `locale` and `day`) and every ' +
                 'query of a request reads. A static mapping uses them: the name in the request’s language, with ' +
@@ -428,7 +426,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         title: 'Aggregates',
         icon: 'sigma',
         summary: 'Group, count, sum, average, minimum and maximum — exact decimals included.',
-        libraries: ['sql', 'memory'],
+        libraries: ['sql'],
         intro: [
             '`aggregate` takes the criteria’s conditions, a grouping and measures (`Measure.count`, `sum`, `avg`, ' +
                 '`min`, `max`, with a having). Sums of NUMERIC columns stay exact text; nulls are left out of every ' +
@@ -473,13 +471,12 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         title: 'Writes',
         icon: 'pencil',
         summary: 'Insert, update what changed, owned lists, links and deletes — each rolled back at the end.',
-        libraries: ['domain', 'sql', 'memory'],
+        libraries: ['domain', 'sql'],
         intro: [
             'Every scenario here writes for real, reads the result back inside its transaction, and marks the ' +
                 'transaction rollback-only: the statements are in the log, and the data stays the seed’s.',
             'Errors are typed: a duplicate key is a `ConstraintViolationException`, a value the column cannot ' +
-                'hold an `InvalidRequestException` — on SQL, `DataGuard` translates the database’s error; on memory, ' +
-                'the table and the repository check the same rules.'
+                'hold an `InvalidRequestException`: `DataGuard` translates the database’s error.'
         ],
         scenarios: [
             {
@@ -553,13 +550,12 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'transactions',
         title: 'Transactions',
         icon: 'shield',
-        summary: 'One contract over a database session and over memory: propagation, rollback, after-commit tasks.',
-        libraries: ['domain', 'pglite', 'memory'],
+        summary: 'One contract over the database session: propagation, rollback, after-commit tasks.',
+        libraries: ['domain', 'pglite'],
         intro: [
             '`TransactionService` is the contract: `required`, `requiresNew`, `mandatory`, `supports`, ' +
                 '`notSupported`, `never`, and `afterCommit`. `wdc-persistence-pglite` implements it over PGlite’s ' +
-                'one session, running one flow at a time; `wdc-persistence-memory` over its ' +
-                'tables, with a journal it plays back on rollback.',
+                'one session, running one flow at a time.',
             'Look at the statements: BEGIN, COMMIT and ROLLBACK are in the log, beside the statements they enclose.'
         ],
         scenarios: [
@@ -591,9 +587,11 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                 id: 'requiresNew',
                 title: 'requiresNew',
                 lesson: [
-                    'The inner transaction commits on its own; the outer one is rolled back. It needs a second ' +
-                        'session beside the open transaction: memory runs it, and PGlite — one session — cannot, so ' +
-                        '`wdc-persistence-pglite` refuses it with `TransactionSystemException` instead of waiting.'
+                    '`requiresNew` opens a transaction of its own, which commits or rolls back on its own. Beside an ' +
+                        'open transaction it would need a second session, and PGlite has one: ' +
+                        '`wdc-persistence-pglite` refuses it with `TransactionSystemException` instead of waiting ' +
+                        'forever. The refusal does not doom the outer transaction, which commits; with no transaction ' +
+                        'open, `requiresNew` runs.'
                 ]
             },
             {

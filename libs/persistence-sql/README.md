@@ -20,8 +20,8 @@ without jOOQ. It builds on [`wdc-persistence-domain`](../persistence-domain) (cr
   lateral join; one whose projection asks only for the key is built from the foreign key column (`RelationKey`), with
   no access to the other table. `setProjectionCheck` refuses projections the model can't deliver. A fetch takes its
   order, its slice (cut over the key before projecting) and the ambient values of the request (language, reference
-  day…) as options, and `aggregate` groups and measures over the mapping's fields — the same spec and result as the
-  memory backend (see [the correspondence](#sql--memory-correspondence)).
+  day…) as options, and `aggregate` groups and measures over the mapping's fields (see [Aggregates](#aggregates) and
+  [Semantics](#semantics)).
 - **`diffChildren`.** Writes an owned list position by position (or by each row's key): updates what changed, inserts
   the new tail in one statement, deletes the rest.
 - **`CriterionTranslator`.** Turns `Criteria` into a `Condition`, field by field: every operator, disjunction (`or()`),
@@ -139,8 +139,7 @@ slower. Readers accept both forms (`JsonText` now includes `number`).
 
 Column getters, relation clauses (`cq.ctx`, `cq.ambient`), orderings and where clauses receive a `QueryContext`, whose
 `ambient` holds the values the query was asked with. Their type is the `QueryAmbient` interface of
-`wdc-persistence-domain`, which the application augments **once** for both backends (the memory one reads the same
-values, as `ctx.ambient` too):
+`wdc-persistence-domain`, which the application augments **once**:
 
 ```ts
 declare module 'wdc-persistence-domain' {
@@ -253,8 +252,7 @@ qb.addValueListField('recipientIds', { table: EN_CAMPAIGN_RECIPIENT, value: (r) 
 
 ## Aggregates
 
-`JsonQuery.aggregate(spec, options)` groups the rows of a mapping and computes measures — the same spec, measures and
-result as the memory `MemoryQuery.aggregate`:
+`JsonQuery.aggregate(spec, options)` groups the rows of a mapping and computes measures:
 
 - `groupBy`: the group keys by name — a scalar field of the mapping (read as the field reads), an expression of the
   table (read as the plain JSON value), or `{ over, kind }`.
@@ -310,43 +308,10 @@ The store example in `src/test-fixtures` shows complete repositories, including 
 `br.com.wdc.store` and is the model to follow: users, products, purchases with their items, and items with their
 purchase and product.
 
-## SQL ↔ memory correspondence
+## Semantics
 
-A repository written for SQL has a memory twin of the same shape: the same mapping declarations, the same options, the
-same results. What differs is only where the data is (a table instance and its columns, or a stored row and its
-properties) and who translates the criteria (the SQL repository, in its where clause; the memory mapping itself).
+What the repositories guarantee, checked end to end by the conformance suite (see [Conformance](#conformance)):
 
-| Feature                               | `wdc-persistence-sql`                                                                                                                      | `wdc-persistence-memory`                                                                                                      |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| Builder                               | `new JsonQueryBuilder<Bean, Table>()`, `setAlias`, `setTableFactory`, `setExecutor`                                                        | `new MemoryQueryBuilder<Bean, Row>()`, `setTable(table)` or `setTable((ctx) => table)`                                        |
-| Field, short form                     | `.addI64('id', (t) => t.ID)`                                                                                                               | `.addI64('id', (r) => r.id)`                                                                                                  |
-| Field, long form                      | `.addI64('id', get, set, (t, ctx) => t.ID)`                                                                                                | `.addI64('id', get, set, (r, ctx) => r.id)`                                                                                   |
-| Kinds                                 | `addI64/I32/F64/Dec/Str/Bit/Odt/Ldt/Date/Bin/Json`                                                                                         | the same                                                                                                                      |
-| Enum                                  | `addEnm('status', values, column)`; long: `(fn, get, set, sentinel, parser, column)`                                                       | `addEnm('status', values, column)`; long: `(name, get, set, column, sentinel)`                                                |
-| A kind chosen at run time             | `addScalar(fn, get, set, JsonValueKinds.x, sentinel, column)`                                                                              | `addField(name, get, set, column, sentinel)`                                                                                  |
-| Value list                            | `addValueListField('ids', { table, value, kind, where: (cq) => cq.child.FK.eq(cq.parent.ID), orderBy: (t) => t.POS })`                     | `addValueListField('ids', { table, value, kind, where: { parent: (r) => r.id, child: (r) => r.fk }, orderBy: (r) => r.pos })` |
-| To-one relation                       | `addBeanField('user', target, (cq) => cq.child.ID.eq(cq.parent.USER_ID), (k) => k.addI64('id', (t) => t.USER_ID))`                         | `addBeanField('user', target, { parent: (r) => r.userId, child: (r) => r.id }, (k) => k.addI64('id', (r) => r.userId))`       |
-| Collections                           | `addBeanListField` / `addBeanSetField('items', target, join)`                                                                              | the same                                                                                                                      |
-| Relation target                       | a `JsonQuery`, or `{ QUERY, applyConditions? }` (a repository class or object)                                                             | a `MemoryQuery`, or `{ QUERY }`                                                                                               |
-| Criteria of a relation                | `applyConditions(cq)` of the target (`cq.criteria`)                                                                                        | the target mapping's own criterion mappings                                                                                   |
-| Criteria of the root                  | the repository's where clause (`CriterionTranslator`)                                                                                      | `addCriterion`, `addKeyCriterion`, `addCriterionAny`, `addCriterionCondition`                                                 |
-| Ambient values                        | `QueryAmbient` of `wdc-persistence-domain`; `{ ambient }` per call; `ctx.ambient` in the callbacks                                         | the same                                                                                                                      |
-| Fetch                                 | `fetch(prj, where, { orderBy, offset, limit, key, ambient, executor })`                                                                    | `fetch(criteria, prj, { offset, limit, ambient })` (order: `setOrdering`; `RowCap` applied)                                   |
-| Count                                 | `fetchCount(where, { projection, ambient, executor })`                                                                                     | `count(criteria, { projection, ambient })`                                                                                    |
-| Slice and total                       | `fetchAndCount(prj, where, { orderBy, offset, limit, key, ambient, executor })`: one statement                                             | `fetchAndCount(criteria, prj, { offset, limit, ambient })`: one pass over the rows                                            |
-| Aggregate                             | `await Q.aggregate({ groupBy, measures, where, projection, having, orderBy }, { ambient, executor })`                                      | `Q.aggregate({ groupBy, measures, where, projection, having, orderBy }, { ambient })`                                         |
-| Aggregate `where` / `having`          | a `WhereClause` / `(exprs) => Condition`                                                                                                   | the criteria or `(row) => boolean` / `(result) => boolean`                                                                    |
-| Measures                              | `Measure.count/countDistinct/sum/avg/min/max(over, { kind, scale })`                                                                       | the same                                                                                                                      |
-| Aggregate result                      | `[{ <group keys>, <measures> }]`, flat, ordered by the group keys                                                                          | the same                                                                                                                      |
-| Owned list                            | `await diffChildren(executor, { table, ownerColumn, ownerKey, positionColumn` or `key, oldItems, newItems, write, changed?, batchSize? })` | `diffChildren({ table, oldRows, newItems, write, changed? })`                                                                 |
-| Owned list result                     | `{ inserted, updated, deleted }`                                                                                                           | the same                                                                                                                      |
-| Multi-row insert                      | `insertInto(t).values(items, (row, item, i) => …)`                                                                                         | `table.insertAll(rows)`                                                                                                       |
-| Composite key                         | `row(a, b).in(…)`; the `key` fetch option                                                                                                  | keys are plain values                                                                                                         |
-| Another table in a filter or ordering | `ctx.join(t, new JsonJoin(name, build))`, joined on demand                                                                                 | the stored rows (a cached index or sum)                                                                                       |
-| Lookup by key                         | the database's index                                                                                                                       | `addKeyCriterion` (`RowSource.get`)                                                                                           |
-| Child query accessors                 | `cq.child`, `cq.parent` (`getChildTable()`, `getSuperTable()`)                                                                             | `{ parent, child }` of the join                                                                                               |
-
-The same semantics on both sides, checked by the shared conformance suite:
 
 - A relation whose key column is null (any of them) has **no** bean; a key that points to no row (a loose reference)
   gives the bean **with its key**, also when the projection asks for more.
@@ -361,12 +326,6 @@ The same semantics on both sides, checked by the shared conformance suite:
   group keys ascending (nulls last) unless `orderBy` says otherwise (descending: nulls first).
 - `diffChildren` updates the changed positions, inserts the new ones, deletes those past the new length; a column the
   new row does not write keeps its value.
-
-Left apart on purpose: SQL `fetch` takes a where clause (the repository translates the criteria) where memory takes the
-criteria (the mapping translates them); SQL addresses an owned list's rows by owner and position (or key) and writes
-columns, memory is given the stored rows and returns whole rows; a to-one join that matches two rows repeats the parent
-row in SQL (a lateral join) and takes the first in memory; text orders by the column's collation in SQL and by code
-unit in memory (`COLLATE "C"` makes them meet).
 
 ## Declaring a mapping
 
@@ -400,11 +359,11 @@ static readonly QUERY = new JsonQueryBuilder<Purchase, EnPurchase>()
   other on first use. A mapping that refers to itself (directly or through another) needs its type written
   (`const PRODUCT: JsonQuery<Product, EnProduct> = …`), as any self-referring TypeScript constant.
 
-## Conformance with the memory backend
+## Conformance
 
-`src/test-fixtures/conformance.test.ts` runs the store conformance suite of `wdc-persistence-memory/conformance` over
-SQL, with `wdc-persistence-node`'s `TransactionServiceImpl` driving the transactions — the integration test of
-SQL + persistence. The fixtures (`src/test-fixtures`) are test-only and are not compiled into `lib/`.
+`src/test-fixtures/conformance.test.ts` runs the store conformance suite (`src/test-fixtures/conformance`: the store's
+domain, its repository contracts and the checks) over SQL, with the transactions of `wdc-persistence-node` and of
+`wdc-persistence-pglite` — the integration test of SQL + persistence. The fixtures (`src/test-fixtures`) are test-only and are not compiled into `lib/`.
 
 Every check of the suite runs here: the store's schema has what the checks need beyond the Java store (a product's
 `DETAILS JSONB` and `REPLACEMENTID BIGINT`, a loose reference with no foreign key), and the store implements
@@ -423,8 +382,8 @@ WDC_PG_URL=postgres://postgres:wdc@127.0.0.1:55432/postgres pnpm --filter wdc-pe
 docker stop wdc-fw-pg
 ```
 
-The conformance schema declares its text columns `COLLATE "C"`, so text orders by code point as in memory, whatever
-the server's locale. With the default collation of a server, ordering and `<`/`>` on text follow its locale instead.
+The conformance schema declares its text columns `COLLATE "C"`, so text orders by code point, the same on every
+server, whatever its locale. With the default collation of a server, ordering and `<`/`>` on text follow its locale instead.
 
 ## Differences from the Java version
 
@@ -445,8 +404,8 @@ field short forms (`addXxx(name, column)`, `addEnm(name, values, column)`) and t
 (`addBeanField(name, target, join, key?)`, `addBeanListField`/`addBeanSetField(name, target, join)`, with a
 `RelationTarget`: a query or `{ QUERY, applyConditions? }`), `cq.child`/`cq.parent`, `addDate` (and
 `RelationKey.addDate`, `JsonValueKinds.date`), `addJson`, `addValueListField(fn, spec)`, `addScalar` and
-`JsonValueKinds`, filtered to-one relations (`ProjectionValues.filtered`), `JsonQuery.aggregate(spec)` and `Measure`
-(the memory spec and result), `fetchCount` options, `Select` joins (`join`, `leftJoin`, `leftJoinLateral`), `groupBy`
+`JsonValueKinds`, filtered to-one relations (`ProjectionValues.filtered`), `JsonQuery.aggregate(spec)` and `Measure`,
+`fetchCount` options, `Select` joins (`join`, `leftJoin`, `leftJoinLateral`), `groupBy`
 and `having`, `row(...)`, multi-row `Insert.values`, `InsertRow`, `ColumnSetter`, `Update.hasValues`, `diffChildren`
 (by position or by key) and `sameValue`, joins on demand (`JsonJoin`, `QueryContext.join`, `attachJoins`,
 `checkJoins`).
@@ -458,7 +417,7 @@ Behavior changes:
 - **A missing related row keeps the key.** A relation projected beyond its key whose related row is missing reads
   `{ <key fields> }` from this row's columns. Before, the field was left unset.
 - **To-one relations are lateral joins.** The results are the same, but a correlation matching two rows now repeats
-  the parent row instead of failing ("more than one row returned by a subquery"); memory takes the first.
+  the parent row instead of failing ("more than one row returned by a subquery").
 - **Rows without a decimal field are parsed with `JSON.parse`.** `JsonText` includes `number`; a custom reader of
   `fromJson` values must accept a `number` where it expected a `JsonNumber`.
 - **Callback signatures gained a context**: `ColumnOf` is `(table, ctx)` (and accepts a nullable column),

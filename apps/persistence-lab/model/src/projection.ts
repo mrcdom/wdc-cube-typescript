@@ -23,7 +23,7 @@ import { StockMoveCriteria, ProductCriteria } from './criteria.js'
  * and the slice the collection carries (`{ shape, where?, limit?, offset? }`).
  *
  * Reading it back needs to know each field's kind, to put the right marker in place: that is what a {@link Shape}
- * says. The SQL and memory mappings of the back end declare the same fields; this is the client's half of them.
+ * says. The SQL mappings of the back end declare the same fields; this is the client’s half of them.
  */
 
 const PV = ProjectionValues.INSTANCE

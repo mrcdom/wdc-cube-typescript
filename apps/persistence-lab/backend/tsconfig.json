@@ -13,7 +13,6 @@
   "references": [
     { "path": "../model" },
     { "path": "../../../libs/persistence-domain" },
-    { "path": "../../../libs/persistence-memory" },
     { "path": "../../../libs/persistence-pglite" },
     { "path": "../../../libs/persistence-sql" }
   ]

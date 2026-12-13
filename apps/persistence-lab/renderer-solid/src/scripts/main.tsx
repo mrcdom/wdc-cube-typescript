@@ -38,7 +38,7 @@ function App() {
 }
 
 async function boot() {
-    // The back end — PGlite, the memory backend, the scenarios — runs in a worker of its own.
+    // The back end — PGlite, the repositories, the scenarios — runs in a worker of its own.
     LabService.INSTANCE.connect(new Worker(new URL('./lab.worker.ts', import.meta.url), { type: 'module' }))
 
     registerServices()

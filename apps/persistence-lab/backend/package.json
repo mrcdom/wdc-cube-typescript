@@ -21,7 +21,6 @@
     "@electric-sql/pglite": "^0.6.3",
     "wdc-persistence-domain": "workspace:*",
     "wdc-persistence-lab-model": "workspace:*",
-    "wdc-persistence-memory": "workspace:*",
     "wdc-persistence-pglite": "workspace:*",
     "wdc-persistence-sql": "workspace:*"
   }

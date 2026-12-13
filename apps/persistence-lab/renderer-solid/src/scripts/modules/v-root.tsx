@@ -44,7 +44,7 @@ export function RootView(props: ViewProps<RootScope>): JSX.Element {
                         class={Css.resetButton}
                         disabled={props.scope.resetting}
                         onClick={() => props.scope.onReset()}
-                        title="Drop the tables, create them again and load the seed — on SQL and on memory"
+                        title="Drop the tables, create them again and load the seed"
                     >
                         <Glyph name="reset" size={14} />
                         {props.scope.resetting ? 'Restoring…' : 'Restore the seed'}

@@ -3,8 +3,8 @@ import { createLabBackend, useSources } from 'wdc-persistence-lab-backend'
 import type { LabCall, LabReply } from 'wdc-persistence-lab-model'
 
 /**
- * The lab's back end, off the page's thread: PGlite (PostgreSQL in WebAssembly) and the memory backend, the
- * repositories over each, and the scenarios. The page sends a `LabCall` and gets a `LabReply` of the same id.
+ * The lab's back end, off the page's thread: PGlite (PostgreSQL in WebAssembly), the repositories over it, and the
+ * scenarios. The page sends a `LabCall` and gets a `LabReply` of the same id.
  */
 
 // The back end shows the regions of its own source that ran: Vite hands its files over as text.

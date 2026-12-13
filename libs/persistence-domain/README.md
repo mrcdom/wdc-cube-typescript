@@ -9,9 +9,9 @@ The domain contracts of the WDC persistence framework, ported from the Java modu
   supplies the marker values. `ProjectionList`/`ProjectionSet` carry 1:N children together with their criteria and
   slice, `ProjectionValues.filtered(bean, criteria)` (`criteriaOf`) a to-one relation's criteria, and
   `ProjectionCollectionCodec` sends those on the wire.
-- **Shared by the backends**: `QueryAmbient`, the ambient values of a query (language, reference day…), which an
-  application augments once (`declare module 'wdc-persistence-domain'`) for both `wdc-persistence-sql` and
-  `wdc-persistence-memory`; and `BeanKeys<B, V>`, the properties of a bean holding a `V`, which type-checks the short
+- **Shared with the implementations**: `QueryAmbient`, the ambient values of a query (language, reference day…), which
+  an application augments once (`declare module 'wdc-persistence-domain'`) for `wdc-persistence-sql`; and
+  `BeanKeys<B, V>`, the properties of a bean holding a `V`, which type-checks the short
   form of their field declarations (`addI64('id', column)`).
 - **Repositories**: `ReadOnlyRepository` and `Repository` (all async), their `Abstract*` base classes, `Page`,
   `Counted`, `RowCap` (the row cap and the slice rules) and `Repository.changed`. `fetchAndCount(criteria, offset,
@@ -24,8 +24,8 @@ The domain contracts of the WDC persistence framework, ported from the Java modu
   know about HTTP.
 
 The package has no runtime dependencies and uses no Node APIs, so it runs in browsers, service workers and Node.
-Implementations live elsewhere: `wdc-persistence-sql` (PostgreSQL), `wdc-persistence-memory` (in-memory) and
-`wdc-persistence-node` (transactions on Node).
+Implementations live elsewhere: `wdc-persistence-sql` (PostgreSQL), and the transactions of `wdc-persistence-node`
+(on Node) and `wdc-persistence-pglite` (PGlite, in the browser).
 
 ## Usage
 

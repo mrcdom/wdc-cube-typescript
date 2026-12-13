@@ -1,6 +1,5 @@
 export * from './sql/queries.js'
 export * from './sql/repositories.js'
-export * from './memory/store.js'
 export * from './database.js'
 export * from './lab.js'
 export * from './recorder.js'

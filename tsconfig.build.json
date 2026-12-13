@@ -23,9 +23,6 @@
       "path": "libs/persistence-node"
     },
     {
-      "path": "libs/persistence-memory"
-    },
-    {
       "path": "libs/persistence-sql"
     },
     {

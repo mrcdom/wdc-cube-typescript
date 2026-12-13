@@ -37,7 +37,7 @@ export interface ReadOnlyRepository<E, C, K> {
     /**
      * The rows of a slice, as {@link fetch} answers them, and how many rows match in all, as {@link count} does — in
      * one go. The default asks `count` and then `fetch`; an implementation that can ask both at once (one statement on
-     * SQL, one pass over the rows in memory) overrides it, and {@link fetchPage} follows.
+     * SQL) overrides it, and {@link fetchPage} follows.
      *
      * The two numbers come from the same reading: on SQL, one statement sees one snapshot, so the total agrees with
      * the rows even outside a transaction.

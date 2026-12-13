@@ -1,9 +1,11 @@
-# Publishes the showcase to GitHub Pages.
+# Publishes the examples to GitHub Pages, as one site: the showcase at its root,
+# the persistence lab under `persistence-lab/`.
 #
-# The whole example is static: it routes on the hash, so no server rewrites are
-# needed, and its API is a service worker, so there is no server at all. That is
-# what makes a link to a filtered board something anyone can open.
-name: Showcase
+# Both are static. They route on the hash, so no server rewrites are needed. The
+# showcase's API is a service worker, and the lab's database is PGlite in a Web
+# Worker, so there is no server at all. That is what makes a link to a filtered
+# board, or to a scenario with its inputs, something anyone can open.
+name: Pages
 
 on:
   push:
@@ -37,8 +39,8 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The libraries and the presentation layer, which the renderer typechecks
-      # against before Vite builds it.
+      # The libraries and the presentation layers, which the renderers typecheck
+      # against before Vite builds them.
       - run: pnpm compile
 
       - run: pnpm --filter wdc-cube-showcase-renderer-solid run build
@@ -46,9 +48,20 @@ jobs:
           # A project site lives under the repository's name.
           PUBLIC_BASE_PATH: /wdc-cube-typescript/
 
+      - run: pnpm --filter wdc-persistence-lab-renderer-solid run build
+        env:
+          PUBLIC_BASE_PATH: /wdc-cube-typescript/persistence-lab/
+
+      # One artifact for the one site: the showcase's build is the root, the
+      # lab's goes in the folder its base names.
+      - run: |
+          mkdir -p site
+          cp -R apps/cube-showcase/renderer-solid/build/. site/
+          cp -R apps/persistence-lab/renderer-solid/build site/persistence-lab
+
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: apps/cube-showcase/renderer-solid/build
+          path: site
 
   deploy:
     needs: build

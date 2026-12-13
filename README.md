@@ -65,12 +65,14 @@ pnpm start:angular    # runs the Angular tutorial at http://localhost:3001
 pnpm start:webc       # runs the custom-element tutorial at http://localhost:3002
 pnpm start:solid      # runs the SolidJS tutorial at http://localhost:3003
 pnpm start:showcase   # runs the showcase at http://localhost:3004
+pnpm start:lab        # runs the persistence lab at http://localhost:3005
 ```
 
-The showcase is also published at <https://mrcdom.github.io/wdc-cube-typescript/>, which is
-possible because it is static all the way down: it routes on the hash, so no
-server rewrites are needed, and its API is a service worker, so there is no
-server at all.
+The showcase is also published at <https://mrcdom.github.io/wdc-cube-typescript/>, and the
+persistence lab at <https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/>. Both are
+possible because they are static all the way down: they route on the hash, so no server
+rewrites are needed, the showcase's API is a service worker and the lab's database runs in a
+Web Worker, so there is no server at all.
 
 ## Commands
 

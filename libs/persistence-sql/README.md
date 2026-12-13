@@ -49,6 +49,8 @@ surrogate before the statement runs, and turns SQLSTATE class 23 (unique, foreig
 `ConstraintViolationException` and 22001/22003/22021 into `InvalidRequestException`. Repositories should run through
 it.
 
+To see it run, open the [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/): every page runs a real query on PostgreSQL in the browser and shows the statements this library sent, with the repository code behind them. [The slice and the total at once](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=paging&ch-run=fetchAndCount) is a good first stop.
+
 ## Usage
 
 ```ts

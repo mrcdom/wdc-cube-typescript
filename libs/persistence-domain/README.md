@@ -27,6 +27,8 @@ The package has no runtime dependencies and uses no Node APIs, so it runs in bro
 Implementations live elsewhere: `wdc-persistence-sql` (PostgreSQL), and the transactions of `wdc-persistence-node`
 (on Node) and `wdc-persistence-pglite` (PGlite, in the browser).
 
+To see these contracts at work, open the [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/): every page runs a real query on PostgreSQL in the browser and shows the SQL. [Criteria from the wire](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=criteria&ch-run=filter) and [Fetch with a projection](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=projections&ch-run=fetch) are good first stops.
+
 ## Usage
 
 ```ts

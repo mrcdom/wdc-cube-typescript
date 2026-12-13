@@ -54,6 +54,17 @@ export class ConstraintViolationException extends InvalidRequestException {
     }
 }
 
+/**
+ * More rows match than the request may take: an export past its ceiling, a scan past what the backend answers. Nothing
+ * is cut in silence — the caller narrows the criteria, or pages with a cursor. A request that is wrong (400).
+ */
+export class ResultTooLargeException extends InvalidRequestException {
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options)
+        this.name = 'ResultTooLargeException'
+    }
+}
+
 /** What was asked for does not exist (404 over REST). */
 export class NotFoundException extends BusinessException {
     constructor(message: string, options?: ErrorOptions) {

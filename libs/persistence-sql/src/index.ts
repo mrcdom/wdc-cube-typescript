@@ -45,6 +45,7 @@ export {
     type FieldOrValue
 } from './sql/Field.js'
 export { Table, Column, DerivedTable, Sequence, type TableLike, type ColumnOptions } from './sql/Table.js'
+export { wordsDdl, wordsIndex, type WordsDdlOptions } from './sql/Words.js'
 export {
     Statement,
     Select,

@@ -12,12 +12,30 @@ import {
     criteriaOf,
     hasCriteria,
     hasSlice,
+    Cursor,
+    InvalidRequestException,
+    RowCap,
     type BeanKeys,
-    type Counted
+    type Counted,
+    type CursorValue,
+    type Slice
 } from 'wdc-persistence-domain'
 
-import { Condition, exists, fieldOf, inline, row, SortField, sql, subquery, type Field } from '../sql/Field.js'
-import { quoteName, type SqlNode } from '../sql/Sql.js'
+import {
+    and,
+    Condition,
+    exists,
+    falseCondition,
+    fieldOf,
+    inline,
+    row,
+    SortField,
+    sql,
+    subquery,
+    val,
+    type Field
+} from '../sql/Field.js'
+import { quoteName, renderSql, type SqlNode } from '../sql/Sql.js'
 import {
     fetchCount,
     select,
@@ -28,7 +46,7 @@ import {
     type SqlExecutor,
     type SqlRow
 } from '../sql/Statement.js'
-import { Column, type Table } from '../sql/Table.js'
+import { Column, DerivedTable, type Table } from '../sql/Table.js'
 import {
     measureSql,
     type AggregateOrder,
@@ -43,6 +61,7 @@ import { JsonChildQueryBuilder } from './JsonChildQueryBuilder.js'
 import { jsonFieldEntry, type JsonDialect, type JsonFieldEntry } from './JsonDialect.js'
 import type {
     CountOptions,
+    CursorOptions,
     FetchOptions,
     JsonQuery,
     LateralJoin,
@@ -93,6 +112,45 @@ const DATE_SENTINEL = -62135596800000
 
 function isJsonObject(value: JsonText): value is { [key: string]: JsonText } {
     return typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof JsonNumber)
+}
+
+/**
+ * The rows past the cursor's values in an order, as branches whose union is those rows and each of which an index on
+ * the order's columns reads as one range, in order:
+ *
+ * - a run of fields in one direction, with values, is one row comparison — `("NAME", "ID") > ($1, $2)` — which the
+ *   index answers by seeking, at any depth;
+ * - the nulls the order puts after the values are branches of their own (`"NAME" IS NULL`), which PostgreSQL drops
+ *   for a `NOT NULL` column;
+ * - a null value of the cursor gives the rows that follow the nulls, or are null too and past the rest.
+ *
+ * Nulls go where PostgreSQL puts them: last when ascending, first when descending, unless the order says.
+ */
+function pastCursor(sort: readonly SortField[], values: readonly CursorValue[]): Condition[] {
+    const nullsLast = (s: SortField) => (s.nulls ?? (s.order === 'ASC' ? 'LAST' : 'FIRST')) === 'LAST'
+    const equal = (from: number, to: number): Condition[] =>
+        sort
+            .slice(from, to)
+            .map((s, k) => (values[from + k] === null ? s.field.isNull() : s.field.eq(values[from + k])))
+    const pastFrom = (i: number): Condition[] => {
+        if (i >= sort.length) return []
+        const first = sort[i]!
+        if (values[i] === null) {
+            const rest = pastFrom(i + 1).map((b) => and(first.field.isNull(), b))
+            return nullsLast(first) ? rest : [first.field.isNotNull(), ...rest]
+        }
+        let j = i
+        while (j < sort.length && sort[j]!.order === first.order && values[j] !== null) j++
+        const fields = row(...sort.slice(i, j).map((s) => s.field))
+        const cursor = row(...values.slice(i, j).map((v) => val(v)))
+        const branches: Condition[] = [first.order === 'ASC' ? fields.gt(cursor) : fields.lt(cursor)]
+        for (let k = i; k < j; k++) {
+            if (nullsLast(sort[k]!)) branches.push(and(...equal(i, k), sort[k]!.field.isNull()))
+        }
+        const prefix = equal(i, j)
+        return [...branches, ...pastFrom(j).map((b) => and(...prefix, b))]
+    }
+    return pastFrom(0)
 }
 
 function fieldList(value: Field<unknown> | readonly Field<unknown>[]): readonly Field<unknown>[] {
@@ -1369,6 +1427,115 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         return { items, totalItems: offset > 0 ? await fetchCount(executor, total) : 0 }
     }
 
+    async fetchAfter(
+        prjBean: B | null | undefined,
+        whereClause: WhereClause<T>,
+        options: CursorOptions<T>
+    ): Promise<Slice<B>> {
+        this.#check(prjBean)
+        const limit = options.limit
+        if (!Number.isInteger(limit) || limit < 1 || limit > RowCap.MAX_ROWS) {
+            throw new InvalidRequestException(
+                `a step of a cursor takes 1 to ${RowCap.MAX_ROWS} rows, not ${String(limit)}`
+            )
+        }
+        this.#builder.runLazyInit()
+        const ctx = new QueryContext(this.#me.dialect(), options.ambient)
+        const name = this.#me.tableName()
+        const keyOf = options.key ?? ((t: T) => t.primaryKey())
+        // The order, and the key after it: every row has one place, so no row is repeated or lost between steps.
+        const orderOf = (table: T, c: QueryContext): SortField[] => {
+            const keyColumns = fieldList(keyOf(table))
+            if (keyColumns.length === 0) {
+                throw new Error(`fetchAfter: the mapping ${name} has no key to break the ties of the order`)
+            }
+            return [...(options.orderBy?.(table, c) ?? []), ...keyColumns.map((k) => new SortField(k, 'ASC'))]
+        }
+        // The signature: the order rendered over a table of its own alias, its bound values (an ambient) included.
+        const signed = renderSql({
+            render: (rc) =>
+                orderOf(this.#me.newTable('c'), new QueryContext(this.#me.dialect(), options.ambient))
+                    .map((s) => s.render(rc))
+                    .join(', ')
+        })
+        const signature = Cursor.signature(name + ' ' + signed.sql + ' ' + JSON.stringify(signed.params))
+
+        const where = this.#filtered(ctx, prjBean, whereClause)
+        const tbKey = this.#me.newTable(name + ctx.nextUniqueInt())
+        const sort = orderOf(tbKey, ctx)
+        const after = options.after == null ? null : Cursor.decode(options.after, signature, sort.length)
+        const keyNames = fieldList(keyOf(tbKey)).map((_, i) => `_k${i + 1}`)
+        const sortNames = sort.map((_, i) => `_o${i + 1}`)
+        const byNames = sort.map((s, i) => new SortField(inline(quoteName(sortNames[i]!)), s.order, s.nulls))
+        /** The keys and order values of the rows of one branch, in order, one more than the limit. */
+        const keysOf = (table: T, tableSort: readonly SortField[], branch: Condition | null): Select => {
+            const q = ctx.attachJoins(
+                select(
+                    ...fieldList(keyOf(table)).map((column, i) => column.as(keyNames[i]!)),
+                    ...tableSort.map((s, i) => s.field.as(sortNames[i]!))
+                ).from(table),
+                table
+            )
+            where(table, q, ctx)
+            if (branch !== null) q.where(branch)
+            return q.orderBy(byNames).limit(limit + 1)
+        }
+        const branches = after === null ? [] : pastCursor(sort, after)
+        let keys: Select
+        if (after === null) {
+            keys = keysOf(tbKey, sort, null)
+        } else if (branches.length <= 1) {
+            keys = keysOf(tbKey, sort, branches[0] ?? falseCondition())
+        } else {
+            // One select per branch, each reading its own range of the index and stopping at the limit; the union is
+            // ordered and cut again. One OR of the branches makes the database read the index from its start.
+            const parts = branches.map((branch, b) => {
+                if (b === 0) return keysOf(tbKey, sort, branch)
+                const table = this.#me.newTable(name + ctx.nextUniqueInt())
+                const tableSort = orderOf(table, ctx)
+                return keysOf(table, tableSort, pastCursor(tableSort, after)[b]!)
+            })
+            const union: SqlNode = { render: (rc) => parts.map((p) => `(${p.render(rc)})`).join(' UNION ALL ') }
+            keys = select(...[...keyNames, ...sortNames].map((n) => inline(quoteName(n))))
+                .from(new DerivedTable(union, 'u' + ctx.nextUniqueInt()))
+                .orderBy(byNames)
+                .limit(limit + 1)
+        }
+
+        const tbSlice = keys.asTable('k' + ctx.nextUniqueInt())
+        const tbRoot = this.#me.newTable(name + ctx.nextUniqueInt())
+        const rootKey = fieldList(keyOf(tbRoot))
+        const joins: LateralJoin[] = []
+        const projection = this.projection(ctx, tbRoot, prjBean, joins)
+        // the values of the order as text: a parameter of the next step reads them back as the column's type
+        const cursorNames = sort.map((_, i) => `_c${i + 1}`)
+        const query = select(
+            ctx
+                .dialect()
+                .jsonText(projection)
+                .as(name + '_json'),
+            ...sortNames.map((n, i) => sql`(${new Column(tbSlice, n)})::text`.as(cursorNames[i]!))
+        )
+            .from(tbSlice)
+            .join(tbRoot, ...rootKey.map((column, i) => column.eq(new Column(tbSlice, keyNames[i]!))))
+        ctx.attachJoins(addJoins(query, joins), tbRoot)
+        query.orderBy(sort.map((s, i) => new SortField(new Column(tbSlice, sortNames[i]!), s.order, s.nulls)))
+        ctx.checkJoins()
+
+        const rows = await query.fetch(options.executor ?? this.#me.executor())
+        const page = rows.slice(0, limit)
+        const items = this.#beansOf(ctx, page)
+        const last = page[page.length - 1]
+        const next =
+            rows.length > limit && last !== undefined
+                ? Cursor.encode(
+                      signature,
+                      cursorNames.map((n) => (typeof last[n] === 'string' ? last[n] : null))
+                  )
+                : null
+        return { items, next }
+    }
+
     fetchToList(prjBean: B | null | undefined, whereClause: WhereClause<T>, options?: FetchOptions<T>): Promise<B[]> {
         return this.fetch(prjBean, whereClause, options)
     }
@@ -1401,7 +1568,9 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const scalarOf = (name: string): ScalarField<B, T> => {
             const scalar = this.#me.scalar(name)
             if (scalar === undefined) {
-                throw new Error(`aggregate: ${name} is not a scalar field of the mapping ${this.#me.tableName()}`)
+                throw new InvalidRequestException(
+                    `aggregate: ${name} is not a scalar field of the mapping ${this.#me.tableName()}`
+                )
             }
             return scalar
         }
@@ -1429,11 +1598,11 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
             return { name: name as string, ...measureSql(measure as Measure<unknown>, source?.expr, source?.kind) }
         })
         if (groups.length === 0 && measures.length === 0) {
-            throw new Error('aggregate: nothing to select')
+            throw new InvalidRequestException('aggregate: nothing to select')
         }
         const all = [...groups, ...measures]
         if (new Set(all.map((x) => x.name)).size !== all.length) {
-            throw new Error('aggregate: a name is declared twice')
+            throw new InvalidRequestException('aggregate: a name is declared twice')
         }
         if (all.some((x) => x.kind.exact)) {
             ctx.requireExactNumbers()
@@ -1457,9 +1626,19 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         for (const o of order) {
             const expr = all.find((x) => x.name === o.by)?.expr
             if (expr === undefined) {
-                throw new Error(`aggregate: cannot order by ${o.by}, which is neither a group key nor a measure`)
+                throw new InvalidRequestException(
+                    `aggregate: cannot order by ${o.by}, which is neither a group key nor a measure`
+                )
             }
             query.orderBy(o.desc === true ? expr.desc() : expr.asc())
+        }
+        if (spec.limit !== undefined) {
+            if (!Number.isInteger(spec.limit) || spec.limit < 1) {
+                throw new InvalidRequestException(
+                    `aggregate: the limit must be a positive integer, not ${String(spec.limit)}`
+                )
+            }
+            query.limit(spec.limit)
         }
 
         ctx.checkJoins()

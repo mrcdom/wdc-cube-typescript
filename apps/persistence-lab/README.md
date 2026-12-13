@@ -28,6 +28,10 @@ The production build is a static site: `pnpm --filter wdc-persistence-lab-render
 PGlite: 9.5 MB of WebAssembly (3.5 MB gzipped) and a 6.3 MB data file. The database lives in memory and is rebuilt
 from the seed on every visit, in about a second.
 
+The lab is published at <https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/>, next to the showcase: the
+`Pages` workflow builds it with `PUBLIC_BASE_PATH=/wdc-cube-typescript/persistence-lab/` and puts it in that folder of
+the site.
+
 PGlite has a single session. Because of that, `requiresNew` inside a transaction, which would need a second one, is
 refused by `wdc-persistence-pglite`; the transactions chapter shows the refusal, and `requiresNew` with no transaction
 open.

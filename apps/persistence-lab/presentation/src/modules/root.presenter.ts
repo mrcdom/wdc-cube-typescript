@@ -146,7 +146,6 @@ export class RootPresenter extends ApplicationPresenter<RootScope> {
             const info = await service.fetchInfo()
             this.scope.database = info.database
             this.scope.version = info.version
-            this.scope.twoSessions = info.twoSessions
         } catch (caught) {
             this.scope.database = 'unreachable'
             this.scope.version = caught instanceof Error ? caught.message : String(caught)

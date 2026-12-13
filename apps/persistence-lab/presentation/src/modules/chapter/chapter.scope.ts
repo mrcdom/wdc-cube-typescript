@@ -30,10 +30,11 @@ export class InputScope extends Scope {
     onPreset = Scope.ASYNC_ACTION_NUMBER
 }
 
-/** One statement a backend sent to the database, as the recording pool saw it. */
+/** One statement a backend sent to the database, as the recording session saw it. */
 @Observable
 export class StatementScope extends Scope {
-    @observe() connection = 0
+    /** Its place in the run, from 1. */
+    @observe() number = 0
     @observe() sql = ''
     @observe() params = ''
     @observe() rows = 0
@@ -57,7 +58,7 @@ export class BackendRunScope extends Scope {
     @observe() statements: StatementScope[] = []
 }
 
-/** A region of the server's source that ran. */
+/** A region of the back end's source that ran. */
 @Observable
 export class SourceScope extends Scope {
     @observe() name = ''

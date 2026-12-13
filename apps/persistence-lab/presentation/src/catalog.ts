@@ -12,18 +12,18 @@ import {
 /**
  * What the lab teaches, chapter by chapter: the text a page shows, and the inputs a scenario takes.
  *
- * The scenarios themselves live on the server (`server/src/demos`), under the same chapter and scenario names. A page
- * never describes what a scenario does in code — the server sends the regions of its own source that ran.
+ * The scenarios themselves live in the back end (`backend/src/demos`), under the same chapter and scenario names. A
+ * page never describes what a scenario does in code — the back end sends the regions of its own source that ran.
  */
 
 /** The four libraries, as a chapter names them. */
-export type Library = 'domain' | 'sql' | 'memory' | 'node'
+export type Library = 'domain' | 'sql' | 'memory' | 'pglite'
 
 export const LIBRARIES: Readonly<Record<Library, string>> = {
     domain: 'wdc-persistence-domain',
     sql: 'wdc-persistence-sql',
     memory: 'wdc-persistence-memory',
-    node: 'wdc-persistence-node'
+    pglite: 'wdc-persistence-pglite'
 }
 
 export type InputSpec =
@@ -125,8 +125,8 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         intro: [
             'A projection is a bean whose fields hold markers (`ProjectionValues`): the fields present are the ones ' +
                 'to read, and the marker says the kind. A field absent from the projection is absent from the SQL.',
-            'Projections travel: the browser writes this one with the model’s codec, the server reads it back with ' +
-                'the same shape. What comes back is exactly what was asked — try removing a field.'
+            'Projections travel: the page writes this one with the model’s codec, and the back end — in its worker, ' +
+                'as a server would — reads it back with the same shape. What comes back is exactly what was asked — try removing a field.'
         ],
         scenarios: [
             {
@@ -186,7 +186,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                 title: 'Criteria from the wire',
                 lesson: [
                     'The presets are built in the browser with `ProductCriteria` and written with `toJson()`. The ' +
-                        'server reads them with `ProductCriteria.fromJson` and runs a count and a fetch.',
+                        'back end reads them with `ProductCriteria.fromJson` and runs a count and a fetch.',
                     '`text` is a criterion of its own over two columns — the name and the sku — the way a search box ' +
                         'is offered without exposing alternative groups.'
                 ],
@@ -217,7 +217,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                 title: 'Alternative groups (anyOf)',
                 lesson: [
                     'Two groups ORed, and a condition outside them ANDed: (a GOOD named “Blue…” or anything priced 300 ' +
-                        'or more) and active. The groups are built on the server.'
+                        'or more) and active. The groups are built in the back end, where a server would build them.'
                 ]
             },
             {
@@ -553,14 +553,14 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'transactions',
         title: 'Transactions',
         icon: 'shield',
-        summary: 'One contract over a database connection and over memory: propagation, rollback, after-commit tasks.',
-        libraries: ['domain', 'node', 'memory'],
+        summary: 'One contract over a database session and over memory: propagation, rollback, after-commit tasks.',
+        libraries: ['domain', 'pglite', 'memory'],
         intro: [
             '`TransactionService` is the contract: `required`, `requiresNew`, `mandatory`, `supports`, ' +
-                '`notSupported`, `never`, and `afterCommit`. `wdc-persistence-node` implements it over a pool of ' +
-                'connections, keeping the transaction in the asynchronous flow; `wdc-persistence-memory` over its ' +
+                '`notSupported`, `never`, and `afterCommit`. `wdc-persistence-pglite` implements it over PGlite’s ' +
+                'one session, running one flow at a time; `wdc-persistence-memory` over its ' +
                 'tables, with a journal it plays back on rollback.',
-            'Look at the statements: BEGIN, COMMIT and ROLLBACK are in the log, with the connection each ran on.'
+            'Look at the statements: BEGIN, COMMIT and ROLLBACK are in the log, beside the statements they enclose.'
         ],
         scenarios: [
             {
@@ -591,9 +591,9 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                 id: 'requiresNew',
                 title: 'requiresNew',
                 lesson: [
-                    'The inner transaction runs on a second connection and commits on its own; the outer one is ' +
-                        'rolled back. On PGlite — one session — this cannot run on SQL: start the lab with ' +
-                        '`WDC_PG_URL` to see it.'
+                    'The inner transaction commits on its own; the outer one is rolled back. It needs a second ' +
+                        'session beside the open transaction: memory runs it, and PGlite — one session — cannot, so ' +
+                        '`wdc-persistence-pglite` refuses it with `TransactionSystemException` instead of waiting.'
                 ]
             },
             {

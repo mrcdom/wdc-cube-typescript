@@ -382,6 +382,27 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(msw@3.0.8(@types/node@26.6.11)(typescript@7.0.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2))
 
+  apps/persistence-lab/backend:
+    dependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.6.3
+        version: 0.6.3
+      wdc-persistence-domain:
+        specifier: workspace:*
+        version: link:../../../libs/persistence-domain
+      wdc-persistence-lab-model:
+        specifier: workspace:*
+        version: link:../model
+      wdc-persistence-memory:
+        specifier: workspace:*
+        version: link:../../../libs/persistence-memory
+      wdc-persistence-pglite:
+        specifier: workspace:*
+        version: link:../../../libs/persistence-pglite
+      wdc-persistence-sql:
+        specifier: workspace:*
+        version: link:../../../libs/persistence-sql
+
   apps/persistence-lab/model:
     dependencies:
       wdc-persistence-domain:
@@ -417,6 +438,9 @@ importers:
       wdc-cube-solid:
         specifier: workspace:*
         version: link:../../../libs/cube-solid
+      wdc-persistence-lab-backend:
+        specifier: workspace:*
+        version: link:../backend
       wdc-persistence-lab-model:
         specifier: workspace:*
         version: link:../model
@@ -439,40 +463,6 @@ importers:
       wdc-cube-test:
         specifier: workspace:*
         version: link:../../../libs/cube-test
-      wdc-persistence-lab-server:
-        specifier: workspace:*
-        version: link:../server
-
-  apps/persistence-lab/server:
-    dependencies:
-      '@electric-sql/pglite':
-        specifier: ^0.6.3
-        version: 0.6.3
-      pg:
-        specifier: ^8.23.1
-        version: 8.23.1
-      wdc-persistence-domain:
-        specifier: workspace:*
-        version: link:../../../libs/persistence-domain
-      wdc-persistence-lab-model:
-        specifier: workspace:*
-        version: link:../model
-      wdc-persistence-memory:
-        specifier: workspace:*
-        version: link:../../../libs/persistence-memory
-      wdc-persistence-node:
-        specifier: workspace:*
-        version: link:../../../libs/persistence-node
-      wdc-persistence-sql:
-        specifier: workspace:*
-        version: link:../../../libs/persistence-sql
-    devDependencies:
-      '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
-      '@types/pg':
-        specifier: ^8.23.1
-        version: 8.23.1
 
   libs/cube:
     dependencies:

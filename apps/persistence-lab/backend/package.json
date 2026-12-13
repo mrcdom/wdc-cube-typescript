@@ -1,8 +1,8 @@
 {
-  "name": "wdc-persistence-lab-server",
+  "name": "wdc-persistence-lab-backend",
   "version": "1.0.0",
   "private": true,
-  "description": "The lab's server: the schema and its data, the repositories over SQL and over memory, the transactions, and the HTTP endpoint the pages run scenarios through.",
+  "description": "The lab's back end, run by the page in a Web Worker: the schema and its data, the repositories over SQL (PGlite) and over memory, the transactions, and the scenarios the pages run.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -10,29 +10,19 @@
     ".": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
-    },
-    "./vite": {
-      "types": "./lib/vite.d.ts",
-      "default": "./lib/vite.js"
     }
   },
   "scripts": {
     "compile": "tsc -b",
     "build": "tsc -b",
-    "typecheck": "tsc -b",
-    "start": "node lib/start.js"
+    "typecheck": "tsc -b"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",
-    "pg": "^8.23.1",
     "wdc-persistence-domain": "workspace:*",
     "wdc-persistence-lab-model": "workspace:*",
     "wdc-persistence-memory": "workspace:*",
-    "wdc-persistence-node": "workspace:*",
+    "wdc-persistence-pglite": "workspace:*",
     "wdc-persistence-sql": "workspace:*"
-  },
-  "devDependencies": {
-    "@types/node": "26.6.11",
-    "@types/pg": "^8.23.1"
   }
 }

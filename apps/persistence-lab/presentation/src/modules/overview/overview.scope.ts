@@ -26,7 +26,6 @@ export class OverviewScope extends Scope {
     @observe() error?: string
     @observe() database = ''
     @observe() version = ''
-    @observe() twoSessions = false
     @observe() tables: TableRowScope[] = []
     @observe() chapters: ChapterCardScope[] = []
 

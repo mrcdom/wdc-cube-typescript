@@ -248,7 +248,7 @@ function Statement(props: { scope: StatementScope }): JSX.Element {
     return (
         <li class={{ [Css.statement]: true, [Css.control]: props.scope.control }}>
             <div class={Css.statementHead}>
-                <span>connection {props.scope.connection}</span>
+                <span>statement {props.scope.number}</span>
                 <Show when={!props.scope.control}>
                     <span>
                         {props.scope.rows} row{props.scope.rows === 1 ? '' : 's'}

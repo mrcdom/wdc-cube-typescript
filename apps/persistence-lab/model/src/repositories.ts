@@ -6,7 +6,7 @@ import { CategoryCriteria, ProductCriteria, StockMoveCriteria, TagCriteria } fro
 /**
  * The repository contracts of the lab.
  *
- * Each one is written twice on the server — over SQL (`wdc-persistence-sql`) and over memory
+ * Each one is written twice in the back end — over SQL (`wdc-persistence-sql`) and over memory
  * (`wdc-persistence-memory`) — and the lab runs the same use case on both and compares the answers. What a
  * repository must keep, whichever backend is underneath, is written here, on the abstract class.
  */

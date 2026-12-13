@@ -1,15 +1,7 @@
 import { PGlite } from '@electric-sql/pglite'
-import pg from 'pg'
 import type { QueryAmbient } from 'wdc-persistence-domain'
-import type { LabRepositories, ServerInfo, TableInfo } from 'wdc-persistence-lab-model'
-import {
-    TransactionAwareConnectionProvider,
-    TransactionServiceImpl,
-    type Connection,
-    type ConnectionPool,
-    type QueryResult
-} from 'wdc-persistence-node'
-import { PgConnectionPool } from 'wdc-persistence-node/pg'
+import type { LabRepositories, DatabaseInfo, TableInfo } from 'wdc-persistence-lab-model'
+import { PgliteTransactionService, type PgliteResult, type PgliteSession } from 'wdc-persistence-pglite'
 import { DataGuard, insertInto, type SqlExecutor } from 'wdc-persistence-sql'
 
 import { createMemoryRepositories, loadMemory, memoryCounts } from './memory/store.js'
@@ -30,96 +22,39 @@ import { useExecutor } from './sql/queries.js'
 import { createSqlRepositories } from './sql/repositories.js'
 
 /**
- * The lab's database, and the wiring every SQL repository runs through:
+ * The lab's database — a PGlite, PostgreSQL in WebAssembly, in the page's worker — and the wiring every SQL
+ * repository runs through:
  *
  * ```
- * repository → DataGuard → TransactionAwareConnectionProvider → RecordingPool → PGlite or pg
+ * repository → DataGuard → PgliteTransactionService.executor → RecordingSession → PGlite
  * ```
  *
- * - `TransactionServiceImpl` (wdc-persistence-node) opens and finishes the transactions: `BEGIN`, `COMMIT` and
- *   `ROLLBACK` are plain statements on a pooled connection, and the current transaction follows the async flow.
- * - `TransactionAwareConnectionProvider` hands a repository the current transaction's connection, or borrows one
- *   from the pool for a single statement outside a transaction.
+ * - `PgliteTransactionService` (wdc-persistence-pglite) owns the one session: it sends `BEGIN`, `COMMIT` and
+ *   `ROLLBACK`, and its executor runs each statement in the current transaction, or on its own outside one.
  * - `DataGuard` refuses values no column can hold, and turns the database's constraint errors into the domain's
  *   exceptions.
- * - `RecordingPool` is the lab's own: it tells the run what each connection sent.
+ * - `RecordingSession` is the lab's own: it tells the run what the session was sent.
  */
 
-// #region pglite-pool
-/**
- * A pool over PGlite. PGlite is one session, so the pool lends it to one borrower at a time and the others wait —
- * which is also why a `requiresNew` inside a transaction (a second connection while the first is held) cannot run
- * over it: it would wait forever.
- */
-class PglitePool implements ConnectionPool {
-    #tail: Promise<void> = Promise.resolve()
-
+// #region recording-session
+/** Every statement the session runs — the transaction's own included — goes to the current run's recording. */
+class RecordingSession implements PgliteSession {
     constructor(readonly db: PGlite) {}
 
-    acquire(): Promise<Connection> {
-        let free!: () => void
-        const turn = new Promise<void>((resolve) => (free = resolve))
-        const ready = this.#tail.then(() => new PgliteConnection(this.db, free))
-        this.#tail = this.#tail.then(() => turn)
-        return ready
-    }
-}
-
-class PgliteConnection implements Connection {
-    #released = false
-
-    constructor(
-        readonly db: PGlite,
-        readonly free: () => void
-    ) {}
-
-    async query<R>(sql: string, params?: readonly unknown[]): Promise<QueryResult<R>> {
-        if (this.#released) throw new Error('connection used after release')
-        const result = await this.db.query<R>(sql, params as unknown[] | undefined)
-        return { rows: result.rows, rowCount: result.rows.length > 0 ? result.rows.length : (result.affectedRows ?? 0) }
-    }
-
-    release(destroy?: boolean): void {
-        if (this.#released) return
-        this.#released = true
-        if (destroy) void this.db.query('ROLLBACK').then(this.free, this.free)
-        else this.free()
-    }
-}
-// #endregion pglite-pool
-
-/** Every connection it lends tells the current run what it sent. */
-class RecordingPool implements ConnectionPool {
-    #next = 1
-
-    constructor(readonly inner: ConnectionPool) {}
-
-    async acquire(): Promise<Connection> {
-        const connection = await this.inner.acquire()
-        return new RecordingConnection(connection, this.#next++)
-    }
-}
-
-class RecordingConnection implements Connection {
-    constructor(
-        readonly inner: Connection,
-        readonly number: number
-    ) {}
-
-    async query<R>(sql: string, params?: readonly unknown[]): Promise<QueryResult<R>> {
+    async query<R = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<PgliteResult<R>> {
         const started = performance.now()
         try {
-            const result = await this.inner.query<R>(sql, params)
-            Recorder.statement(this.number, {
+            const result = await this.db.query<R>(sql, params)
+            Recorder.statement({
                 sql,
                 params: [...(params ?? [])],
-                rows: result.rowCount ?? result.rows.length,
+                rows: result.rows.length > 0 ? result.rows.length : (result.affectedRows ?? 0),
                 ms: performance.now() - started,
                 firstRow: firstValue(result.rows[0])
             })
             return result
         } catch (caught) {
-            Recorder.statement(this.number, {
+            Recorder.statement({
                 sql,
                 params: [...(params ?? [])],
                 rows: null,
@@ -129,11 +64,8 @@ class RecordingConnection implements Connection {
             throw caught
         }
     }
-
-    release(destroy?: boolean): void {
-        this.inner.release(destroy)
-    }
 }
+// #endregion recording-session
 
 /** The first column of a row — for the lab's JSON queries, the row's JSON text as the database built it. */
 function firstValue(row: unknown): unknown {
@@ -145,70 +77,34 @@ function firstValue(row: unknown): unknown {
 }
 
 export interface LabDatabase {
-    info(): Promise<ServerInfo>
+    info(): Promise<DatabaseInfo>
     reset(): Promise<void>
     /** The repositories of one request, over SQL or over memory. */
     sql(ambient: QueryAmbient): LabRepositories
     memory(ambient: QueryAmbient): LabRepositories
     /** Statements outside the repositories (the SQL chapter): the same recorded, guarded path. */
     readonly executor: SqlExecutor
-    readonly twoSessions: boolean
     close(): Promise<void>
 }
 
-/** The lab's tables live in a schema of their own on a real server, so they never meet anything else there. */
-const PG_SCHEMA = 'persistence_lab'
-
-export async function openLabDatabase(url = process.env.WDC_PG_URL): Promise<LabDatabase> {
-    let raw: ConnectionPool
-    let admin: (sql: string) => Promise<unknown>
-    let close: () => Promise<void>
-    let database: string
-
-    if (url) {
-        const setup = new pg.Client({ connectionString: url })
-        await setup.connect()
-        await setup.query(`CREATE SCHEMA IF NOT EXISTS ${PG_SCHEMA}`)
-        await setup.end()
-        const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${PG_SCHEMA}`, max: 4 })
-        raw = new PgConnectionPool(pool)
-        admin = (sql) => pool.query(sql)
-        close = () => pool.end()
-        database = 'PostgreSQL'
-    } else {
-        const db = new PGlite()
-        await db.waitReady
-        raw = new PglitePool(db)
-        admin = (sql) => db.exec(sql)
-        close = () => db.close()
-        database = 'PGlite'
-    }
-
-    const pool = new RecordingPool(raw)
-    const transactions = new TransactionServiceImpl(pool)
-    const connections = new TransactionAwareConnectionProvider(pool)
+/** Opens a PGlite in memory, creates the lab's tables and loads the seed into it and into the memory backend. */
+export async function openLabDatabase(): Promise<LabDatabase> {
+    const db = await PGlite.create()
     // #region executor
-    const executor: SqlExecutor = DataGuard.wrap({
-        async query(sql, params) {
-            const result = await connections.query<Record<string, unknown>>(sql, params)
-            return { rows: result.rows, rowCount: result.rowCount }
-        }
-    })
+    const transactions = new PgliteTransactionService(new RecordingSession(db))
+    const executor: SqlExecutor = DataGuard.wrap(transactions.executor)
     // #endregion executor
     useExecutor(executor)
 
-    const versionRows = (await admin('SELECT version() AS version')) as
-        { rows: { version: string }[] } | { rows: { version: string }[] }[]
-    const version = (Array.isArray(versionRows) ? versionRows[0]!.rows[0]!.version : versionRows.rows[0]!.version)
-        .split(',')[0]!
-        .trim()
+    const { rows } = await db.query<{ version: string }>('SELECT version() AS version')
+    const version = rows[0]!.version.split(',')[0]!.trim()
 
     async function reset(): Promise<void> {
         const data = generateLabData()
-        await admin(LAB_DROP)
-        await admin(LAB_DDL)
+        await db.exec(LAB_DROP)
+        await db.exec(LAB_DDL)
         await insertSeed(executor, data)
-        await admin(`
+        await db.exec(`
             SELECT setval('sq_category', (SELECT max(id) FROM category));
             SELECT setval('sq_tag', (SELECT max(id) FROM tag));
             SELECT setval('sq_product', (SELECT max(id) FROM product));
@@ -221,7 +117,6 @@ export async function openLabDatabase(url = process.env.WDC_PG_URL): Promise<Lab
 
     return {
         executor,
-        twoSessions: url !== undefined,
         async info() {
             const memory = memoryCounts()
             const tables: TableInfo[] = []
@@ -229,12 +124,12 @@ export async function openLabDatabase(url = process.env.WDC_PG_URL): Promise<Lab
                 const { rows } = await executor.query(`SELECT count(*) AS n FROM ${name}`, [])
                 tables.push({ name, sql: Number(rows[0]!.n), memory: memory[name] ?? 0 })
             }
-            return { database, version, twoSessions: url !== undefined, tables }
+            return { database: 'PGlite', version, tables }
         },
         reset,
         sql: (ambient) => createSqlRepositories(executor, transactions, ambient),
         memory: (ambient) => createMemoryRepositories(ambient),
-        close
+        close: () => db.close()
     }
 }
 

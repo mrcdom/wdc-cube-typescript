@@ -23,10 +23,9 @@ export class NavItemScope extends Scope {
 
 @Observable
 export class RootScope extends Scope {
-    /** `PGlite` or `PostgreSQL`, and its version — empty until the server answers. */
+    /** `PGlite` and its version — empty until the back end answers. */
     @observe() database = ''
     @observe() version = ''
-    @observe() twoSessions = false
 
     @observe() overview?: NavItemScope
     @observe() chapters: NavItemScope[] = []

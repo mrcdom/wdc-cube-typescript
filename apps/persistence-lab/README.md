@@ -4,40 +4,45 @@ A lab for the persistence libraries: every page runs real queries and shows what
 
 Each scenario is written once, against the repository contracts. The lab runs it on two backends:
 
-- **SQL**: `wdc-persistence-sql`, with transactions from `wdc-persistence-node`.
+- **SQL**: `wdc-persistence-sql` over [PGlite](https://pglite.dev), PostgreSQL compiled to WebAssembly, with
+  transactions from `wdc-persistence-pglite`.
 - **Memory**: `wdc-persistence-memory`.
+
+Everything runs in the browser. The page starts a Web Worker that holds the database, the memory backend, the
+repositories and the scenarios, so there is no server, and nothing to install. The page and the worker exchange JSON
+text, so the criteria and projections a page builds still cross a boundary as they would on the way to a server.
 
 For every run, the page shows:
 
 - the answer of each backend;
-- the statements the database received, with their parameters, row counts and the connection each one ran on;
+- the statements the database received, in order, with their parameters and row counts, including the transaction's
+  own `BEGIN`, `COMMIT` and `ROLLBACK`;
 - whether the two answers agree;
-- the regions of the server's source that ran.
+- the regions of the back end's source that ran.
 
 The front end is built with [wdc-cube](../../libs/cube) and SolidJS.
 
 ```bash
-pnpm compile      # the libraries and the lab's model, server and presentation
-pnpm start:lab    # http://localhost:3005, with the lab server inside the Vite server
+pnpm compile      # the libraries and the lab's model, back end and presentation
+pnpm start:lab    # http://localhost:3005
 ```
 
-By default the SQL side runs on an embedded [PGlite](https://pglite.dev), which is PostgreSQL compiled to WASM, so there is nothing to install. To run it on a real PostgreSQL instead, set `WDC_PG_URL`. The lab uses a schema of its own (`persistence_lab`):
+The production build is a static site: `pnpm --filter wdc-persistence-lab-renderer-solid build` writes it to
+`renderer-solid/build`, which any static server can serve (`vite preview` in that package does). Most of it is
+PGlite: 9.5 MB of WebAssembly (3.5 MB gzipped) and a 6.3 MB data file. The database lives in memory and is rebuilt
+from the seed on every visit, in about a second.
 
-```bash
-docker run -d --rm --name lab-pg -e POSTGRES_PASSWORD=lab -p 55433:5432 postgres:19
-WDC_PG_URL=postgres://postgres:lab@localhost:55433/postgres pnpm start:lab
-```
-
-PGlite has a single session. Because of that, the one scenario that needs a second connection while a transaction is open (`requiresNew`) runs on SQL only against a real PostgreSQL. On PGlite the page says so instead of hanging.
+PGlite has a single session. Because of that, `requiresNew` inside a transaction, which needs a second one, runs only
+on memory; `wdc-persistence-pglite` refuses it on SQL, and the page says so.
 
 ## Packages
 
 | Package | What it holds |
 | --- | --- |
-| `model` | Shared by the browser and the server: beans, criteria, repository contracts, the ambient values (`locale`, `day`), the wire codecs and the API contract. |
-| `server` | Opens the database, creates the schema and loads the seed into both backends. Also holds the SQL and memory repositories, the scenarios (`src/demos`), the statement recorder and the HTTP API. It runs as a Vite plugin (`wdc-persistence-lab-server/vite`) or standalone (`node lib/start.js [port] [static dir]`). |
-| `presentation` | The catalog of chapters (the text and inputs of each scenario), plus the places, presenters and scopes. |
-| `renderer-solid` | The SolidJS views. |
+| `model` | Shared by the page and the back end: beans, criteria, repository contracts, the ambient values (`locale`, `day`), the wire codecs and the calls between the page and the worker. |
+| `backend` | Opens PGlite, creates the schema and loads the seed into both backends. Also holds the SQL and memory repositories, the scenarios (`src/demos`) and the statement recorder. `createLabBackend()` answers the page's calls; the worker (`renderer-solid/src/scripts/lab.worker.ts`) runs it and hands it its own source, for the code panels. |
+| `presentation` | The catalog of chapters (the text and inputs of each scenario), plus the places, presenters and scopes. `LabService` sends the calls to the worker. |
+| `renderer-solid` | The SolidJS views, and the worker. |
 
 ## The tables
 
@@ -59,8 +64,8 @@ The seed is generated with a fixed random seed, so every run starts from the sam
 | Chapter | Shows |
 | --- | --- |
 | Fields | Every value kind, and values computed by the query. |
-| Projections | Fields asked for from the browser; the SQL reads only those. |
-| Criteria | `CriterionCodec` JSON built in the browser and translated on the server; `anyOf`, and why it does not travel. |
+| Projections | Fields asked for by the page; the SQL reads only those. |
+| Criteria | `CriterionCodec` JSON built by the page and translated in the back end; `anyOf`, and why it does not travel. |
 | Paging | `fetchPage`, the orderings, and `RowCap`. |
 | Relations | To-one relations (key only or beyond it), loose keys, filtered relations, collections with their own criteria, sets and value lists. |
 | Ambient | The language and the reference day, which reach every query. |
@@ -72,5 +77,5 @@ The seed is generated with a fixed random seed, so every run starts from the sam
 
 ## Adding a scenario
 
-1. Write it in `server/src/demos/<chapter>.ts`, under a `// #region demo-…` marker, and list that region in `source`.
+1. Write it in `backend/src/demos/<chapter>.ts`, under a `// #region demo-…` marker, and list that region in `source`.
 2. Describe it in `presentation/src/catalog.ts`, under the same chapter and scenario id, with its inputs. The input names are the parameter names the scenario reads.

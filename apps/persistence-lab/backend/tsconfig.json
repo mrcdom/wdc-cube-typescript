@@ -2,8 +2,8 @@
   "extends": "../../../tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
-    "types": ["node"],
-    "lib": ["ES2024"],
+    "types": [],
+    "lib": ["ES2024", "WebWorker"],
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "rootDir": "src",
@@ -14,7 +14,7 @@
     { "path": "../model" },
     { "path": "../../../libs/persistence-domain" },
     { "path": "../../../libs/persistence-memory" },
-    { "path": "../../../libs/persistence-node" },
+    { "path": "../../../libs/persistence-pglite" },
     { "path": "../../../libs/persistence-sql" }
   ]
 }

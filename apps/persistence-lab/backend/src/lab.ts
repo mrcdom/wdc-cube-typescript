@@ -40,11 +40,11 @@ export interface Scenario {
     run(ctx: ScenarioContext, params: Params): Promise<unknown>
     /** Where it can run. Default: both. */
     readonly backends?: readonly Backend[]
-    /** Needs a second connection while a transaction is open: not on PGlite. */
-    readonly needsTwoSessions?: boolean
+    /** Needs a second session while a transaction is open, which PGlite — one session — does not have. */
+    readonly needsSecondSession?: boolean
     /** Runs after the scenario, unrecorded — for a scenario that leaves something behind to clean it up. */
     readonly cleanup?: (ctx: ScenarioContext) => Promise<void>
-    /** The regions of the server's source to show beside the answer. */
+    /** The regions of the back end's source to show beside the answer. */
     readonly source?: readonly string[]
 }
 
@@ -77,7 +77,7 @@ export async function runScenario(
         if (!allowed.includes(backend)) {
             continue
         }
-        if (backend === 'sql' && scenario.needsTwoSessions && !db.twoSessions) {
+        if (backend === 'sql' && scenario.needsSecondSession) {
             runs.push({
                 backend,
                 ok: false,
@@ -85,21 +85,21 @@ export async function runScenario(
                 events: [],
                 ms: 0,
                 skipped:
-                    'PGlite is a single session: a second connection while a transaction holds the first would wait ' +
-                    'forever. Start the lab with WDC_PG_URL pointing to a PostgreSQL to run this on SQL.'
+                    'PGlite is a single session, and a transaction that is open holds it: wdc-persistence-pglite ' +
+                    'refuses a second transaction beside it (TransactionSystemException). Memory runs it.'
             })
             continue
         }
         const repos = backend === 'sql' ? db.sql(ambient) : db.memory(ambient)
         const ctx: ScenarioContext = { backend, repos, db, ambient, narrate: (text) => Recorder.event(text) }
         const started = performance.now()
-        const { recording, done } = Recorder.run(() => scenario.run(ctx, params))
+        const { recording, outcome } = await Recorder.run(() => scenario.run(ctx, params))
         const run: BackendRun = { backend, ok: true, statements: recording.statements, events: recording.events, ms: 0 }
-        try {
-            run.result = toJsonSafe(await done)
-        } catch (caught) {
+        if (outcome.status === 'fulfilled') {
+            run.result = toJsonSafe(outcome.value)
+        } else {
             run.ok = false
-            run.error = errorOf(caught)
+            run.error = errorOf(outcome.reason)
         }
         run.ms = performance.now() - started
         if (scenario.cleanup) {
@@ -113,7 +113,7 @@ export async function runScenario(
         scenario: request.scenario,
         runs,
         parity: parityOf(runs),
-        source: scenario.source ? await readRegions(scenario.source) : []
+        source: scenario.source ? readRegions(scenario.source) : []
     }
 }
 

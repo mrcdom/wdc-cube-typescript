@@ -77,7 +77,6 @@ export class OverviewPresenter extends CubePresenter<RootPresenter, OverviewScop
             if (token !== this.pending) return
             this.scope.database = info.database
             this.scope.version = info.version
-            this.scope.twoSessions = info.twoSessions
             this.scope.tables = info.tables.map((table) => {
                 const row = new TableRowScope()
                 row.identity = table.name
@@ -89,7 +88,7 @@ export class OverviewPresenter extends CubePresenter<RootPresenter, OverviewScop
                 return row
             })
         } catch (caught) {
-            this.scope.error = caught instanceof Error ? caught.message : 'Could not reach the lab server.'
+            this.scope.error = caught instanceof Error ? caught.message : 'Could not reach the lab’s back end.'
         } finally {
             if (token === this.pending) this.scope.loading = false
         }

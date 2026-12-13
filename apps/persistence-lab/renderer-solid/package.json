@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "SolidJS view layer of the persistence lab. In development the lab server runs inside the Vite server.",
+  "description": "SolidJS view layer of the persistence lab, and the worker that runs its back end — PGlite and the memory backend — in the browser.",
   "scripts": {
     "start": "vite",
     "dev": "vite",
@@ -17,6 +17,7 @@
     "solid-js": "^2.0.4",
     "wdc-cube": "workspace:*",
     "wdc-cube-solid": "workspace:*",
+    "wdc-persistence-lab-backend": "workspace:*",
     "wdc-persistence-lab-model": "workspace:*",
     "wdc-persistence-lab-presentation": "workspace:*"
   },
@@ -25,7 +26,6 @@
     "sass": "^1.108.2",
     "typescript": "7.0.2",
     "vite": "^8.4.1",
-    "wdc-cube-test": "workspace:*",
-    "wdc-persistence-lab-server": "workspace:*"
+    "wdc-cube-test": "workspace:*"
   }
 }

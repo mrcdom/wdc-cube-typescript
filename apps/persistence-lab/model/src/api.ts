@@ -1,10 +1,25 @@
 /**
- * The contract between the lab's pages and its server.
+ * The contract between the lab's pages and its back end, which the page runs in a Web Worker.
  *
- * One endpoint runs everything: `POST /api/run` with a chapter, a scenario and its parameters. The server runs the
- * scenario on each backend asked for and answers what each one did — the result, the SQL statements it sent, the
- * events of its transactions — and whether the two answered the same.
+ * One operation runs everything: `run` with a chapter, a scenario and its parameters. The back end runs the scenario
+ * on each backend asked for and answers what each one did — the result, the SQL statements it sent, the events of
+ * its transactions — and whether the two answered the same. Requests and answers cross to the worker as JSON text.
  */
+
+/** What the page asks the back end. */
+export type LabOperation = 'info' | 'reset' | 'run'
+
+/** A message from the page to the worker: the operation, and its body as JSON text. */
+export interface LabCall {
+    readonly id: number
+    readonly operation: LabOperation
+    readonly body: string
+}
+
+/** The worker's answer to a {@link LabCall} of the same `id`: the answer as JSON text, or why it failed. */
+export type LabReply =
+    | { readonly id: number; readonly ok: true; readonly body: string }
+    | { readonly id: number; readonly ok: false; readonly message: string }
 
 /** Where a scenario runs. */
 export const Backend = {
@@ -16,8 +31,6 @@ export const BACKENDS = Object.values(Backend)
 
 /** One statement the database received, in the order it was sent. */
 export interface StatementRecord {
-    /** Which pooled connection sent it: a `requiresNew` shows up as a second one. */
-    connection: number
     sql: string
     params: unknown[]
     /** Rows returned or affected. */
@@ -47,7 +60,7 @@ export interface BackendRun {
     /** What the scenario narrated: the steps of a transaction, the rows a memory commit changed. */
     events: string[]
     ms: number
-    /** Set when the scenario cannot run here, and why (a PGlite with one session cannot `requiresNew`). */
+    /** Set when the scenario cannot run here, and why (PGlite, one session, cannot `requiresNew` inside a transaction). */
     skipped?: string
 }
 
@@ -74,16 +87,14 @@ export interface TableInfo {
     memory: number
 }
 
-export interface ServerInfo {
-    /** `PGlite` (embedded, one session) or `PostgreSQL` (a server given by `WDC_PG_URL`). */
+export interface DatabaseInfo {
+    /** `PGlite`: PostgreSQL in WebAssembly, one session, in the page's worker. */
     database: string
     version: string
-    /** Whether a second connection can be opened while one is in a transaction: `requiresNew` on SQL. */
-    twoSessions: boolean
     tables: TableInfo[]
 }
 
-/** A piece of the server's own source code, shown next to what it produced. */
+/** A piece of the back end's own source code, shown next to what it produced. */
 export interface SourceRegion {
     name: string
     file: string

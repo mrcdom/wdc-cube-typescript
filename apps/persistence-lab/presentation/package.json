@@ -2,7 +2,7 @@
   "name": "wdc-persistence-lab-presentation",
   "version": "1.0.0",
   "private": true,
-  "description": "The lab, minus anything that draws: the chapters, places, keys, presenters, scopes and the service that calls the lab server.",
+  "description": "The lab, minus anything that draws: the chapters, places, keys, presenters, scopes and the service that calls the lab’s back end.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

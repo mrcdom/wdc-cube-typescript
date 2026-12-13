@@ -73,8 +73,8 @@ import {
  * The repositories over SQL.
  *
  * Built per request: an instance holds the request's ambient values (its language, its reference day) and hands them
- * to every query, while the mappings themselves are static. The statements run on `executor` — the current
- * transaction's connection, or a pooled one outside a transaction.
+ * to every query, while the mappings themselves are static. The statements run on `executor` — PGlite's session, in
+ * the current transaction or on their own outside one.
  */
 
 const PV = ProjectionValues.INSTANCE

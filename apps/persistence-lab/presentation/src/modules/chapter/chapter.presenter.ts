@@ -241,7 +241,7 @@ export class ChapterPresenter extends CubePresenter<RootPresenter, ChapterScope>
     private buildStatement(statement: StatementRecord, index: number): StatementScope {
         const scope = new StatementScope()
         scope.identity = index
-        scope.connection = statement.connection
+        scope.number = index + 1
         scope.sql = statement.sql
         scope.params = statement.params.length === 0 ? '' : JSON.stringify(statement.params)
         scope.rows = statement.rows ?? 0

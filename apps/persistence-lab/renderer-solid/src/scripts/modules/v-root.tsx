@@ -38,9 +38,7 @@ export function RootView(props: ViewProps<RootScope>): JSX.Element {
                     </span>
                     <span class={Css.databaseVersion}>{props.scope.version}</span>
                     <Show when={props.scope.database}>
-                        <span class={{ [Css.sessions]: true, [Css.sessionsTwo]: props.scope.twoSessions }}>
-                            {props.scope.twoSessions ? 'many sessions' : 'one session'}
-                        </span>
+                        <span class={Css.sessions}>in this tab · one session</span>
                     </Show>
                     <button
                         class={Css.resetButton}

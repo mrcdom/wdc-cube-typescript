@@ -38,7 +38,8 @@ function App() {
 }
 
 async function boot() {
-    LabService.INSTANCE.baseUrl = `${import.meta.env.BASE_URL}api`
+    // The back end — PGlite, the memory backend, the scenarios — runs in a worker of its own.
+    LabService.INSTANCE.connect(new Worker(new URL('./lab.worker.ts', import.meta.url), { type: 'module' }))
 
     registerServices()
     registerAllViews()

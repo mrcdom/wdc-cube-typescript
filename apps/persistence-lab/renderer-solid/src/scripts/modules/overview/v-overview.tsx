@@ -12,11 +12,12 @@ export function OverviewView(props: ViewProps<OverviewScope>): JSX.Element {
             <section class={Css.hero}>
                 <h1>The persistence libraries, running</h1>
                 <p>
-                    Every page of this lab runs real queries. A scenario is written once, against the repository
-                    contracts, and runs twice: on SQL — <code>wdc-persistence-sql</code> over{' '}
-                    {props.scope.database || 'a database'}, with transactions from <code>wdc-persistence-node</code> —
-                    and on memory, with <code>wdc-persistence-memory</code>. The page shows what each backend answered,
-                    the statements the database received, whether the two answers agree, and the code that ran.
+                    Every page of this lab runs real queries, here in your browser: a Web Worker holds a PostgreSQL
+                    compiled to WebAssembly ({props.scope.database || 'PGlite'}) and the memory backend. A scenario is
+                    written once, against the repository contracts, and runs twice: on SQL —{' '}
+                    <code>wdc-persistence-sql</code>, with transactions from <code>wdc-persistence-pglite</code> — and
+                    on memory, with <code>wdc-persistence-memory</code>. The page shows what each backend answered, the
+                    statements the database received, whether the two answers agree, and the code that ran.
                 </p>
                 <p class={Css.muted}>
                     The tables are not a system: each column is there because it shows a feature. Writes are rolled back

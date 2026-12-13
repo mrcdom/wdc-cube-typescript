@@ -1,24 +1,40 @@
 import { Logger, type ServiceLike } from 'wdc-cube'
-import type { RunRequest, RunResponse, ServerInfo, SourceRegion } from 'wdc-persistence-lab-model'
+import type {
+    DatabaseInfo,
+    LabCall,
+    LabOperation,
+    LabReply,
+    RunRequest,
+    RunResponse,
+    SourceRegion
+} from 'wdc-persistence-lab-model'
 
 const LOG = Logger.get('LabService')
 
-/** What a run answers: every backend's run, their parity, and the server's source that ran. */
+/** What a run answers: every backend's run, their parity, and the back end's source that ran. */
 export type RunAnswer = RunResponse & { source: SourceRegion[] }
 
+/** Where the back end listens: a `Worker` fits it as it is. */
+export interface LabPort {
+    postMessage(call: LabCall): void
+    addEventListener(type: 'message', listener: (event: { data: LabReply }) => void): void
+}
+
 /**
- * The page's one way out: the lab server's API.
+ * The page's one way out: the lab's back end, which runs in a Web Worker — PGlite and the memory backend, the
+ * repositories and the scenarios.
  *
- * `/api/info` describes the database, `/api/reset` puts the seed back, `/api/run` runs one scenario on the backends
- * and answers what each one did. In development the server is a middleware of the Vite server; built, it is
- * `wdc-persistence-lab-server`'s own HTTP server.
+ * `info` describes the database, `reset` puts the seed back, `run` runs one scenario on the backends and answers what
+ * each one did. Every call crosses to the worker as JSON text and comes back as JSON text. The renderer creates the
+ * worker and {@link connect}s it before the first call.
  */
 export class LabService implements ServiceLike {
     public static readonly INSTANCE = new LabService()
 
     private __initialized = false
-
-    public baseUrl = '/api'
+    private __port: LabPort | undefined
+    private __next = 1
+    private readonly __pending = new Map<number, { resolve(body: string): void; reject(error: Error): void }>()
 
     public get name(): string {
         return 'lab-service'
@@ -37,40 +53,39 @@ export class LabService implements ServiceLike {
         this.__initialized = false
     }
 
-    public async fetchInfo(): Promise<ServerInfo> {
-        return this.answer(await fetch(`${this.baseUrl}/info`))
+    /** Sends the calls to `port` and takes its replies. */
+    public connect(port: LabPort): void {
+        this.__port = port
+        port.addEventListener('message', ({ data }) => {
+            const pending = this.__pending.get(data.id)
+            if (!pending) return
+            this.__pending.delete(data.id)
+            if (data.ok) pending.resolve(data.body)
+            else pending.reject(new Error(data.message))
+        })
+    }
+
+    public async fetchInfo(): Promise<DatabaseInfo> {
+        return JSON.parse(await this.call('info')) as DatabaseInfo
     }
 
     public async reset(): Promise<void> {
-        const response = await fetch(`${this.baseUrl}/reset`, { method: 'POST' })
-        if (!response.ok) {
-            throw new Error(await messageOf(response))
-        }
+        await this.call('reset')
     }
 
     public async run(request: RunRequest): Promise<RunAnswer> {
-        return this.answer(
-            await fetch(`${this.baseUrl}/run`, {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify(request)
-            })
-        )
+        return JSON.parse(await this.call('run', JSON.stringify(request))) as RunAnswer
     }
 
-    private async answer<T>(response: Response): Promise<T> {
-        if (!response.ok) {
-            throw new Error(await messageOf(response))
+    private call(operation: LabOperation, body = ''): Promise<string> {
+        const port = this.__port
+        if (!port) {
+            return Promise.reject(new Error('The lab’s back end is not connected.'))
         }
-        return (await response.json()) as T
-    }
-}
-
-async function messageOf(response: Response): Promise<string> {
-    try {
-        const body = (await response.json()) as { message?: string }
-        return body.message ?? `${response.status} ${response.statusText}`
-    } catch {
-        return `${response.status} ${response.statusText}`
+        const id = this.__next++
+        return new Promise<string>((resolve, reject) => {
+            this.__pending.set(id, { resolve, reject })
+            port.postMessage({ id, operation, body })
+        })
     }
 }

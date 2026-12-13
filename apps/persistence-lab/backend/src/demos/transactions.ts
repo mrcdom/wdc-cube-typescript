@@ -3,8 +3,8 @@ import { TagCriteria } from 'wdc-persistence-lab-model'
 import type { Chapter, ScenarioContext } from '../lab.js'
 
 /**
- * Transactions: the same service contract (`TransactionService`) over a database connection (wdc-persistence-node)
- * and over memory (wdc-persistence-memory). The scenarios write scratch tags with fixed ids and look for them
+ * Transactions: the same service contract (`TransactionService`) over PGlite's session (wdc-persistence-pglite) and
+ * over memory (wdc-persistence-memory). The scenarios write scratch tags with fixed ids and look for them
  * afterwards; whatever one leaves committed, its cleanup removes.
  */
 
@@ -104,12 +104,12 @@ export const transactions: Chapter = {
     },
     requiresNew: {
         source: ['demo-tx-requires-new'],
-        needsTwoSessions: true,
+        needsSecondSession: true,
         cleanup: removeScratch,
         // #region demo-tx-requires-new
         async run(ctx) {
-            // requiresNew suspends the current transaction and runs in one of its own (a second connection): what it
-            // commits stays, even though the outer transaction is rolled back.
+            // requiresNew suspends the current transaction and runs in one of its own: what it commits stays, even
+            // though the outer transaction is rolled back. It needs a second session, so only memory runs it here.
             const { repos, narrate } = ctx
             await repos.transactions.required(async (tx) => {
                 await repos.tags.insert({ id: A, name: 'scratch-a' })

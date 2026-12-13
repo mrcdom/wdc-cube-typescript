@@ -61,7 +61,7 @@ import {
 
 let executor: SqlExecutor | undefined
 
-/** The executor every mapping runs on: the current transaction's connection, or a pooled one (see `database.ts`). */
+/** The executor every mapping runs on: PGlite's session, in the current transaction or outside one (see `database.ts`). */
 export function useExecutor(value: SqlExecutor): void {
     executor = value
 }

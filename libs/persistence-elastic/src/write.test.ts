@@ -6,7 +6,8 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { Client } from '@elastic/elasticsearch'
+import type { Client } from '@elastic/elasticsearch'
+import { esTestClient } from './test-fixtures/esClient.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
     ConcurrentUpdateException,
@@ -407,7 +408,7 @@ describe.skipIf(!ES_URL)('writes — Elasticsearch (WDC_ES_URL)', () => {
     let FORUM: { topics: DocQuery<Topic>; posts: DocQuery<Post> }
 
     beforeAll(async () => {
-        client = new Client({ node: ES_URL })
+        client = esTestClient(ES_URL)
         executor = elasticExecutor(client)
         ARTICLES = articleDocs(articles, executor, true)
         QUOTES = quoteDocs(quotes, executor)

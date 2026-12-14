@@ -6,7 +6,8 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { Client } from '@elastic/elasticsearch'
+import type { Client } from '@elastic/elasticsearch'
+import { esTestClient } from './test-fixtures/esClient.js'
 import { afterAll, beforeAll, describe, it } from 'vitest'
 import { catalogConformance } from 'wdc-persistence-conformance'
 
@@ -21,7 +22,7 @@ describe.skipIf(!ES_URL)('catalog conformance — Elasticsearch (WDC_ES_URL)', (
     const index = `wdc_conformance_${process.pid}_${Date.now()}`
     let client: Client
     beforeAll(() => {
-        client = new Client({ node: ES_URL })
+        client = esTestClient(ES_URL)
     })
     afterAll(async () => {
         await client?.indices.delete({ index, ignore_unavailable: true })

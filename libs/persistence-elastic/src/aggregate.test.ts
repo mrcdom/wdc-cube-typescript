@@ -6,7 +6,8 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { Client } from '@elastic/elasticsearch'
+import type { Client } from '@elastic/elasticsearch'
+import { esTestClient } from './test-fixtures/esClient.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Group, InvalidRequestException, Measure, ResultTooLargeException } from 'wdc-persistence-domain'
 
@@ -81,7 +82,7 @@ describe.skipIf(!ES_URL)('aggregate — Elasticsearch (WDC_ES_URL)', () => {
     let SALES: DocQuery<Sale>
 
     beforeAll(async () => {
-        client = new Client({ node: ES_URL })
+        client = esTestClient(ES_URL)
         const base = elasticExecutor(client)
         const executor: EsExecutor = {
             search(request) {
@@ -279,7 +280,7 @@ describe.skipIf(!ES_URL)('aggregate — Elasticsearch only: nested, tiles, parti
     let ORDERS: DocQuery<Order>
 
     beforeAll(async () => {
-        client = new Client({ node: ES_URL })
+        client = esTestClient(ES_URL)
         const base = elasticExecutor(client)
         const executor: EsExecutor = {
             ...base,

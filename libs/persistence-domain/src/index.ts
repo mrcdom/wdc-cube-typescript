@@ -11,6 +11,7 @@ export {
     BusinessException,
     InvalidRequestException,
     ConstraintViolationException,
+    ConcurrentUpdateException,
     NotFoundException,
     OfflineException,
     AccessDeniedException,

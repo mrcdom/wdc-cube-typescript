@@ -17,7 +17,17 @@ export {
     type EsSortClause,
     type EsSearchRequest,
     type EsSearchResponse,
-    type EsHit
+    type EsHit,
+    type EsRefresh,
+    type EsVersion,
+    type EsIndexRequest,
+    type EsUpdateRequest,
+    type EsDeleteRequest,
+    type EsDeleteByQueryRequest,
+    type EsWriteResult,
+    type EsBulkOperation,
+    type EsBulkItem,
+    type EsCreateIndexRequest
 } from './EsExecutor.js'
 
 // :: Mapping
@@ -35,6 +45,17 @@ export {
     type FieldOptions,
     type IndexDefinition
 } from './DocQuery.js'
+
+// :: Writes
+export {
+    BulkWriteException,
+    type DocWriteOptions,
+    type DocDeleteOptions,
+    type DocDeleteWhereOptions,
+    type DocBulkOperation,
+    type DocBulkOptions,
+    type DocIndexOptions
+} from './DocWrite.js'
 
 // :: Relations
 export {

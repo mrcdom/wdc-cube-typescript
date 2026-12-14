@@ -18,6 +18,11 @@ export interface StrOptions {
     readonly sort?: string
     /** Whether `''` counts as blank; `'absent'` by default. */
     readonly blank?: Blank
+    /**
+     * The analyzer of the text (one the index's settings declare, `createIndex`): the field is then `text`, and
+     * `exact` names its `keyword` subfield (with none, the text is searched by its analyzer and compared by nothing).
+     */
+    readonly analyzer?: string
 }
 
 /** The options of a field of another kind. */
@@ -37,6 +42,7 @@ export interface FieldDecl {
     readonly blank?: Blank
     readonly format?: string
     readonly scale?: number
+    readonly analyzer?: string
 }
 
 /** The field of a declaration, with every path under `prefix` (the path of a nested list) when there is one. */
@@ -53,6 +59,7 @@ export function makeField(decl: FieldDecl, prefix?: string): DocField {
         blank: decl.blank ?? 'absent',
         format: decl.format,
         scale: decl.scale,
+        analyzer: decl.analyzer,
         asc: () => new DocSort(field, 'asc'),
         desc: () => new DocSort(field, 'desc')
     }

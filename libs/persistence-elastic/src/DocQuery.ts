@@ -24,7 +24,7 @@ import {
 } from 'wdc-persistence-domain'
 
 import { runAggregate, type AggregateTarget, type DocAggregateOptions, type DocAggregateSpec } from './DocAggregate.js'
-import { mappingType, readValue, type DocField, type DocSort } from './DocField.js'
+import { ID_PATH, mappingType, readValue, type DocField, type DocSort } from './DocField.js'
 import { DocFieldsBuilder, makeField, readBean, valueAt } from './DocFieldsBuilder.js'
 import {
     childScope,
@@ -41,7 +41,32 @@ import {
     type RelationTarget,
     type Target
 } from './DocRelation.js'
-import type { EsExecutor, EsHit, EsQuery, EsSearchRequest } from './EsExecutor.js'
+import type {
+    EsBulkItem,
+    EsBulkOperation,
+    EsExecutor,
+    EsHit,
+    EsQuery,
+    EsSearchRequest,
+    EsVersion
+} from './EsExecutor.js'
+import {
+    BulkWriteException,
+    documentOf,
+    idOf,
+    mappingDifferences,
+    mergeDeep,
+    partialOf,
+    recordVersion,
+    versionOf,
+    type DocBulkOperation,
+    type DocBulkOptions,
+    type DocDeleteOptions,
+    type DocDeleteWhereOptions,
+    type DocIndexOptions,
+    type DocWriteOptions,
+    type NestedList
+} from './DocWrite.js'
 
 export type { StrOptions, FieldOptions } from './DocFieldsBuilder.js'
 
@@ -190,6 +215,44 @@ export interface DocQuery<B> {
     ): Promise<AggregateRow<G | M>[]>
     /** The index the fields declare, for a test, a demonstration, or an index the application creates. */
     toIndexMapping(): IndexDefinition
+
+    // :: Writes — one document at a time, or a bulk; Elasticsearch has no transaction, so neither have they
+
+    /**
+     * Writes the bean as a new document, its fields and nested lists (the relations to other documents are written by
+     * their own mappings). A document with the same id is refused (`ConstraintViolationException`).
+     */
+    insert(bean: B, options?: DocWriteOptions): Promise<boolean>
+    /** Writes the bean as the whole document with its id: created, or replacing the one there. */
+    save(bean: B, options?: DocWriteOptions): Promise<boolean>
+    /**
+     * Writes some fields of the document with the bean's id, chosen as `Repository.update` chooses them — those the
+     * projection marks, or that differ from `oldBean`; a `null` clears the field. `false` when there is nothing to write
+     * or no document with the id. With `setVersioned`, an `oldBean` this mapping read carries its version: a change
+     * since then refuses the write (`ConcurrentUpdateException`).
+     */
+    update(newBean: B, oldBean?: B | null, projection?: B | null, options?: DocWriteOptions): Promise<boolean>
+    /** Deletes the document with this id; `false` when there is none. */
+    deleteById(id: unknown, options?: DocDeleteOptions): Promise<boolean>
+    /** Deletes the documents `where` selects (of this kind, when the index holds several); how many. */
+    deleteWhere(where: EsQuery | null | undefined, options?: DocDeleteWhereOptions): Promise<number>
+    /**
+     * Sends the operations in one request (up to `RowCap.MAX_BATCH`), each as its method alone would; the result of
+     * each, in their order. When some fail, `BulkWriteException` with every result: the others were written.
+     */
+    bulk(operations: readonly DocBulkOperation<B>[], options?: DocBulkOptions): Promise<EsBulkItem[]>
+    /**
+     * Creates the index `toIndexMapping` declares, with the application's settings and mappings merged over it;
+     * `false` when it exists already, which is left as it is.
+     */
+    createIndex(options?: DocIndexOptions): Promise<boolean>
+    /**
+     * How the live index differs from the declared one, a line a difference (a field missing, of another type or
+     * analyzer); none: it holds what the mapping reads. A missing index is one line.
+     */
+    verifyIndexMapping(options?: DocQueryOptions): Promise<string[]>
+    /** The version a bean was read or written with (`setVersioned`), or `undefined`. */
+    versionOf(bean: B): EsVersion | undefined
 }
 
 type NestedRelation = {
@@ -248,6 +311,7 @@ export class DocMappingBuilder<B> extends DocFieldsBuilder<B> {
     #join: { readonly field: string; readonly kind: string } | undefined
     #executor: (() => EsExecutor) | undefined
     #id: string | undefined
+    #versioned = false
     #window = DEFAULT_WINDOW
     #innerWindow = DEFAULT_INNER_WINDOW
     readonly #relations: Relation[] = []
@@ -281,10 +345,22 @@ export class DocMappingBuilder<B> extends DocFieldsBuilder<B> {
 
     /**
      * The bean field (declared with its kind) that holds the document's id: it breaks the ties of every order —
-     * Elasticsearch 9 does not sort by `_id` — and `fetchById` asks by it.
+     * Elasticsearch 9 does not sort by `_id` — `fetchById` asks by it, and a write makes it the `_id`. A field declared
+     * at the path `_id` is the `_id` alone, not in `_source`: then no order breaks its ties, and a cursor or a stream is
+     * refused.
      */
     setId(name: keyof B & string): this {
         this.#id = name
+        return this
+    }
+
+    /**
+     * Optimistic concurrency: every search brings the version of each document (`_seq_no`, `_primary_term`), kept with
+     * its bean; an `update` or a `deleteById` given that bean sends it back, and a change since the reading refuses the
+     * write (`ConcurrentUpdateException`).
+     */
+    setVersioned(): this {
+        this.#versioned = true
         return this
     }
 
@@ -378,6 +454,7 @@ export class DocMappingBuilder<B> extends DocFieldsBuilder<B> {
             beanFactory,
             executor: this.#executor,
             id,
+            versioned: this.#versioned,
             window: this.#window,
             innerWindow: this.#innerWindow,
             fields,
@@ -393,6 +470,7 @@ interface Spec<B> {
     readonly beanFactory: () => B
     readonly executor: (() => EsExecutor) | undefined
     readonly id: DocField
+    readonly versioned: boolean
     readonly window: number
     readonly innerWindow: number
     readonly fields: readonly DocField[]
@@ -522,7 +600,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         const fields = this.#projected(prjBean)
         const plan: Plan = {
             fields,
-            source: fields.map((f) => f.path),
+            source: fields.filter((f) => f.path !== ID_PATH).map((f) => f.path),
             should: [],
             filter: [],
             readers: [],
@@ -709,13 +787,25 @@ class BuiltDocQuery<B> implements DocQuery<B> {
     }
 
     #beanOf(plan: Plan, hit: EsHit): Bean {
+        const source =
+            this.#spec.id.path === ID_PATH
+                ? { ...(hit._source as object | undefined), [ID_PATH]: hit._id }
+                : hit._source
         const bean = readBean(
             this.#spec.beanFactory as () => Bean,
             plan.fields.map((f) => ({ field: f, relative: f.path })),
-            hit._source
+            source
         )
         for (const read of plan.readers) read(bean, hit)
+        if (hit._seq_no !== undefined && hit._primary_term !== undefined) {
+            recordVersion(bean, { seqNo: hit._seq_no, primaryTerm: hit._primary_term })
+        }
         return bean
+    }
+
+    /** What a search of this mapping adds: the versions, when it is versioned. */
+    get #versioning(): { seq_no_primary_term?: true } {
+        return this.#spec.versioned ? { seq_no_primary_term: true } : {}
     }
 
     async #beans(plan: Plan, hits: readonly EsHit[], options: DocQueryOptions | undefined): Promise<B[]> {
@@ -743,8 +833,21 @@ class BuiltDocQuery<B> implements DocQuery<B> {
     /** The order, and the id after it — unless the order already reads the id, which then breaks no tie. */
     #sort(orderBy: readonly DocSort[] | undefined) {
         const order = orderBy ?? []
+        if (order.some((s) => s.field.sort === ID_PATH)) {
+            throw new InvalidRequestException('Elasticsearch 9 does not order by _id: order by a field of the document')
+        }
         const id = this.#spec.id
+        if (id.path === ID_PATH) return order.map((s) => s.clause())
         return (order.some((s) => s.field.sort === id.sort) ? order : [...order, id.asc()]).map((s) => s.clause())
+    }
+
+    /** A cursor reads the position of the last document: the order must end by a field of the document unique to it. */
+    #checkPaging(): void {
+        if (this.#spec.id.path === ID_PATH) {
+            throw new InvalidRequestException(
+                `the id of ${this.#spec.index} is only the _id, which no order reads: a cursor or a stream needs it in a field`
+            )
+        }
     }
 
     #executor(options: DocQueryOptions | undefined): EsExecutor {
@@ -773,7 +876,8 @@ class BuiltDocQuery<B> implements DocQuery<B> {
             ...(offset > 0 ? { from: offset } : {}),
             size,
             sort: this.#sort(options?.orderBy),
-            _source: plan.source
+            _source: plan.source,
+            ...this.#versioning
         }
     }
 
@@ -856,6 +960,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
     ): Promise<Slice<B> & { readonly totalItems?: number }> {
         const limit = options.limit
         checkStep(limit)
+        this.#checkPaging()
         const sort = this.#sort(options.orderBy)
         const d = this.#spec.discriminator
         const signature = Cursor.signature(JSON.stringify({ index: this.#spec.index, d, sort }))
@@ -868,7 +973,8 @@ class BuiltDocQuery<B> implements DocQuery<B> {
             sort,
             ...(after === null ? {} : { search_after: after }),
             ...(total ? { track_total_hits: true } : {}),
-            _source: plan.source
+            _source: plan.source,
+            ...this.#versioning
         })
         const hits = response.hits.hits
         const page = hits.slice(0, limit)
@@ -905,6 +1011,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
                 `a step of a stream takes up to the window of the index, ${this.#spec.window} documents, not ${batch}`
             )
         }
+        this.#checkPaging()
         const executor = this.#executor(options)
         const { openPointInTime, closePointInTime } = executor
         if (openPointInTime === undefined || closePointInTime === undefined) {
@@ -931,7 +1038,8 @@ class BuiltDocQuery<B> implements DocQuery<B> {
                     sort,
                     ...(after === undefined ? {} : { search_after: after }),
                     ...(counts ? { track_total_hits: true } : {}),
-                    _source: plan.source
+                    _source: plan.source,
+                    ...this.#versioning
                 })
                 pit = response.pit_id ?? pit
                 if (counts) {
@@ -988,6 +1096,212 @@ class BuiltDocQuery<B> implements DocQuery<B> {
             })
         options.memo?.set(key, read)
         return read
+    }
+
+    // :: Writes
+
+    #writer(executor: EsExecutor | undefined, method: keyof EsExecutor) {
+        const e = executor ?? this.#executor(undefined)
+        if (e[method] === undefined) {
+            throw new Error(`DocQuery ${this.#spec.index}: the executor has no ${method}, which this write needs`)
+        }
+        return e
+    }
+
+    get #lists(): NestedList[] {
+        return this.#spec.relations
+            .filter((r): r is NestedRelation => r.type === 'nested')
+            .map((r) => ({ name: r.name, path: r.path, decls: resolveTarget(r.target).QUERY.decls }))
+    }
+
+    /** A child kind of a join: one with a parent, whose documents live in the parent's shard. */
+    get #child(): boolean {
+        return this.#spec.join !== undefined && this.#spec.relations.some((r) => r.type === 'parent')
+    }
+
+    /** The routing of a write: the parent's id for a child kind, which needs it. */
+    #routing(parent: unknown, what: string): { routing?: string } {
+        if (!this.#child) return {}
+        return { routing: this.#parentId(parent, what) }
+    }
+
+    /** The parent's id of a child of a join, as text: the `parent` option, a text or a number. */
+    #parentId(parent: unknown, what: string): string {
+        if (typeof parent === 'string' || typeof parent === 'number' || typeof parent === 'bigint')
+            return String(parent)
+        throw new InvalidRequestException(
+            `${what} of a ${this.#spec.join!.kind} takes its parent's id, a text or a number (the parent option)`
+        )
+    }
+
+    /** The whole document of a bean, with what a write adds: the kind, or the join field and its parent. */
+    #document(bean: B, parent: unknown): object {
+        const doc = documentOf(this.#spec.fields, this.#lists, bean) as { [key: string]: unknown }
+        const join = this.#spec.join
+        const d = this.#spec.discriminator
+        if (join !== undefined) {
+            doc[join.field] = this.#child ? { name: join.kind, parent: this.#parentId(parent, 'a write') } : join.kind
+        } else if (d !== undefined) {
+            setPath(doc, d.path, d.value)
+        }
+        return doc
+    }
+
+    #whole(bean: B, opType: 'create' | 'index', options: DocWriteOptions | undefined) {
+        const what = opType === 'create' ? 'an insert' : 'a save'
+        return {
+            index: this.#spec.index,
+            id: idOf(this.#spec.id, bean, what),
+            document: this.#document(bean, options?.parent),
+            opType,
+            ...this.#routing(options?.parent, what)
+        }
+    }
+
+    async insert(bean: B, options?: DocWriteOptions): Promise<boolean> {
+        const request = this.#whole(bean, 'create', options)
+        const result = await this.#writer(options?.executor, 'index').index!({ ...request, refresh: options?.refresh })
+        recordVersion(bean, result.version)
+        return true
+    }
+
+    async save(bean: B, options?: DocWriteOptions): Promise<boolean> {
+        const request = this.#whole(bean, 'index', options)
+        const result = await this.#writer(options?.executor, 'index').index!({ ...request, refresh: options?.refresh })
+        recordVersion(bean, result.version)
+        return true
+    }
+
+    #partial(newBean: B, oldBean: B | null | undefined, projection: B | null | undefined, parent: unknown) {
+        const doc = partialOf(this.#spec.fields, this.#lists, this.#spec.id, newBean, oldBean, projection)
+        if (doc === null) return null
+        const ifVersion = versionOf(oldBean)
+        return {
+            index: this.#spec.index,
+            id: idOf(this.#spec.id, newBean, 'an update'),
+            doc,
+            ...this.#routing(parent, 'an update'),
+            ...(ifVersion === undefined ? {} : { ifVersion })
+        }
+    }
+
+    async update(newBean: B, oldBean?: B | null, projection?: B | null, options?: DocWriteOptions): Promise<boolean> {
+        const request = this.#partial(newBean, oldBean, projection, options?.parent)
+        if (request === null) return false
+        const result = await this.#writer(options?.executor, 'update').update!({
+            ...request,
+            refresh: options?.refresh
+        })
+        if (result.result === 'not_found') return false
+        recordVersion(newBean, result.version)
+        return true
+    }
+
+    async deleteById(id: unknown, options?: DocDeleteOptions): Promise<boolean> {
+        const ifVersion = versionOf(options?.expected)
+        const result = await this.#writer(options?.executor, 'delete').delete!({
+            index: this.#spec.index,
+            id: idOf(this.#spec.id, { [this.#spec.id.name]: id }, 'a delete'),
+            ...this.#routing(options?.parent, 'a delete'),
+            ...(ifVersion === undefined ? {} : { ifVersion }),
+            refresh: options?.refresh
+        })
+        return result.result === 'deleted'
+    }
+
+    deleteWhere(where: EsQuery | null | undefined, options?: DocDeleteWhereOptions): Promise<number> {
+        return this.#writer(options?.executor, 'deleteByQuery').deleteByQuery!({
+            index: this.#spec.index,
+            query: this.#query(where),
+            refresh: options?.refresh
+        })
+    }
+
+    async bulk(operations: readonly DocBulkOperation<B>[], options?: DocBulkOptions): Promise<EsBulkItem[]> {
+        if (operations.length > RowCap.MAX_BATCH) {
+            throw new InvalidRequestException(
+                `a bulk takes up to ${RowCap.MAX_BATCH} operations, not ${operations.length}: send it in parts`
+            )
+        }
+        // each operation as its method builds it; an update with nothing to write is answered without a request
+        const sent: { readonly position: number; readonly op: EsBulkOperation; readonly bean?: B }[] = []
+        const items: (EsBulkItem | undefined)[] = []
+        operations.forEach((operation, position) => {
+            if ('insert' in operation || 'save' in operation) {
+                const bean = 'insert' in operation ? operation.insert : operation.save
+                const r = this.#whole(bean, 'insert' in operation ? 'create' : 'index', operation)
+                sent.push({
+                    position,
+                    bean,
+                    op: { action: r.opType, index: r.index, id: r.id, document: r.document, routing: r.routing }
+                })
+            } else if ('update' in operation) {
+                const r = this.#partial(operation.update, operation.old, operation.projection, operation.parent)
+                if (r === null) {
+                    items[position] = { id: idOf(this.#spec.id, operation.update, 'an update'), result: 'noop' }
+                    return
+                }
+                sent.push({
+                    position,
+                    bean: operation.update,
+                    op: {
+                        action: 'update',
+                        index: r.index,
+                        id: r.id,
+                        document: r.doc,
+                        routing: r.routing,
+                        ifVersion: r.ifVersion
+                    }
+                })
+            } else {
+                const ifVersion = versionOf(operation.expected)
+                sent.push({
+                    position,
+                    op: {
+                        action: 'delete',
+                        index: this.#spec.index,
+                        id: idOf(this.#spec.id, { [this.#spec.id.name]: operation.delete }, 'a delete'),
+                        ...this.#routing(operation.parent, 'a delete'),
+                        ...(ifVersion === undefined ? {} : { ifVersion })
+                    }
+                })
+            }
+        })
+        if (sent.length > 0) {
+            const executor = this.#writer(options?.executor, 'bulk')
+            const answered = await executor.bulk!(
+                sent.map((s) => s.op),
+                options?.refresh
+            )
+            sent.forEach((s, i) => {
+                const item = answered[i]!
+                if (item.error === undefined) recordVersion(s.bean, item.version)
+                items[s.position] = item
+            })
+        }
+        const result = items as EsBulkItem[]
+        if (result.some((item) => item.error !== undefined)) throw new BulkWriteException(result)
+        return result
+    }
+
+    async createIndex(options?: DocIndexOptions): Promise<boolean> {
+        const definition = this.toIndexMapping()
+        return this.#writer(options?.executor, 'createIndex').createIndex!({
+            index: this.#spec.index,
+            settings: mergeDeep(definition.settings, options?.settings),
+            mappings: mergeDeep(definition.mappings, options?.mappings)
+        })
+    }
+
+    async verifyIndexMapping(options?: DocQueryOptions): Promise<string[]> {
+        const live = await this.#writer(options?.executor, 'getMapping').getMapping!(this.#spec.index)
+        if (live === null) return [`the index ${this.#spec.index} does not exist`]
+        const declared = this.toIndexMapping().mappings['properties'] as { [key: string]: unknown }
+        return mappingDifferences(declared, live['properties'] as { [key: string]: unknown } | undefined)
+    }
+
+    versionOf(bean: B): EsVersion | undefined {
+        return versionOf(bean)
     }
 
     // :: Index mapping
@@ -1101,6 +1415,14 @@ function at(properties: Properties, path: string): Properties {
     return props
 }
 
+/** Sets a value at a dotted path, creating the inner objects. */
+function setPath(doc: { [key: string]: unknown }, path: string, value: unknown): void {
+    const parts = path.split('.')
+    let at = doc
+    for (const part of parts.slice(0, -1)) at = (at[part] ??= {}) as { [key: string]: unknown }
+    at[parts[parts.length - 1]!] = value
+}
+
 function leaf(path: string): string {
     return path.split('.').at(-1)!
 }
@@ -1111,12 +1433,15 @@ function addFields(properties: Properties, fields: readonly DocField[]): void {
             ? path.slice(field.path.length + 1)
             : undefined
     for (const field of fields) {
+        // the _id is the document's, not a field of its mapping
+        if (field.path === ID_PATH) continue
         const own: Properties = { ...mappingType(field) }
         const subfields: Properties = {}
         const exact = sub(field, field.exact)
         if (exact !== undefined) {
             // an analyzed text, compared by its keyword subfield
             own['type'] = 'text'
+            if (field.analyzer !== undefined) own['analyzer'] = field.analyzer
             subfields[exact] = mappingType(field)
         }
         const words = sub(field, field.words)

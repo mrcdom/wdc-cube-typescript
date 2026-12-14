@@ -232,15 +232,18 @@ export const ReadOnlyRepository = {
 
     /**
      * The default `stream`: with `max`, `count` against it first; then `fetchAfter` step by step, in steps of at most
-     * {@link RowCap.MAX_ROWS} (see the interface).
+     * `largestStep` rows — {@link RowCap.MAX_ROWS} by default, the most a `fetchAfter` takes (see the interface). A
+     * backend whose own cursor reads larger steps on the server passes up to {@link RowCap.MAX_BATCH}, with a
+     * `fetchAfter` that takes them.
      */
     async *stream<E, C>(
         repository: Pick<ReadOnlyRepository<E, C, unknown>, 'count' | 'fetchAfter'>,
         criteria: C,
-        options: StreamOptions
+        options: StreamOptions,
+        largestStep: number = RowCap.MAX_ROWS
     ): AsyncGenerator<E, void, undefined> {
         const { batch, rows, refuse } = ReadOnlyRepository.checkStream(options)
-        const step = Math.min(batch, RowCap.MAX_ROWS)
+        const step = Math.min(batch, largestStep)
         if (refuse) {
             const total = await repository.count(criteria)
             if (total > rows) {

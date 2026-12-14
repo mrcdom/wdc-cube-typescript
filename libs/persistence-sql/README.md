@@ -143,7 +143,13 @@ statements, and is the default.
 added after it so every row has one place. The cursor carries the last row's values of the order and the key, and a
 signature of the order (its SQL over a fixed alias, with its bound values); a cursor of another order, of another
 mapping or edited is refused with `InvalidRequestException`. A repository answers `ReadOnlyRepository.fetchAfter`
-with it, and the domain's `stream` follows.
+with it.
+
+`stream(prj, where, { orderBy, key, max | first, batch, ambient, executor })` reads the rows for an export, on the
+server, over the same cursor: steps of `batch` rows (500 by default) up to `RowCap.MAX_BATCH` (10 000), past the 1000
+a `fetchAfter` takes, since no step reaches a client. With `max`, a count first, and `ResultTooLargeException` before
+any row when more match; with `first`, only the first rows of the order. A repository answers
+`ReadOnlyRepository.stream` with it; without it, the domain's default reads by `fetchAfter`, in steps of 1000.
 
 The rows past the cursor are branches, each of which an index on the order's columns reads as one range: a run of
 fields in one direction is one row comparison, and the nulls the order puts after the values are branches of their
@@ -514,6 +520,9 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: `JsonQuery.stream`, an export over the keyset cursor in steps up to `RowCap.MAX_BATCH` (10 000), and the
+`SqlStreamOptions` and `CursorOptions` types exported.
 
 Tests: the writes suite of `wdc-persistence-conformance` runs over SQL, each write a transaction of its own.
 

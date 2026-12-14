@@ -15,6 +15,7 @@ import {
     Cursor,
     DistinctValuesRule,
     InvalidRequestException,
+    ReadOnlyRepository,
     RowCap,
     UnsupportedOperationException,
     Aggregates,
@@ -77,6 +78,7 @@ import type {
     LateralJoin,
     OrderFunction,
     QueryOptions,
+    SqlStreamOptions,
     WhereClause
 } from './JsonQuery.js'
 import { JsonNumber, parseJsonText, type JsonText } from './JsonText.js'
@@ -1460,17 +1462,36 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         return { items, totalItems: offset > 0 ? await fetchCount(executor, total) : 0 }
     }
 
-    async fetchAfter(
+    fetchAfter(
         prjBean: B | null | undefined,
         whereClause: WhereClause<T>,
         options: CursorOptions<T>
     ): Promise<Slice<B>> {
+        return this.#after(prjBean, whereClause, options, RowCap.MAX_ROWS)
+    }
+
+    stream(prjBean: B | null | undefined, whereClause: WhereClause<T>, options: SqlStreamOptions<T>): AsyncIterable<B> {
+        const { orderBy, key, ambient, executor } = options
+        // the domain's reading — the count of `max`, the steps, the row past it — over this cursor, in larger steps
+        const steps = {
+            count: () => this.fetchCount(whereClause, { ambient, executor, projection: prjBean }),
+            fetchAfter: (_: null, after: string | null, limit: number) =>
+                this.#after(prjBean, whereClause, { orderBy, key, ambient, executor, after, limit }, RowCap.MAX_BATCH)
+        }
+        return ReadOnlyRepository.stream(steps, null, options, RowCap.MAX_BATCH)
+    }
+
+    /** A step of the cursor, of 1 to `largest` rows: `MAX_ROWS` for a step a client asks for, more for a stream. */
+    async #after(
+        prjBean: B | null | undefined,
+        whereClause: WhereClause<T>,
+        options: CursorOptions<T>,
+        largest: number
+    ): Promise<Slice<B>> {
         this.#check(prjBean)
         const limit = options.limit
-        if (!Number.isInteger(limit) || limit < 1 || limit > RowCap.MAX_ROWS) {
-            throw new InvalidRequestException(
-                `a step of a cursor takes 1 to ${RowCap.MAX_ROWS} rows, not ${String(limit)}`
-            )
+        if (!Number.isInteger(limit) || limit < 1 || limit > largest) {
+            throw new InvalidRequestException(`a step of a cursor takes 1 to ${largest} rows, not ${String(limit)}`)
         }
         this.#builder.runLazyInit()
         const ctx = new QueryContext(this.#me.dialect(), options.ambient)

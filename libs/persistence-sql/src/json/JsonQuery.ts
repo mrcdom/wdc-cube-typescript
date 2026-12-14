@@ -11,7 +11,14 @@ import type { Select, SqlExecutor } from '../sql/Statement.js'
 import type { Table } from '../sql/Table.js'
 import type { AggregateRow, AggregateSpec } from './JsonAggregate.js'
 import type { JsonText } from './JsonText.js'
-import type { Counted, DistinctValues, DistinctValuesOptions, QueryAmbient, Slice } from 'wdc-persistence-domain'
+import type {
+    Counted,
+    DistinctValues,
+    DistinctValuesOptions,
+    QueryAmbient,
+    Slice,
+    StreamOptions
+} from 'wdc-persistence-domain'
 
 import type { QueryContext } from './QueryContext.js'
 
@@ -64,6 +71,18 @@ export interface CursorOptions<T> extends QueryOptions {
     /** The columns that identify a row: the table's primary key by default (composite included). */
     readonly key?: (table: T) => Field<unknown> | readonly Field<unknown>[]
 }
+
+/**
+ * The options of {@link JsonQuery.stream}: the order and the key of the cursor, and one of `max` and `first`, with the
+ * `batch` of each step (1 to `RowCap.MAX_BATCH`, 500 by default) — as the domain's `StreamOptions` say.
+ */
+export type SqlStreamOptions<T> = QueryOptions &
+    StreamOptions & {
+        /** The order of the rows; the key is added after it, so every row has one place. */
+        readonly orderBy?: OrderFunction<T>
+        /** The columns that identify a row: the table's primary key by default (composite included). */
+        readonly key?: (table: T) => Field<unknown> | readonly Field<unknown>[]
+    }
 
 /** The options of a count. */
 export interface CountOptions<B> extends QueryOptions {
@@ -219,6 +238,14 @@ export interface JsonQuery<B, T extends Table> {
      * is refused with `InvalidRequestException`.
      */
     fetchAfter(prjBean: B | null | undefined, whereClause: WhereClause<T>, options: CursorOptions<T>): Promise<Slice<B>>
+
+    /**
+     * The rows of the where clause, in an order, a step at a time — for an export, on the server. Each step is a
+     * {@link fetchAfter} past the last row, of `batch` rows up to `RowCap.MAX_BATCH`: the cap of a cursor's step
+     * (`RowCap.MAX_ROWS`) is for a step that reaches a client, which these do not. With `max`, a count first: more
+     * rows than it, `ResultTooLargeException` before any row; with `first`, only the first rows of the order.
+     */
+    stream(prjBean: B | null | undefined, whereClause: WhereClause<T>, options: SqlStreamOptions<T>): AsyncIterable<B>
 
     /** Counts records. */
     fetchCount(whereClause: WhereClause<T>, options?: CountOptions<B>): Promise<number>

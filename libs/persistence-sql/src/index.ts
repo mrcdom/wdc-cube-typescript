@@ -91,6 +91,8 @@ export type {
     QueryOptions,
     FetchOptions,
     CountOptions,
+    CursorOptions,
+    SqlStreamOptions,
     LateralJoin
 } from './json/JsonQuery.js'
 export {

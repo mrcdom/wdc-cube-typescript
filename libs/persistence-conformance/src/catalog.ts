@@ -215,6 +215,25 @@ export function catalogConformance(factory: CatalogFactory): ConformanceCheck[] 
         assert.equal(read, [])
     })
 
+    check('cursor: stream takes steps past the cap of a fetchAfter, and reads every row once, in order', async (s) => {
+        const many = RowCap.MAX_ROWS + 500
+        await s.add(Array.from({ length: many }, (_, i) => ({ name: `Bulk ${String(i).padStart(4, '0')}`, price: 1 })))
+        const all = many + 5
+        const byName = new ProductCriteria().withOrderBy('NAME_A_TO_Z')
+        const names: (string | undefined)[] = []
+        for await (const p of s.products.stream(byName, { max: all, batch: RowCap.MAX_BATCH })) names.push(p.name)
+        assert.equal(names.length, all)
+        assert.equal(
+            names,
+            [...names].sort((a, b) => (a! < b! ? -1 : a! > b! ? 1 : 0)),
+            'in the order asked for'
+        )
+        assert.equal(new Set(names).size, all, 'no row twice')
+        const first: unknown[] = []
+        for await (const p of s.products.stream(byName, { first: RowCap.MAX_ROWS + 1, batch: 1200 })) first.push(p)
+        assert.equal(first.length, RowCap.MAX_ROWS + 1)
+    })
+
     check('cursor: stream with first reads only the first rows of the order; leaving early ends it', async (s) => {
         const byPrice = new ProductCriteria().withOrderBy('MOST_EXPENSIVE_FIRST')
         const first: (string | undefined)[] = []

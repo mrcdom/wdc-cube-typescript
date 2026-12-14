@@ -19,6 +19,7 @@ import {
     type AggregateSpec,
     type Criteria,
     type DistinctValuesOptions,
+    type StreamOptions,
     type TransactionService
 } from 'wdc-persistence-domain'
 import {
@@ -500,6 +501,14 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
                 orderBy: (t) => productOrdering(t, criteria),
                 after: cursor,
                 limit
+            })
+        }
+        // an export reads in steps up to RowCap.MAX_BATCH, over the same cursor
+        override stream(criteria: ProductCriteria, options: StreamOptions) {
+            const prj = projectionFrom(criteria?.projection, () => this.newProjection())
+            return PRODUCT.stream(prj, (t, q) => q.where(productConditions(t, criteria)), {
+                ...options,
+                orderBy: (t) => productOrdering(t, criteria)
             })
         }
         async insert(product: Product) {

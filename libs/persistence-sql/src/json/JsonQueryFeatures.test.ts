@@ -568,3 +568,34 @@ describe('the JSON object of a row', () => {
         expect(log[0]).not.toContain('array_to_string')
     })
 })
+
+describe('stream: steps past the cap of a cursor', () => {
+    it('reads every row once, in order, in steps of the batch asked for, up to RowCap.MAX_BATCH', async () => {
+        await db.exec(
+            `INSERT INTO "CL_CUSTOMER" ("ID", "NAME") SELECT 1000 + n, 'Bulk ' || lpad(n::text, 4, '0') FROM generate_series(1, 2500) n`
+        )
+        const total = await CUSTOMERS.fetchCount(noWhere, { executor })
+        log.length = 0
+        const ids: number[] = []
+        const stream = CUSTOMERS.stream({ id: PV.i64 }, noWhere, {
+            executor,
+            orderBy: (t) => [t.ID.asc()],
+            max: total,
+            batch: 2600
+        })
+        for await (const c of stream) ids.push(c.id!)
+        expect(ids).toHaveLength(total)
+        expect(ids).toEqual([...ids].sort((a, b) => a - b))
+        // the count of `max`, then one step of 2600 rows — past the 1000 of a fetchAfter, which would take three
+        expect(total).toBeGreaterThan(2 * 1000)
+        const steps = log.filter((s) => s.includes('LIMIT'))
+        expect(log.length - steps.length).toBe(1)
+        expect(steps).toHaveLength(1)
+
+        await expect(CUSTOMERS.fetchAfter({ id: PV.i64 }, noWhere, { executor, limit: 1200 })).rejects.toThrow(
+            /1 to 1000 rows/
+        )
+        const tooBig = CUSTOMERS.stream({ id: PV.i64 }, noWhere, { executor, first: 5, batch: 10_001 })
+        await expect(tooBig[Symbol.asyncIterator]().next()).rejects.toThrow(/1 to 10000 rows/)
+    })
+})

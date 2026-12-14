@@ -39,7 +39,8 @@ const MAX_WAIT_MS = Number(argv[4] ?? 60_000)
 
 const expected = readdirSync(join(root, 'libs'))
     .map((name) => JSON.parse(readFileSync(join(root, 'libs', name, 'package.json'), 'utf8')))
-    .filter((manifest) => !manifest.private)
+    // the libraries the publish workflow releases: the cube's, not the persistence ones (see publish.yml)
+    .filter((manifest) => !manifest.private && manifest.name.startsWith('wdc-cube'))
     .map((manifest) => ({ name: manifest.name, version: manifest.version }))
 
 /** `absent`, `unpublished` and `stale-tag` are three different conversations. */

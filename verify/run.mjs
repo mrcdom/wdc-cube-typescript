@@ -7,7 +7,7 @@
  * Angular library the Angular compiler refuses to read — both were green here
  * and broken the moment anyone installed them.
  *
- * So this packs the six and installs the tarballs into scratch projects built
+ * So this packs the libraries and installs the tarballs into scratch projects built
  * from scratch, with npm rather than pnpm, outside the workspace. Nothing is
  * linked; what is exercised is what would arrive.
  *
@@ -222,6 +222,100 @@ if (typeof Logger.get('probe').info !== 'function') fail('logger')
     },
 
     /**
+     * The persistence libraries, in plain Node: the six installed from their
+     * tarballs with the peers they declare, type-checked by a consumer that is
+     * not this repository (`nodenext`, strict), and run — a document written
+     * and read back over Orama, and a transaction on PGlite. They are not
+     * released with the cube (see publish.yml); this is what tells whether
+     * they would install when they are.
+     */
+    persistence(tarballs) {
+        const libraries = [
+            'wdc-persistence-domain',
+            'wdc-persistence-sql',
+            'wdc-persistence-node',
+            'wdc-persistence-pglite',
+            'wdc-persistence-elastic',
+            'wdc-persistence-orama'
+        ]
+        const dir = project('persistence', {
+            'package.json': JSON.stringify({ name: 'verify-persistence', private: true, type: 'module' }, null, 2),
+            'tsconfig.json': JSON.stringify(
+                {
+                    compilerOptions: {
+                        target: 'ES2023',
+                        module: 'nodenext',
+                        moduleResolution: 'nodenext',
+                        strict: true,
+                        noEmit: true,
+                        // the libraries' own declarations are checked; PGlite's need Emscripten's types
+                        skipLibCheck: true,
+                        types: ['node']
+                    },
+                    include: ['check.ts']
+                },
+                null,
+                2
+            ),
+            'check.ts': `
+import { PGlite } from '@electric-sql/pglite'
+import { InvalidRequestException, ProjectionValues, RowCap } from 'wdc-persistence-domain'
+import { DataGuard, JsonQueryBuilder, PostgresJsonDialect, Table } from 'wdc-persistence-sql'
+import { TransactionAwareConnectionProvider, TransactionServiceImpl } from 'wdc-persistence-node'
+import { PgConnectionPool } from 'wdc-persistence-node/pg'
+import { PgliteTransactionService } from 'wdc-persistence-pglite'
+import { DocMappingBuilder, elasticExecutor, EsCriterionTranslator } from 'wdc-persistence-elastic'
+import { oramaExecutor } from 'wdc-persistence-orama'
+
+const fail = (what: string) => { console.error('  FAILED ' + what); process.exitCode = 1 }
+const exported = { InvalidRequestException, DataGuard, JsonQueryBuilder, PostgresJsonDialect, Table, TransactionAwareConnectionProvider, TransactionServiceImpl, PgConnectionPool, PgliteTransactionService, DocMappingBuilder, elasticExecutor, EsCriterionTranslator, oramaExecutor }
+for (const [name, value] of Object.entries(exported)) if (value == null) fail(name)
+
+// a document over Orama, written and read back through the mapping
+interface Book { id?: string; title?: string }
+const PV = ProjectionValues.INSTANCE
+const executor = oramaExecutor()
+const BOOKS = new DocMappingBuilder<Book>()
+    .setIndex('books')
+    .setBeanFactory(() => ({}))
+    .setExecutor(() => executor)
+    .setId('id')
+    .addStr('id')
+    .addStr('title', 'title', { words: 'title.words' })
+    .build()
+await BOOKS.createIndex()
+await BOOKS.insert({ id: 'b1', title: 'Água fria' })
+const found = await BOOKS.fetch({ id: PV.str, title: PV.str }, null, { limit: 10 })
+if (found[0]?.title !== 'Água fria') fail('orama: ' + JSON.stringify(found))
+
+// a transaction on PGlite, through the service the browser uses
+const db = new PGlite()
+const transactions = new PgliteTransactionService(db)
+const row = await transactions.required(async () => (await transactions.executor.query('select 41 + 1 as n', [])).rows[0])
+if ((row as { n: number }).n !== 42) fail('pglite: ' + JSON.stringify(row))
+await db.close()
+if (RowCap.MAX_BATCH !== 10000) fail('RowCap')
+`
+        })
+        run(
+            'npm',
+            [
+                'install',
+                '--silent',
+                ...libraries.map((n) => tarballs[n]),
+                ...libraries.flatMap((n) => peersOf(n)),
+                '@types/pg',
+                '@types/node',
+                'typescript@^6.0.0'
+            ],
+            dir
+        )
+        run('npx', ['tsc', '-p', '.'], dir)
+        // Node runs the TypeScript itself (type stripping), the same file that was checked
+        run('node', ['check.ts'], dir)
+    },
+
+    /**
      * The codec subpath, `wdc-cube/codec`.
      *
      * An `exports` map can be right in the workspace and unreachable from a
@@ -272,7 +366,6 @@ if (history.encodedToken.includes('state=todo')) fail('the address travelled in 
         )
         run('node', ['check.mjs'], dir)
     },
-
 
     /** React, drawn through the binding's own ViewFactory. */
     react(tarballs) {

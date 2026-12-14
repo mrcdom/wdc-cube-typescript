@@ -1,4 +1,10 @@
-# Publishes the six libraries to npmjs.com.
+# Publishes the six cube libraries (`wdc-cube*`) to npmjs.com.
+#
+# Only those: the persistence libraries (`wdc-persistence-*`) live in the same
+# workspace but are not released with the cube. They have no release of their
+# own yet, and their names have no Trusted Publisher on npmjs.com; publishing
+# them from here would put a beta under the `latest` tag, or fail half-way and
+# leave a cube release red.
 #
 # No token. npm's trusted publishing exchanges GitHub's OIDC identity for a
 # short-lived credential, so what authorises a release is this workflow in this
@@ -48,9 +54,10 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
 
-      # `-r` walks the workspace; the nine projects under `apps/` are private
-      # and skipped. `--no-git-checks` because the tag is the ref, so the
-      # working tree is detached by definition.
+      # `-r` walks the workspace and `--filter` keeps the cube libraries; the
+      # projects under `apps/` are private and skipped anyway. `--no-git-checks`
+      # because the tag is the ref, so the working tree is detached by
+      # definition.
       # Before publishing, not after: install what would be published into
       # projects that are not this one. Everything else here resolves the
       # libraries through the workspace, which is how 1.2.0 shipped code Node
@@ -58,7 +65,7 @@ jobs:
       # read. Both were green until someone installed them.
       - run: node verify/run.mjs
 
-      - run: pnpm publish -r --access public --no-git-checks
+      - run: pnpm publish -r --filter "wdc-cube*" --access public --no-git-checks
 
       # A green publish step is not a release. `pnpm publish -r` has twice
       # reported success while two of the six were not on the registry — both

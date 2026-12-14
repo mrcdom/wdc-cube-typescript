@@ -7,12 +7,14 @@
  */
 
 import {
+    Criteria,
     InvalidRequestException,
     Measure,
     ProjectionValues,
     ResultTooLargeException,
     RowCap,
     type AggregatingRepository,
+    type DistinctValuesRepository,
     type ReadOnlyRepository,
     type Slice
 } from 'wdc-persistence-domain'
@@ -25,7 +27,8 @@ const PV = ProjectionValues.INSTANCE
 
 /** The products as a read-only backend serves them: what a search engine's repository offers. */
 export type ProductReader = ReadOnlyRepository<Product, ProductCriteria, number> &
-    AggregatingRepository<ProductCriteria>
+    AggregatingRepository<ProductCriteria> &
+    DistinctValuesRepository<ProductCriteria>
 
 /**
  * A backend under the catalog suite: its product repository, and a way to store products — a transaction of
@@ -226,6 +229,119 @@ export function catalogConformance(factory: CatalogFactory): ConformanceCheck[] 
             for await (const p of s.products.stream(byPrice, { max: 5, batch: RowCap.MAX_BATCH + 1 }))
                 early.push(p.name)
         }, InvalidRequestException)
+    })
+
+    // :: distinct values — a filter panel's domains, and its autocomplete
+
+    const valuesOf = async (
+        s: Catalog,
+        field: string,
+        criteria: ProductCriteria | null,
+        options: { limit: number; text?: string; blank?: boolean }
+    ) => {
+        const answer = await s.products.distinctValues(field, criteria, options)
+        return { values: answer.values.map((v) => [v.value, v.count]), more: answer.more }
+    }
+
+    check('distinct values: the domain of a field with its counts, the blank first; more, never cut', async (s) => {
+        assert.equal(await valuesOf(s, 'description', null, { limit: 10 }), {
+            values: [
+                [null, 1],
+                ['Chocolate cake', 1],
+                ['Dark roast 100%', 1],
+                ['Green_leaf', 1],
+                ['orange JUICE', 1]
+            ],
+            more: false
+        })
+        assert.equal((await valuesOf(s, 'description', null, { limit: 10, blank: false })).values.length, 4)
+        assert.equal(await valuesOf(s, 'price', null, { limit: 10 }), {
+            values: [
+                [3, 1],
+                [4.25, 1],
+                [7, 1],
+                [10.5, 2]
+            ],
+            more: false
+        })
+        assert.equal(
+            await valuesOf(
+                s,
+                'description',
+                products((c) => c.price().gt(5)),
+                { limit: 10 }
+            ),
+            {
+                values: [
+                    [null, 1],
+                    ['Chocolate cake', 1],
+                    ['Dark roast 100%', 1]
+                ],
+                more: false
+            }
+        )
+        assert.equal(await valuesOf(s, 'description', null, { limit: 2 }), {
+            values: [
+                [null, 1],
+                ['Chocolate cake', 1]
+            ],
+            more: true
+        })
+        await assert.rejects(s.products.distinctValues('description', null, { limit: 0 }), InvalidRequestException)
+        await assert.rejects(
+            s.products.distinctValues('name', null, { limit: 5, text: 'c', blank: true }),
+            InvalidRequestException
+        )
+    })
+
+    check("distinct values: a field's own filter left out (Criteria.without), the groups kept", async (s) => {
+        const filtered = products((c) => c.price().gt(5).description().eq('Dark roast 100%'))
+        assert.equal((await valuesOf(s, 'description', filtered, { limit: 10 })).values, [['Dark roast 100%', 1]])
+        assert.equal(
+            (await valuesOf(s, 'description', Criteria.without(filtered, 'description'), { limit: 10 })).values,
+            [
+                [null, 1],
+                ['Chocolate cake', 1],
+                ['Dark roast 100%', 1]
+            ]
+        )
+        // the criteria itself still filters by its description
+        assert.equal(
+            (await s.products.fetch(filtered)).map((p) => p.name),
+            ['Coffee']
+        )
+        // a group restricts the rows whatever is left out
+        const restricted = products((c) =>
+            c
+                .price()
+                .gt(5)
+                .withAnyOf(products((g) => g.description().eq('Chocolate cake')))
+        )
+        restricted.description().eq('Dark roast 100%')
+        assert.equal(
+            (await valuesOf(s, 'description', Criteria.without(restricted, 'description'), { limit: 10 })).values,
+            [['Chocolate cake', 1]]
+        )
+    })
+
+    check('distinct values: by a text — the exact one, those that start with it, those that have it', async (s) => {
+        const texts = async (field: string, text: string, limit = 10) =>
+            (await valuesOf(s, field, null, { limit, text })).values.map(([v]) => v)
+        assert.equal(await texts('name', 'C'), ['Cake', 'Cocoa', 'Coffee', 'Juice'])
+        assert.equal(await texts('name', 'co'), ['Cocoa', 'Coffee'])
+        assert.equal(await texts('name', 'TEA'), ['Tea'])
+        assert.equal(await texts('name', 'çA'), ['Cake'])
+        assert.equal(await texts('name', 'zz'), [])
+        assert.equal(await valuesOf(s, 'name', null, { limit: 10, text: '  ' }), { values: [], more: false })
+        assert.equal(await texts('description', 'cake'), ['Chocolate cake'])
+        assert.equal(await texts('description', 'JUICE'), ['orange JUICE'])
+        // the text is taken literally: % and _ are not patterns
+        assert.equal(await texts('description', '100%'), ['Dark roast 100%'])
+        assert.equal(await texts('description', '_leaf'), ['Green_leaf'])
+        assert.equal(await texts('description', 'n_l'), ['Green_leaf'])
+        assert.equal(await texts('description', 'o%'), [])
+        assert.equal(await valuesOf(s, 'name', null, { limit: 1, text: 'c' }), { values: [['Cake', 1]], more: true })
+        await assert.rejects(s.products.distinctValues('price', null, { limit: 5, text: '1' }), InvalidRequestException)
     })
 
     // :: aggregates — the same answers on every backend

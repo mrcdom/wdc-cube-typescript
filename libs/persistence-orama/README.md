@@ -41,7 +41,11 @@ const found = await BOOKS.fetch(null, T.translate(BOOKS.field('title'), criteria
   blanks go where the clause puts them, and the id breaks the ties.
 - **Slices and cursors:** `from`/`size`, the exact total, and `search_after` (the cursor of `fetchAfter`), found
   among the documents in the order.
-- **The semi-join:** a `terms` aggregation over a keyword, which `DocQuery.values` sends, becomes Orama's facets.
+- **The semi-join and distinct values:** a `terms` aggregation over a keyword, a number, a date or a boolean (by count,
+  or by key), and a `missing` one, which `DocQuery.values` and `DocQuery.distinctValues` send. The executor counts them
+  itself over the documents that matched, each document once per value, with `sum_other_doc_count` past the size.
+- **The text of an autocomplete:** a `prefix` and a `*text*` `wildcard` over a field with the `wdc_sort` normalizer (a
+  `sort` or `fold` subfield), compared with the value folded as the normalizer folds it.
 - **Streams:** a point in time is an id over the index. Orama keeps no snapshot, so a write to the index during the
   reading refuses the next step with `ConcurrentUpdateException`, rather than answering from a changed index.
 - **Writes:** `insert`, `save`, `update` (the partial document merged as Elasticsearch merges it), the deletes and
@@ -57,7 +61,7 @@ const found = await BOOKS.fetch(null, T.translate(BOOKS.field('title'), criteria
 
 | Asked                                                          | Refused as                               |
 | -------------------------------------------------------------- | ---------------------------------------- |
-| a pattern: `like`, `ilike`, `containing`, `startingWith`       | `wildcard`                               |
+| a pattern: `like`, `ilike`, `containing`, `startingWith`       | `wildcard on the keyword field …`        |
 | a range over a text (`name >= 'J'`)                            | `range over the keyword field …`         |
 | a criterion inside a nested list                               | `nested`                                 |
 | the relations of a parent-child join                           | `a parent-child join`, at `createIndex`  |

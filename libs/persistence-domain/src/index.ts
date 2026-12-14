@@ -26,7 +26,7 @@ export {
 export { Operator } from './criteria/Operator.js'
 export { Words } from './criteria/Words.js'
 export { Criterion, ComparableCriterion, TextCriterion, Predicate } from './criteria/Criterion.js'
-export type { Criteria } from './criteria/Criteria.js'
+export { Criteria } from './criteria/Criteria.js'
 export {
     CriterionCodec,
     type JsonValue,
@@ -81,6 +81,13 @@ export {
     type AggregateRow,
     type AggregatingRepository
 } from './repository/Aggregate.js'
+export {
+    DistinctValuesRule,
+    type DistinctValue,
+    type DistinctValues,
+    type DistinctValuesOptions,
+    type DistinctValuesRepository
+} from './repository/DistinctValues.js'
 
 // :: Transaction
 export type { TransactionContext } from './transaction/TransactionContext.js'

@@ -9,6 +9,7 @@
 import {
     criteriaOf,
     Cursor,
+    DistinctValuesRule,
     hasCriteria,
     hasSlice,
     InvalidRequestException,
@@ -17,6 +18,9 @@ import {
     RowCap,
     type AggregateRow,
     type Counted,
+    type DistinctValue,
+    type DistinctValues,
+    type DistinctValuesOptions,
     type StreamOptions,
     type CursorValue,
     type QueryAmbient,
@@ -192,6 +196,17 @@ export interface DocQuery<B> {
      * `EsCriterionTranslator.inValues(field, values)` (no value: no document). More than `max` is refused, never cut.
      */
     values(name: keyof B & string, where: EsQuery | null | undefined, options: DocValuesOptions): Promise<unknown[]>
+    /**
+     * The domain of a field over the documents that match: its values with their counts, the blank first, for a filter
+     * panel; or, with a `text`, the values that have it, accents and case aside, for an autocomplete — the exact one,
+     * then those that start with it, then the rest. The order is the domain's (`DistinctValuesRule`), not the bytes of a
+     * `terms`. A text needs a subfield that holds the value folded: a `sort` one, or `fold`.
+     */
+    distinctValues(
+        name: keyof B & string,
+        where: EsQuery | null | undefined,
+        options: DistinctValuesOptions & DocQueryOptions
+    ): Promise<DistinctValues>
     /**
      * The documents in the order, a step of `search_after` at a time over a point in time — for an export: every step
      * reads the index as it was when the reading began, so no document repeats or is lost when the index changes
@@ -1098,6 +1113,72 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         return read
     }
 
+    async distinctValues(
+        name: keyof B & string,
+        where: EsQuery | null | undefined,
+        options: DistinctValuesOptions & DocQueryOptions
+    ): Promise<DistinctValues> {
+        const field = this.field(name)
+        const checked = DistinctValuesRule.check(options)
+        const what = `${this.#spec.index}.${name}`
+        if (field.kind === 'odt' || field.kind === 'json') {
+            throw new InvalidRequestException(`distinct values of ${what}, a field of kind ${field.kind}`)
+        }
+        if (checked.text === '') return { values: [], more: false }
+        const text = field.kind === 'str' || field.kind === 'strList'
+        if (checked.text !== undefined && (!text || field.fold === undefined)) {
+            throw new InvalidRequestException(
+                `distinct values of ${what} by a text need a text field with a folded subfield (a sort subfield, or fold)`
+            )
+        }
+        const size = DistinctValuesRule.candidates(checked.limit)
+        const blankEmpty = text && field.blank === 'absentOrEmpty'
+        const executor = this.#executor(options)
+        const read = async (clause?: EsQuery, out?: EsQuery, blank = false) => {
+            const query = this.#query(where)
+            // the base's filters join the clause's, rather than a bool inside a bool
+            const base = query === MATCH_ALL ? [] : filtersOf(query)
+            const filter = [...base, ...(clause === undefined ? [] : [clause])]
+            const response = await executor.search({
+                index: this.#spec.index,
+                query:
+                    filter.length === 0 && out === undefined
+                        ? MATCH_ALL
+                        : { bool: { filter, ...(out === undefined ? {} : { must_not: [out] }) } },
+                size: 0,
+                aggs: {
+                    values: { terms: { field: field.exact, size, order: { _key: 'asc' } } },
+                    ...(blank ? { blank: { missing: { field: field.exact } } } : {})
+                }
+            })
+            const terms = response.aggregations?.['values'] as
+                { buckets?: readonly (Bucket & { doc_count: number })[]; sum_other_doc_count?: number } | undefined
+            const values: DistinctValue[] = []
+            let blankCount = blank
+                ? ((response.aggregations?.['blank'] as { doc_count?: number } | undefined)?.doc_count ?? 0)
+                : 0
+            for (const b of terms?.buckets ?? []) {
+                const value = distinctValueOf(field, b)
+                if (blankEmpty && value === '') blankCount += b.doc_count
+                else values.push({ value, count: b.doc_count })
+            }
+            if (blank && blankCount > 0) values.unshift({ value: null, count: blankCount })
+            return { values, more: (terms?.sum_other_doc_count ?? 0) > 0 }
+        }
+        if (checked.text === undefined) {
+            const all = await read(undefined, undefined, checked.blank)
+            return DistinctValuesRule.answer(all.values, checked, all.more)
+        }
+        // the values that start with the text read the start of the terms; those that have it elsewhere, if the first
+        // do not fill the list, are read apart, or the first could fall beyond the candidates of a terms by bytes
+        const folded = field.fold!
+        const starts: EsQuery = { prefix: { [folded]: { value: checked.text } } }
+        const first = await read(starts)
+        if (first.values.length > checked.limit) return DistinctValuesRule.answer(first.values, checked, true)
+        const rest = await read({ wildcard: { [folded]: { value: `*${wildcardText(checked.text)}*` } } }, starts)
+        return DistinctValuesRule.answer([...first.values, ...rest.values], checked, first.more || rest.more)
+    }
+
     // :: Writes
 
     #writer(executor: EsExecutor | undefined, method: keyof EsExecutor) {
@@ -1366,6 +1447,37 @@ function bucketValue(field: DocField, bucket: Bucket): unknown {
     }
 }
 
+/** The clauses of a query that is only filters, a bool of filters inside one opened; any other query as it is. */
+function filtersOf(query: EsQuery): EsQuery[] {
+    const bool = (query as { bool?: { filter?: EsQuery | readonly EsQuery[] } }).bool
+    if (bool === undefined || bool.filter === undefined || Object.keys(bool).length !== 1) return [query]
+    const filter = Array.isArray(bool.filter) ? (bool.filter as readonly EsQuery[]) : [bool.filter as EsQuery]
+    return filter.flatMap(filtersOf)
+}
+
+/** A bucket's key as a distinct value: a decimal with its scale, a date in its format, a boolean as one. */
+function distinctValueOf(field: DocField, bucket: Bucket): string | number | boolean {
+    switch (field.kind) {
+        case 'bit':
+            return bucket.key_as_string === undefined ? bucket.key === 1 : bucket.key_as_string === 'true'
+        case 'date':
+            return bucket.key_as_string ?? String(bucket.key)
+        case 'dec':
+            return typeof bucket.key === 'number' ? bucket.key.toFixed(field.scale ?? 2) : String(bucket.key)
+        case 'i32':
+        case 'i64':
+        case 'f64':
+            return Number(bucket.key)
+        default:
+            return String(bucket.key)
+    }
+}
+
+/** A text inside a wildcard pattern, its own `*`, `?` and `\\` taken as they are. */
+function wildcardText(text: string): string {
+    return text.replace(/[*?\\]/g, (ch) => `\\${ch}`)
+}
+
 /** The key that matches a reference to its document: the id's value as text (a number and its text meet). */
 function keyOf(value: unknown): string {
     return typeof value === 'string' ? value : JSON.stringify(value)
@@ -1451,6 +1563,10 @@ function addFields(properties: Properties, fields: readonly DocField[]): void {
         const sort = sub(field, field.sort)
         if (sort !== undefined && sort !== exact) {
             subfields[sort] = { type: 'keyword', normalizer: 'wdc_sort' }
+        }
+        const fold = sub(field, field.fold)
+        if (fold !== undefined && fold !== sort && fold !== exact) {
+            subfields[fold] = { type: 'keyword', normalizer: 'wdc_sort' }
         }
         if (Object.keys(subfields).length > 0) own['fields'] = subfields
         at(properties, field.path)[leaf(field.path)] = own

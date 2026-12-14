@@ -155,7 +155,7 @@ The seed is generated with a fixed random seed, so every run starts from the sam
 | Aggregates | `aggregate` with groupings, measures and a having. |
 | Writes | Insert, update of only the changed fields, `diffChildren`, many-to-many links, deletes, and typed errors (`DataGuard`). |
 | Transactions | Propagations, rollback, rollback-only, a failing participant, `requiresNew`, `afterCommit`. |
-| Search | The index written from the rows; one criteria on SQL and on the index; words, accents and case aside; a cursor with the total; a filter panel; an export over a point in time; the document written again after the commit; optimistic concurrency; groups by month (Elasticsearch only). |
+| Search | The index written from the rows; one criteria on SQL and on the index; words, accents and case aside; a cursor with the total; a filter panel, each field without its own filter, and an autocomplete; an export over a point in time; the document written again after the commit; optimistic concurrency; groups by month (Elasticsearch only). |
 | The typed SQL model | `select`/`join`/`groupBy`/`exists`/row values/lateral joins/`insert … returning`. |
 
 ## Adding a scenario

@@ -559,7 +559,13 @@ The document is a bean like the others. Its contract takes the same `BookCriteri
 and sends it to either repository:
 
 ```ts
-import { AbstractReadOnlyRepository, ProjectionValues } from 'wdc-persistence-domain'
+import {
+  AbstractReadOnlyRepository,
+  ProjectionValues,
+  type DistinctValues,
+  type DistinctValuesOptions,
+  type DistinctValuesRepository
+} from 'wdc-persistence-domain'
 
 const PV = ProjectionValues.INSTANCE
 
@@ -571,11 +577,18 @@ export interface BookDoc {
   author?: string // the author's name, copied in
 }
 
-export abstract class BookSearch extends AbstractReadOnlyRepository<BookDoc, BookCriteria, number> {
+export abstract class BookSearch
+  extends AbstractReadOnlyRepository<BookDoc, BookCriteria, number>
+  implements DistinctValuesRepository<BookCriteria>
+{
   newProjection(): BookDoc {
     return { id: PV.i64, title: PV.str, price: PV.bDec, author: PV.str }
   }
-  abstract authorsOf(criteria: BookCriteria): Promise<unknown[]>
+  abstract distinctValues(
+    field: 'author' | 'title',
+    criteria: BookCriteria | null | undefined,
+    options: DistinctValuesOptions
+  ): Promise<DistinctValues>
   abstract update(newDoc: BookDoc, oldDoc: BookDoc): Promise<boolean>
 }
 ```
@@ -673,8 +686,8 @@ class EsBookSearch extends BookSearch {
   fetchById(id: number) {
     return BOOK_DOCS.fetchById(id, this.newProjection())
   }
-  authorsOf(criteria: BookCriteria) {
-    return BOOK_DOCS.values('author', conditions(criteria), { max: 1000 })
+  distinctValues(field: 'author' | 'title', criteria: BookCriteria | null | undefined, options: DistinctValuesOptions) {
+    return BOOK_DOCS.distinctValues(field, conditions(criteria), options)
   }
   update(newDoc: BookDoc, oldDoc: BookDoc) {
     return BOOK_DOCS.update(newDoc, oldDoc, null, { refresh: 'wait_for' })
@@ -797,14 +810,40 @@ The second request goes on after the values of the last book, `"search_after": [
 than the step, to know whether there is a next one. A cursor of another order, or edited by hand, is refused with
 `InvalidRequestException`.
 
-**The values of a field**, for a filter panel, with the same criteria:
+**A filter panel.** `distinctValues` gives the values of a field among the books the criteria keeps, with their
+counts, the blank first. Each field of a panel leaves out its own filter, with `Criteria.without`, or it would offer only
+the value already chosen:
 
 ```ts
+import { Criteria } from 'wdc-persistence-domain'
+
 const cheap = new BookCriteria()
 cheap.price().lt(40)
-await bookSearch.authorsOf(cheap)
-// ["Machado de Assis","Clarice Lispector"]
+cheap.title().matchingWords('dom')
+await bookSearch.distinctValues('author', cheap, { limit: 20 })
+// {"values":[{"value":"Machado de Assis","count":1}],"more":false}
+await bookSearch.distinctValues('title', Criteria.without(cheap, 'title'), { limit: 20 })
+// {"values":[{"value":"A Hora da Estrela","count":1},{"value":"Dom Casmurro","count":1},
+//            {"value":"Memórias Póstumas","count":1}],"more":false}
 ```
+
+With a `text`, it is an autocomplete: the values that have the text, accents and case aside — the exact one, then
+those that start with it, then those that have it elsewhere. It reads the `sort` subfield, which holds the title
+folded:
+
+```ts
+await bookSearch.distinctValues('title', null, { limit: 5, text: 'OR' })
+// "A Hora da Estrela", "Memórias Póstumas", "Quincas Borba"
+```
+
+```json
+{ "query": { "bool": { "filter": [{ "prefix": { "title.sort": { "value": "or" } } }] } },
+  "size": 0,
+  "aggs": { "values": { "terms": { "field": "title", "size": 300, "order": { "_key": "asc" } } } } }
+```
+
+No title starts with "or", so a second request reads those that have it elsewhere (`wildcard` `*or*`, the first left
+out). The values come in the library's order, not the engine's, so a repository on SQL answers the same.
 
 **An export.** `stream` reads in steps over a point in time, a view of the index that does not change while the
 export runs, and closes it at the end, on `break` and on an error:

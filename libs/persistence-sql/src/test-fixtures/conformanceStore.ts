@@ -18,6 +18,7 @@ import {
     RowCap,
     type AggregateSpec,
     type Criteria,
+    type DistinctValuesOptions,
     type TransactionService
 } from 'wdc-persistence-domain'
 import {
@@ -485,6 +486,13 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
             // each filtered measure's criteria, as the repository's own: FILTER (WHERE …)
             const measures = Aggregates.mapWhere(spec, (c) => (t: EnProduct) => productConditions(t, c))
             return PRODUCT.aggregate({ ...measures, where: (t, q) => q.where(productConditions(t, criteria)) })
+        }
+        distinctValues(field: string, criteria: ProductCriteria | null | undefined, options: DistinctValuesOptions) {
+            return PRODUCT.distinctValues(
+                field as keyof Product,
+                (t, q) => q.where(productConditions(t, criteria)),
+                options
+            )
         }
         fetchAfter(criteria: ProductCriteria, cursor: string | null, limit: number) {
             const prj = projectionFrom(criteria?.projection, () => this.newProjection())

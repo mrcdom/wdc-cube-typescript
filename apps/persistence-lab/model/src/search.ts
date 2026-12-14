@@ -1,4 +1,12 @@
-import { AbstractReadOnlyRepository, ProjectionValues, type AggregateRow, type Slice } from 'wdc-persistence-domain'
+import {
+    AbstractReadOnlyRepository,
+    ProjectionValues,
+    type AggregateRow,
+    type DistinctValues,
+    type DistinctValuesOptions,
+    type DistinctValuesRepository,
+    type Slice
+} from 'wdc-persistence-domain'
 
 import type { ProductKind, ProductNote } from './beans.js'
 import type { ProductCriteria } from './criteria.js'
@@ -38,7 +46,15 @@ export type SearchEngine = 'Orama' | 'Elasticsearch'
 
 /** The fields a filter panel offers the values of. */
 export type ProductFacet = 'kind' | 'category' | 'tags'
-export const PRODUCT_FACETS: readonly ProductFacet[] = ['kind', 'category', 'tags']
+/**
+ * Each field of the panel, and the criterion that filters by it: a field's values are those of the products the
+ * **other** filters keep (`Criteria.without`). The tags have no filter of their own.
+ */
+export const PRODUCT_FACETS: readonly (readonly [ProductFacet, string | null])[] = [
+    ['kind', 'kind'],
+    ['category', 'categoryId'],
+    ['tags', null]
+]
 
 /**
  * The products, searched.
@@ -51,7 +67,10 @@ export const PRODUCT_FACETS: readonly ProductFacet[] = ['kind', 'category', 'tag
  * - `index` writes the documents of products read from SQL; `update(new, old)` writes the changed fields, and refuses
  *   with `ConcurrentUpdateException` when the document changed since `old` was read.
  */
-export abstract class ProductSearchRepository extends AbstractReadOnlyRepository<ProductDoc, ProductCriteria, number> {
+export abstract class ProductSearchRepository
+    extends AbstractReadOnlyRepository<ProductDoc, ProductCriteria, number>
+    implements DistinctValuesRepository<ProductCriteria>
+{
     abstract readonly engine: SearchEngine
 
     newProjection(): ProductDoc {
@@ -66,8 +85,15 @@ export abstract class ProductSearchRepository extends AbstractReadOnlyRepository
         limit: number
     ): Promise<Slice<ProductDoc> & { readonly totalItems: number }>
 
-    /** The distinct values of a field among the matching documents: what a filter panel offers. */
-    abstract valuesOf(facet: ProductFacet, criteria: ProductCriteria): Promise<unknown[]>
+    /**
+     * The values of a field among the matching documents, with their counts and the blank first: what a filter panel
+     * offers. With a `text`, the values that have it, accents and case aside: an autocomplete (the category only).
+     */
+    abstract distinctValues(
+        field: ProductFacet,
+        criteria: ProductCriteria | null | undefined,
+        options: DistinctValuesOptions
+    ): Promise<DistinctValues>
 
     /** The matching products by kind and month of release: how many, and the sum of the active ones' prices. */
     abstract releasesByMonth(criteria: ProductCriteria): Promise<AggregateRow<string>[]>

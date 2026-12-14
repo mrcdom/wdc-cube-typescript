@@ -99,7 +99,8 @@ export function textOf(value: unknown): string {
     return JSON.stringify(value) ?? ''
 }
 
-function present(value: unknown): boolean {
+/** Whether a value is there: not null, not absent, not an empty list. */
+export function present(value: unknown): boolean {
     return value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)
 }
 

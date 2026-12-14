@@ -57,11 +57,12 @@ build an application step by step, [the usage guide](../../docs/persistence-guid
 import {
   AbstractRepository,
   ComparableCriterion,
+  Criteria,
   TextCriterion,
   CriterionCodec,
   ProjectionValues,
-  type Criteria,
   type Criterion,
+  type DistinctValuesRepository,
   type TransactionService
 } from 'wdc-persistence-domain'
 
@@ -115,6 +116,14 @@ async function allNames(products: AbstractRepository<Product, ProductCriteria, n
 // ("farm sao" matches "Farmácia São João"). Sent as {"o":"WORDS","v":["farm sao"]}.
 new ProductCriteria().name().matchingWords('farm sao')
 
+// A filter panel: the values of a field among the rows the OTHER filters keep, with their counts, the blank first
+// ({ value: null }). With a text, an autocomplete: the exact one, then those that start with it, then the rest.
+async function panel(products: DistinctValuesRepository<ProductCriteria>) {
+  const names = await products.distinctValues('name', Criteria.without(criteria, 'name'), { limit: 20 })
+  const typed = await products.distinctValues('name', Criteria.without(criteria, 'name'), { limit: 5, text: 'caf' })
+  return { names, typed } // { values: [{ value: 'Café', count: 3 }, …], more: false }
+}
+
 // Projection: fetch only id and name
 const PV = ProjectionValues.INSTANCE
 const projection: Product = { id: PV.i64, name: PV.str }
@@ -131,6 +140,16 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 ## Changelog
 
 ### Unreleased
+
+Added: `DistinctValuesRepository.distinctValues(field, criteria, options)`, the domain of a field — its values with
+their counts, the blank first — for a filter panel; with a `text`, the values that have it, accents and case aside, for
+an autocomplete (the exact one, then those that start with it, then the rest). `DistinctValuesRule` holds the rule
+every backend follows: the checks, the candidates to read and the order, so that each answers alike. A list past the
+limit says so (`more`), never cut in silence.
+
+Added: `Criteria.without(criteria, ...names)`, a view of a criteria without the named fields: the slice of a panel's
+field, whose values are those of the rows the other filters keep. The alternative groups (`anyOf`) are kept whole, as
+the server's restrictions they are. `Criteria` is now a value as well as a type.
 
 Added: `UnsupportedOperationException`, a feature of the contract a backend does not implement, with the feature and
 the backend.

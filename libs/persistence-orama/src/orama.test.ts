@@ -114,6 +114,40 @@ describe('Orama: reading', () => {
     })
     const f = (name: keyof Book) => DOCS.field(name)
 
+    it('distinct values: a list counts each document once per value; a number, a boolean; by a folded text', async () => {
+        expect(await DOCS.distinctValues('tags', null, { limit: 10 })).toEqual({
+            values: [
+                { value: null, count: 2 },
+                { value: 'essay', count: 1 },
+                { value: 'novel', count: 2 },
+                { value: 'poem', count: 1 }
+            ],
+            more: false
+        })
+        expect((await DOCS.distinctValues('year', null, { limit: 10 })).values.map((v) => v.value)).toEqual([
+            1973, 1999, 2001, 2010
+        ])
+        expect((await DOCS.distinctValues('available', null, { limit: 10 })).values).toEqual([
+            { value: null, count: 2 },
+            { value: false, count: 1 },
+            { value: true, count: 2 }
+        ])
+        const titles = await DOCS.distinctValues('title', null, { limit: 10, text: 'AGUA' })
+        expect(titles.values.map((v) => v.value)).toEqual(['Água de Março', 'agua viva'])
+        expect(
+            (await DOCS.distinctValues('title', null, { limit: 10, text: 'ar' })).values.map((v) => v.value)
+        ).toEqual(['Árvore', 'Água de Março'])
+    })
+
+    it('refuses a wildcard other than *text*, and a prefix on a field that is not folded', async () => {
+        await expect(DOCS.fetch(null, { wildcard: { 'title.sort': { value: 'a*b' } } })).rejects.toThrow(
+            UnsupportedOperationException
+        )
+        await expect(DOCS.fetch(null, { prefix: { author: { value: 'a' } } })).rejects.toThrow(
+            UnsupportedOperationException
+        )
+    })
+
     it('or across fields, a nested not, and a slice with its total', async () => {
         const where = T.or([
             T.inValues(f('author'), ['Caio']),

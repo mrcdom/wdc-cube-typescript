@@ -1,8 +1,9 @@
-import { ConcurrentUpdateException, ProjectionValues } from 'wdc-persistence-domain'
+import { ConcurrentUpdateException, Criteria, ProjectionValues } from 'wdc-persistence-domain'
 import {
     PRODUCT_FACETS,
     PRODUCT_ORDERINGS,
     ProductCriteria,
+    ProductKind,
     type ProductDoc,
     type ProductOrderBy
 } from 'wdc-persistence-lab-model'
@@ -113,12 +114,27 @@ export const search: Chapter = {
         source: ['demo-search-facets'],
         // #region demo-search-facets
         async run({ repos }, params) {
-            // A filter panel: the values each field still offers among the products the other filters keep.
+            // A filter panel: the active products, filtered by the words of their name and by a kind. Each field
+            // offers its values among the products the OTHER filters keep: the kind is left out of its own field.
             const words = text(params, 'words', '')
+            const kind = oneOf(params, 'kind', ['(any)', ...Object.values(ProductKind)], '(any)')
+            const typed = text(params, 'category', '')
             const criteria = new ProductCriteria().active().eq(true)
             if (words.trim()) criteria.name().matchingWords(words)
+            if (kind !== '(any)') criteria.kind().eq(kind)
             const out: Record<string, unknown> = { total: await repos.search.count(criteria) }
-            for (const facet of PRODUCT_FACETS) out[facet] = await repos.search.valuesOf(facet, criteria)
+            for (const [facet, own] of PRODUCT_FACETS) {
+                const slice = own === null ? criteria : Criteria.without(criteria, own)
+                out[facet] = await repos.search.distinctValues(facet, slice, { limit: 20 })
+            }
+            // the autocomplete of the category: the exact one, then those that start with the text, then the rest
+            if (typed.trim()) {
+                out['categorySuggestions'] = await repos.search.distinctValues(
+                    'category',
+                    Criteria.without(criteria, 'categoryId'),
+                    { limit: 5, text: typed }
+                )
+            }
             return out
         }
         // #endregion demo-search-facets

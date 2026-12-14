@@ -1,0 +1,230 @@
+/**
+ * Copyright © 2017-2026 WeDoCode Consultoria e Soluções Avançadas LTDA.
+ * Licensed under the MIT License. See LICENSE in the project root.
+ *
+ * Author: Marcelo Domingos
+ * Source: https://github.com/mrcdom/wdc-cube-typescript
+ */
+
+// One index of the executor: an Orama database built from the definition of an Elasticsearch index — the fields it
+// declares, each indexed by Orama as the operations of the library read it — and the documents as they were written.
+
+import { create, insert, remove, type AnyOrama } from '@orama/orama'
+import { InvalidRequestException, UnsupportedOperationException, Words } from 'wdc-persistence-domain'
+
+import { parseDate } from './dates.js'
+
+export const BACKEND = 'orama'
+
+/** How a field of the definition is read: what Orama indexes for it, if anything. */
+export type FieldKind = 'keyword' | 'number' | 'date' | 'boolean' | 'words' | 'sort' | 'text' | 'nested' | 'other'
+
+/** A field as the queries name it (`title`, `title.keyword`, `title.words`), and where its value is in `_source`. */
+export interface IndexedField {
+    readonly path: string
+    readonly source: string
+    readonly kind: FieldKind
+    /** The Orama property that indexes it; none for a field Orama does not index. */
+    readonly prop?: string
+    /** The Orama property that tells the value is there (`exists`). */
+    readonly has?: string
+    /** The format of a date field, which its texts are parsed with. */
+    readonly format?: string
+}
+
+/** The property of the `_id`, filtered by `in`. */
+export const KEY = 'k'
+
+const NUMERIC = new Set(['integer', 'long', 'short', 'byte', 'double', 'float', 'half_float', 'scaled_float'])
+
+type Definition = { readonly [key: string]: unknown }
+
+function kindOf(def: Definition): FieldKind {
+    const type = def['type'] as string | undefined
+    if (type === 'keyword') return def['normalizer'] === 'wdc_sort' ? 'sort' : 'keyword'
+    if (type === 'text') return def['analyzer'] === 'wdc_words_index' ? 'words' : 'text'
+    if (type === 'date') return 'date'
+    if (type === 'boolean') return 'boolean'
+    if (type !== undefined && NUMERIC.has(type)) return 'number'
+    if (type === 'nested') return 'nested'
+    return 'other'
+}
+
+/** The fields of a definition's properties, its subfields among them. */
+function fieldsOf(properties: Definition, prefix: string, out: IndexedField[]): void {
+    for (const [name, value] of Object.entries(properties)) {
+        const def = value as Definition
+        const path = prefix + name
+        const type = def['type'] as string | undefined
+        if (def['properties'] !== undefined && (type === undefined || type === 'object')) {
+            fieldsOf(def['properties'] as Definition, `${path}.`, out)
+            continue
+        }
+        const format = typeof def['format'] === 'string' ? def['format'] : undefined
+        out.push({ path, source: path, kind: kindOf(def), ...(format === undefined ? {} : { format }) })
+        for (const [sub, subDef] of Object.entries((def['fields'] ?? {}) as Definition)) {
+            out.push({ path: `${path}.${sub}`, source: path, kind: kindOf(subDef as Definition) })
+        }
+    }
+}
+
+const ORAMA_TYPE: Partial<Record<FieldKind, string>> = {
+    keyword: 'enum[]',
+    number: 'number',
+    date: 'number',
+    boolean: 'boolean',
+    words: 'string'
+}
+
+/** The words of the library's rule (`Words`), for the index and the search alike: no stemming, no stop words. */
+const tokenizer = {
+    language: 'english',
+    normalizationCache: new Map<string, string>(),
+    tokenize: (raw: string) => Words.split(raw)
+}
+
+/** The value at a dotted path: a key with the dots, or the inner objects. */
+export function valueAt(source: unknown, path: string): unknown {
+    if (typeof source !== 'object' || source === null) return undefined
+    const record = source as { [key: string]: unknown }
+    if (path in record) return record[path]
+    const dot = path.indexOf('.')
+    return dot < 0 ? undefined : valueAt(record[path.slice(0, dot)], path.slice(dot + 1))
+}
+
+/** A value as the text a keyword holds: a text as it is, a number or a boolean written, anything else as JSON. */
+export function textOf(value: unknown): string {
+    if (typeof value === 'string') return value
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value)
+    return JSON.stringify(value) ?? ''
+}
+
+function present(value: unknown): boolean {
+    return value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)
+}
+
+/** A document as it was written, with its version. */
+export interface Stored {
+    readonly source: { readonly [key: string]: unknown }
+    readonly seqNo: number
+}
+
+/** An index: its definition, the Orama database, and the documents by `_id`. */
+export class OramaIndex {
+    readonly fields: ReadonlyMap<string, IndexedField>
+    readonly db: AnyOrama
+    readonly docs = new Map<string, Stored>()
+    /** Counts the writes, so a point in time can tell the index changed under it. */
+    writes = 0
+    #seqNo = 0
+
+    constructor(
+        readonly name: string,
+        readonly mappings: Definition,
+        readonly maxDocuments: number
+    ) {
+        const found: IndexedField[] = []
+        fieldsOf((mappings['properties'] ?? {}) as Definition, '', found)
+        const schema: { [prop: string]: string } = { [KEY]: 'enum' }
+        const hasOf = new Map<string, string>()
+        const fields = new Map<string, IndexedField>()
+        found.forEach((field, i) => {
+            const type = ORAMA_TYPE[field.kind]
+            let has = hasOf.get(field.source)
+            if (has === undefined && type !== undefined) {
+                has = `h${hasOf.size}`
+                hasOf.set(field.source, has)
+                schema[has] = 'boolean'
+            }
+            const prop = type === undefined ? undefined : `p${i}`
+            if (prop !== undefined) schema[prop] = type!
+            fields.set(field.path, {
+                ...field,
+                ...(prop === undefined ? {} : { prop }),
+                ...(has === undefined ? {} : { has })
+            })
+        })
+        // a subfield's presence is its field's: give every field of a source the flag of the source
+        for (const [path, field] of fields) {
+            const has = hasOf.get(field.source)
+            if (field.has === undefined && has !== undefined) fields.set(path, { ...field, has })
+        }
+        this.fields = fields
+        this.db = create({ schema: schema as never, components: { tokenizer } })
+    }
+
+    field(path: string): IndexedField | undefined {
+        return this.fields.get(path)
+    }
+
+    /** The Orama document of a source: the indexed values of each field, and the source kept whole. */
+    #oramaDoc(id: string, source: { readonly [key: string]: unknown }): { [prop: string]: unknown } {
+        const doc: { [prop: string]: unknown } = { id, [KEY]: id, src: source }
+        for (const field of this.fields.values()) {
+            const value = valueAt(source, field.source)
+            if (field.has !== undefined) doc[field.has] = present(value)
+            if (field.prop === undefined) continue
+            // Orama's facets of a list need the list, an empty one for none
+            if (!present(value)) {
+                if (field.kind === 'keyword') doc[field.prop] = []
+                continue
+            }
+            doc[field.prop] = indexValue(field, value)
+        }
+        return doc
+    }
+
+    async put(id: string, source: { readonly [key: string]: unknown }): Promise<Stored> {
+        const doc = this.#oramaDoc(id, source)
+        if (!this.docs.has(id) && this.docs.size >= this.maxDocuments) {
+            throw new InvalidRequestException(
+                `the index ${this.name} holds up to ${this.maxDocuments} documents in the browser (maxDocuments)`
+            )
+        }
+        if (this.docs.has(id)) await remove(this.db, id)
+        await insert(this.db, doc as never)
+        const stored = { source, seqNo: ++this.#seqNo }
+        this.docs.set(id, stored)
+        this.writes++
+        return stored
+    }
+
+    async delete(id: string): Promise<void> {
+        await remove(this.db, id)
+        this.docs.delete(id)
+        this.writes++
+    }
+}
+
+/** The value Orama indexes for a field: texts as a list, a date in epoch milliseconds, the words as one text. */
+function indexValue(field: IndexedField, value: unknown): unknown {
+    const many = Array.isArray(value) ? value : [value]
+    switch (field.kind) {
+        case 'keyword':
+            return many.filter(present).map(textOf)
+        case 'words':
+            return many.filter(present).map(textOf).join(' ')
+        case 'boolean':
+            return value === true || value === 'true'
+        case 'number': {
+            if (many.length > 1) {
+                throw new UnsupportedOperationException('a number field with many values', BACKEND)
+            }
+            const n = typeof many[0] === 'number' ? many[0] : Number(many[0])
+            if (!Number.isFinite(n)) {
+                throw new InvalidRequestException(
+                    `the field ${field.path} takes a number, not ${JSON.stringify(value)}`
+                )
+            }
+            return n
+        }
+        case 'date': {
+            if (many.length > 1) {
+                throw new UnsupportedOperationException('a date field with many values', BACKEND)
+            }
+            return parseDate(many[0], field.format, field.path)
+        }
+        default:
+            return undefined
+    }
+}

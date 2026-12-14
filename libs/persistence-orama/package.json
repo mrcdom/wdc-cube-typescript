@@ -1,0 +1,60 @@
+{
+  "name": "wdc-persistence-orama",
+  "version": "1.0.0-beta.0",
+  "description": "An executor of wdc-persistence-elastic over Orama, a search engine that runs in the browser: the same mappings, criteria and projections, answered from an index in memory, with what Orama cannot do refused by name",
+  "author": "Marcelo Domingos <mrcdom@gmail.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mrcdom/wdc-cube-typescript.git",
+    "directory": "libs/persistence-orama"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "lib",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "prepack": "tsc -b && node ../../scripts/sync-license.mjs",
+    "compile": "tsc -b",
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "prepublishOnly": "node ../../scripts/require-pnpm.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "homepage": "https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-orama#readme",
+  "bugs": {
+    "url": "https://github.com/mrcdom/wdc-cube-typescript/issues"
+  },
+  "keywords": [
+    "wdc",
+    "persistence",
+    "repository",
+    "orama",
+    "search",
+    "browser"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "dependencies": {
+    "@orama/orama": "^3.1.18",
+    "wdc-persistence-domain": "workspace:^",
+    "wdc-persistence-elastic": "workspace:^"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2",
+    "wdc-persistence-conformance": "workspace:^"
+  }
+}

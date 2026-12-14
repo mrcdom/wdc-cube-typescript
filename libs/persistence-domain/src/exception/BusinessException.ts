@@ -77,6 +77,24 @@ export class ConcurrentUpdateException extends BusinessException {
     }
 }
 
+/**
+ * The backend cannot do what was asked: a feature of the contract it does not implement (a relation, a pattern, an
+ * aggregate a search engine in the browser has no index for). Nothing was done; the same request may work on another
+ * backend. Says which feature and which backend (501 over REST).
+ */
+export class UnsupportedOperationException extends BusinessException {
+    constructor(
+        /** What was asked, as the message names it: `"wildcard"`, `"has_child"`, `"composite aggregation"`. */
+        readonly feature: string,
+        /** The backend that refused it: `"orama"`. */
+        readonly backend: string,
+        message?: string
+    ) {
+        super(message ?? `${backend} does not support ${feature}`)
+        this.name = 'UnsupportedOperationException'
+    }
+}
+
 /** What was asked for does not exist (404 over REST). */
 export class NotFoundException extends BusinessException {
     constructor(message: string, options?: ErrorOptions) {

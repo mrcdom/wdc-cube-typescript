@@ -57,11 +57,12 @@ architecture](docs/persistence-architecture.md) explains how the pieces fit, and
 | [libs/persistence-node](libs/persistence-node)                               | `wdc-persistence-node`      | Transactions on Node, over a pool of connections, with an adapter for `pg`. See its [README](libs/persistence-node/README.md).                                                                                                         |
 | [libs/persistence-pglite](libs/persistence-pglite)                           | `wdc-persistence-pglite`    | Transactions over PGlite, so the SQL repositories run in a browser. See its [README](libs/persistence-pglite/README.md).                                                                                                               |
 | [libs/persistence-elastic](libs/persistence-elastic)                         | `wdc-persistence-elastic`   | The repositories on Elasticsearch 9: the same criteria and projections as one search, read as beans. See its [README](libs/persistence-elastic/README.md).                                                                             |
+| [libs/persistence-orama](libs/persistence-orama)                             | `wdc-persistence-orama`     | The Elasticsearch repositories answered by Orama, in the browser, with what Orama cannot do refused by name. See its [README](libs/persistence-orama/README.md).                                                                       |
 | [libs/persistence-conformance](libs/persistence-conformance)                 | (private)                   | The conformance suites every persistence backend passes, over a store example. See its [README](libs/persistence-conformance/README.md).                                                                                               |
 | [apps/persistence-lab](apps/persistence-lab)                                 | `…-lab-*`                   | The persistence libraries' hands-on tour, [live here](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/): every page runs a real query in the browser and shows the SQL. See its [README](apps/persistence-lab/README.md). |
 
 The example packages are prefixed `wdc-cube-tutorial-`, `wdc-cube-showcase-` and
-`wdc-persistence-lab-`, elided as `…` above. The eleven libraries are published; the
+`wdc-persistence-lab-`, elided as `…` above. The twelve libraries are published; the
 conformance suites (`wdc-persistence-conformance`, used by the tests only) and the example projects are private.
 
 ## Requirements
@@ -127,6 +128,7 @@ libs/persistence-sql/src/           the repositories on PostgreSQL, and a typed 
 libs/persistence-node/src/          transactions on Node
 libs/persistence-pglite/src/        transactions over PGlite, in the browser
 libs/persistence-elastic/src/       the repositories on Elasticsearch
+libs/persistence-orama/src/         the Elasticsearch repositories over Orama, in the browser
 libs/persistence-conformance/src/   the conformance suites of the persistence backends
 apps/cube-tutorial/                 one example, one folder per project
     presentation/                   places, keys, presenters, scopes, services

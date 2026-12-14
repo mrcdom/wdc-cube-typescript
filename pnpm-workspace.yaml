@@ -11,6 +11,7 @@ packages:
   - libs/persistence-sql
   - libs/persistence-pglite
   - libs/persistence-elastic
+  - libs/persistence-orama
   # One folder per example, and one package per project inside it.
   - apps/*/*
 

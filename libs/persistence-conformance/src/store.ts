@@ -219,7 +219,16 @@ export class ProductCriteria implements Criteria {
  * - `fetchImage` throws `NotFoundException` for an unknown product; `updateImage` returns whether a row changed.
  * - `fetchAfter` carries the values of the last row (keyset): a row written before the cursor moves no row after it.
  */
-export abstract class ProductRepository extends AbstractRepository<Product, ProductCriteria, number> {
+export abstract class ProductRepository
+    extends AbstractRepository<Product, ProductCriteria, number>
+    implements AggregatingRepository<ProductCriteria>
+{
+    /** The products the criteria select, aggregated (the catalog's checks of `aggregate`). */
+    abstract aggregate<G extends string = never, M extends string = never>(
+        criteria: ProductCriteria,
+        spec: AggregateSpec<G, M, ProductCriteria>
+    ): Promise<AggregateRow<G | M>[]>
+
     newProjection(): Product {
         return { id: PV.i64, name: PV.str, price: PV.f64, description: PV.str }
     }

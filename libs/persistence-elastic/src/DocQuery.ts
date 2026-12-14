@@ -15,6 +15,7 @@ import {
     ReadOnlyRepository,
     ResultTooLargeException,
     RowCap,
+    type AggregateRow,
     type Counted,
     type StreamOptions,
     type CursorValue,
@@ -22,6 +23,7 @@ import {
     type Slice
 } from 'wdc-persistence-domain'
 
+import { runAggregate, type AggregateTarget, type DocAggregateOptions, type DocAggregateSpec } from './DocAggregate.js'
 import { mappingType, readValue, type DocField, type DocSort } from './DocField.js'
 import { DocFieldsBuilder, makeField, readBean, valueAt } from './DocFieldsBuilder.js'
 import {
@@ -177,6 +179,15 @@ export interface DocQuery<B> {
         where: EsQuery | null | undefined,
         options: DocStreamOptions
     ): AsyncGenerator<B, void, undefined>
+    /**
+     * Aggregates the documents `where` selects, with the meaning `wdc-persistence-sql` gives it: grouped by fields or
+     * periods of a date field, with one value per measure, ordered and cut as SQL does (see {@link DocAggregateSpec}).
+     * The groups are read whole, by a composite aggregation; a distinct count is exact.
+     */
+    aggregate<G extends string = never, M extends string = never>(
+        spec: DocAggregateSpec<G, M>,
+        options?: DocQueryOptions & DocAggregateOptions
+    ): Promise<AggregateRow<G | M>[]>
     /** The index the fields declare, for a test, a demonstration, or an index the application creates. */
     toIndexMapping(): IndexDefinition
 }
@@ -868,6 +879,19 @@ class BuiltDocQuery<B> implements DocQuery<B> {
                 : null
         const items = await this.#beans(plan, page, options)
         return total ? { items, next, totalItems: totalOf(response.hits.total) } : { items, next }
+    }
+
+    aggregate<G extends string = never, M extends string = never>(
+        spec: DocAggregateSpec<G, M>,
+        options?: DocQueryOptions & DocAggregateOptions
+    ): Promise<AggregateRow<G | M>[]> {
+        const target: AggregateTarget = {
+            index: this.#spec.index,
+            field: (name) => this.field(name as keyof B & string),
+            query: (where) => this.#query(where),
+            executor: this.#executor(options)
+        }
+        return runAggregate(target, spec, options)
     }
 
     async *stream(

@@ -10,6 +10,7 @@
 // as `repositories.ts`, written against the suite's domain. Test-only: not compiled into `lib/`.
 
 import {
+    Aggregates,
     InvalidRequestException,
     NotFoundException,
     ProjectionValues,
@@ -476,6 +477,14 @@ export function createSqlStore(executor: SqlExecutor, transactions: TransactionS
                 { orderBy: (t) => productOrdering(t, criteria), limit: queryLimit, offset }
             )
             return { items: RowCap.fetched(limit, [...items]), totalItems }
+        }
+        aggregate<G extends string = never, M extends string = never>(
+            criteria: ProductCriteria,
+            spec: AggregateSpec<G, M, ProductCriteria>
+        ) {
+            // each filtered measure's criteria, as the repository's own: FILTER (WHERE …)
+            const measures = Aggregates.mapWhere(spec, (c) => (t: EnProduct) => productConditions(t, c))
+            return PRODUCT.aggregate({ ...measures, where: (t, q) => q.where(productConditions(t, criteria)) })
         }
         fetchAfter(criteria: ProductCriteria, cursor: string | null, limit: number) {
             const prj = projectionFrom(criteria?.projection, () => this.newProjection())

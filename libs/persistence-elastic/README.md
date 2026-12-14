@@ -24,7 +24,11 @@ and gets the same answers.
   them as `wdc-persistence-sql` reads its relations; criteria reach into them through scopes (`nested`, `children`,
   `parent`); `values` reads the values of another index for a semi-join.
 
-Aggregations and writes are not here yet; they come in the next steps of the library.
+- **Aggregates:** `aggregate` groups and measures over the mapped fields with the meaning they have in SQL: one row
+  per group (an absent key is a group of its own), exact top-N and exact distinct counts (see
+  [Aggregates](#aggregates)).
+
+Writes are not here yet; they come in the next step of the library.
 
 For how the persistence packages fit together, see [the persistence architecture](../../docs/persistence-architecture.md).
 
@@ -232,6 +236,51 @@ const found = await TEACHERS.fetch(prj, T.inValues(TEACHERS.field('subjectCode')
 `toIndexMapping()` of the parent of a join holds the fields of its children and the `join` field with its relations;
 a child's gives its parent's. A nested list maps to `{ "type": "nested" }` with the fields of its element.
 
+## Aggregates
+
+`DocQuery.aggregate(spec, options)` takes the domain's `AggregateSpec` — group keys and measures over the bean's fields
+by name, a `where`, an order and a `limit` — and answers one flat row per group, as `wdc-persistence-sql` does; the
+catalog conformance suite checks that both answer alike.
+
+```ts
+const rows = await SALES.aggregate(
+  {
+    groupBy: { region: 'region', month: Group.month('day') },
+    measures: {
+      n: Measure.count(),
+      total: Measure.sum('amount', { scale: 2 }), // a `dec` field: its sum is exact text
+      large: Measure.filtered(Measure.count(), { range: { amount: { gte: 1000 } } }),
+      customers: Measure.countDistinct('customer')
+    },
+    where: conditions(SALES, criteria),
+    orderBy: [{ by: 'total', desc: true }],
+    limit: 10
+  },
+  { executor }
+)
+// [{ region: 'NORTH', month: '2025-03-01', n: 41, total: '18234.50', large: 3, customers: 37 }, …]
+```
+
+- **Groups:** a field by name (its `exact` field), or a period of a date field — `Group.day`, `Group.month`,
+  `Group.year` — written in the field's `format`. A document without the field is the `null` group, as SQL's `GROUP
+  BY` makes it. No groups: one row, even over no documents.
+- **Measures:** `count`, `countDistinct`, `sum`, `avg`, `min`, `max`, and `Measure.filtered(measure, condition)`, a
+  measure over the documents of the group that match a query too (SQL's `FILTER (WHERE …)`). As in SQL, a `sum` over
+  no values is `null`, a count over none is 0; a `sum` of a `dec` field keeps its scale as text; `scale` rounds half
+  away from zero.
+- **How it reads:** the groups come from a `composite` aggregation read to its end, page by page (`pageSize`, up to
+  10 000 buckets and what `search.max_buckets` allows); the order and the `limit` are applied over every group. A
+  `terms` aggregation ordered by a measure is approximate across shards; this is not, and the cost is one search per
+  page. A distinct count is exact: the pairs of a group and a value are read the same way and counted, where
+  `cardinality` estimates.
+- **Ceilings, never a cut:** more than `maxGroups` groups (65 536 by default) or `maxDistinct` pairs of a distinct
+  count (1 000 000) is refused with `ResultTooLargeException`. A spec with nothing to select, a name twice, an unknown
+  field, a period of a field that is not a date, or a `limit` that is not a positive integer is refused with
+  `InvalidRequestException`.
+
+A repository that implements the domain's `AggregatingRepository` passes the spec on, with its criteria translated:
+`Aggregates.mapWhere(spec, (c) => conditions(DOCS, c))` turns the criteria of each filtered measure into a query.
+
 ## Errors
 
 | Elasticsearch                          | Domain                                              |
@@ -253,7 +302,8 @@ The library is written for Elasticsearch 9.x and the client 9.x. The client is a
 `WDC_ES_URL`, the catalog conformance suite runs too, on a real Elasticsearch: each check creates an index from
 `toIndexMapping()`, indexes the products, and asserts the same answers as SQL; and the relations suite, over a
 synthetic index of schools (the parents, with their rooms nested), teachers (the children) and subjects (another
-index, referenced and read by semi-join).
+index, referenced and read by semi-join); and the aggregates suite, over a synthetic index of sales, whose groups,
+months, top-N, filtered measures and distinct counts are checked against the same computation in JavaScript.
 
 ```bash
 docker run -d --rm --name wdc-es -p 9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false \
@@ -274,6 +324,10 @@ closes points in time.
 
 Relations: nested lists, the children and the parent of a parent-child join, references to another index, the
 semi-join (`values`, `inValues`), the window of inner hits, and the index mapping of a join.
+
+Aggregates: `aggregate` over a `composite` aggregation read to its end, with groups by field and by period
+(`Group.day`/`month`/`year`), the measures of the domain and filtered measures, the order and `limit` over every group,
+exact distinct counts, and the ceilings `maxGroups` and `maxDistinct` (`DocAggregateSpec`, `DocAggregateOptions`).
 
 ## License
 

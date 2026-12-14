@@ -8,9 +8,11 @@
 
 import {
     InvalidRequestException,
+    Measure,
     ProjectionValues,
     ResultTooLargeException,
     RowCap,
+    type AggregatingRepository,
     type ReadOnlyRepository,
     type Slice
 } from 'wdc-persistence-domain'
@@ -22,7 +24,8 @@ import { type Product, ProductCriteria, ProductOrderBy } from './store.js'
 const PV = ProjectionValues.INSTANCE
 
 /** The products as a read-only backend serves them: what a search engine's repository offers. */
-export type ProductReader = ReadOnlyRepository<Product, ProductCriteria, number>
+export type ProductReader = ReadOnlyRepository<Product, ProductCriteria, number> &
+    AggregatingRepository<ProductCriteria>
 
 /**
  * A backend under the catalog suite: its product repository, and a way to store products — a transaction of
@@ -223,6 +226,113 @@ export function catalogConformance(factory: CatalogFactory): ConformanceCheck[] 
             for await (const p of s.products.stream(byPrice, { max: 5, batch: RowCap.MAX_BATCH + 1 }))
                 early.push(p.name)
         }, InvalidRequestException)
+    })
+
+    // :: aggregates — the same answers on every backend
+
+    check('aggregate: groups by a field, a missing value a group of its own; the default order', async (s) => {
+        const all = new ProductCriteria()
+        assert.equal(
+            await s.products.aggregate(all, {
+                groupBy: { price: 'price' },
+                measures: { n: Measure.count(), total: Measure.sum('price') }
+            }),
+            [
+                { price: 3, n: 1, total: 3 },
+                { price: 4.25, n: 1, total: 4.25 },
+                { price: 7, n: 1, total: 7 },
+                { price: 10.5, n: 2, total: 21 }
+            ]
+        )
+        const byDescription = { groupBy: { d: 'description' }, measures: { n: Measure.count() } } as const
+        assert.equal(
+            (await s.products.aggregate(all, byDescription)).map((r) => r.d),
+            ['Chocolate cake', 'Dark roast 100%', 'Green_leaf', 'orange JUICE', null]
+        )
+        // descending, the missing value comes first, as in SQL
+        assert.equal(
+            (await s.products.aggregate(all, { ...byDescription, orderBy: [{ by: 'd', desc: true }] })).map((r) => r.d),
+            [null, 'orange JUICE', 'Green_leaf', 'Dark roast 100%', 'Chocolate cake']
+        )
+    })
+
+    check('aggregate: ordered by a measure, a top-N; a group of every row, also over none', async (s) => {
+        const all = new ProductCriteria()
+        assert.equal(
+            await s.products.aggregate(all, {
+                groupBy: { price: 'price' },
+                measures: { total: Measure.sum('price') },
+                orderBy: [{ by: 'total', desc: true }],
+                limit: 2
+            }),
+            [
+                { price: 10.5, total: 21 },
+                { price: 7, total: 7 }
+            ]
+        )
+        const measures = {
+            n: Measure.count(),
+            prices: Measure.countDistinct('price'),
+            descriptions: Measure.countDistinct('description'),
+            cheapest: Measure.min('price'),
+            dearest: Measure.max('price'),
+            average: Measure.avg('price', { scale: 1 }),
+            total: Measure.sum('price')
+        }
+        assert.equal(await s.products.aggregate(all, { measures }), [
+            { n: 5, prices: 4, descriptions: 4, cheapest: 3, dearest: 10.5, average: 7.1, total: 35.25 }
+        ])
+        const none = products((c) => c.price().gt(100))
+        assert.equal(await s.products.aggregate(none, { groupBy: { price: 'price' }, measures }), [])
+        assert.equal(await s.products.aggregate(none, { measures }), [
+            { n: 0, prices: 0, descriptions: 0, cheapest: null, dearest: null, average: null, total: null }
+        ])
+    })
+
+    check('aggregate: a filtered measure counts only the rows of its group that meet its criteria', async (s) => {
+        const dear = products((c) => c.price().gt(5))
+        const measures = {
+            n: Measure.count(),
+            dear: Measure.filtered(Measure.count(), dear),
+            dearTotal: Measure.filtered(Measure.sum('price'), dear),
+            dearPrices: Measure.filtered(Measure.countDistinct('price'), dear)
+        }
+        assert.equal(await s.products.aggregate(new ProductCriteria(), { measures }), [
+            { n: 5, dear: 3, dearTotal: 28, dearPrices: 2 }
+        ])
+        assert.equal(
+            await s.products.aggregate(new ProductCriteria(), {
+                groupBy: { d: 'description' },
+                measures,
+                orderBy: [{ by: 'dearTotal', desc: true }, { by: 'd' }]
+            }),
+            [
+                { d: 'Green_leaf', n: 1, dear: 0, dearTotal: null, dearPrices: 0 },
+                { d: 'orange JUICE', n: 1, dear: 0, dearTotal: null, dearPrices: 0 },
+                { d: 'Chocolate cake', n: 1, dear: 1, dearTotal: 10.5, dearPrices: 1 },
+                { d: 'Dark roast 100%', n: 1, dear: 1, dearTotal: 10.5, dearPrices: 1 },
+                { d: null, n: 1, dear: 1, dearTotal: 7, dearPrices: 1 }
+            ]
+        )
+    })
+
+    check('aggregate: refuses a limit that is not positive, an unknown field, and an unknown order', async (s) => {
+        const all = new ProductCriteria()
+        await assert.rejects(
+            s.products.aggregate(all, { measures: { n: Measure.count() }, limit: 0 }),
+            InvalidRequestException
+        )
+        await assert.rejects(
+            s.products.aggregate(all, { groupBy: { x: 'nothing' }, measures: { n: Measure.count() } }),
+            InvalidRequestException
+        )
+        await assert.rejects(
+            s.products.aggregate(all, {
+                measures: { n: Measure.count() },
+                orderBy: [{ by: 'm' as 'n' }]
+            }),
+            InvalidRequestException
+        )
     })
 
     check('operator: EQ and NE (NE leaves out null columns)', async (s) => {

@@ -9,7 +9,14 @@
 // The catalog of the conformance suite (wdc-persistence-conformance) over Elasticsearch: the products are documents of
 // one index, read by a repository over a DocQuery — the way an application writes one.
 
-import { AbstractReadOnlyRepository, ProjectionValues, RowCap, type StreamOptions } from 'wdc-persistence-domain'
+import {
+    AbstractReadOnlyRepository,
+    Aggregates,
+    ProjectionValues,
+    RowCap,
+    type AggregateSpec,
+    type StreamOptions
+} from 'wdc-persistence-domain'
 import { type Catalog, type Product, ProductCriteria, type ProductReader } from 'wdc-persistence-conformance'
 
 import { DocMappingBuilder, type DocQuery } from '../DocQuery.js'
@@ -106,6 +113,15 @@ export class EsProductRepository extends AbstractReadOnlyRepository<Product, Pro
             after: cursor,
             limit
         })
+    }
+
+    aggregate<G extends string = never, M extends string = never>(
+        criteria: ProductCriteria,
+        spec: AggregateSpec<G, M, ProductCriteria>
+    ) {
+        // each filtered measure's criteria, as the repository's own: a filter of its own inside each group
+        const measures = Aggregates.mapWhere(spec, (c) => conditions(this.docs, c) ?? { match_all: {} })
+        return this.docs.aggregate({ ...measures, where: conditions(this.docs, criteria) })
     }
 
     override stream(criteria: ProductCriteria, options: StreamOptions) {

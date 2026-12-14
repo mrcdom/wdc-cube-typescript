@@ -49,6 +49,7 @@ import {
 import { Column, DerivedTable, type Table } from '../sql/Table.js'
 import {
     measureSql,
+    timeGroupSql,
     type AggregateOrder,
     type AggregateRow,
     type AggregateSpec,
@@ -1586,6 +1587,11 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         }
         const groups = (Object.keys(spec.groupBy ?? {}) as G[]).map((name) => {
             const key = (spec.groupBy as Record<string, GroupKey<T>>)[name]
+            if (typeof key === 'object' && 'by' in key) {
+                const scalar = scalarOf(key.field)
+                const expr = timeGroupSql(key, scalar.column(table, ctx), scalar.kind)
+                return { name: name as string, expr, kind: scalar.kind as JsonValueKind<unknown> }
+            }
             const explicit = typeof key === 'object' ? key : undefined
             const source = sourceOf(explicit?.over ?? (key as string | MeasureExpression<T>))
             const kind =
@@ -1595,7 +1601,11 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const measures = (Object.keys(spec.measures ?? {}) as M[]).map((name) => {
             const measure = (spec.measures as Record<string, Measure<T>>)[name]
             const source = measure.over === undefined ? undefined : sourceOf(measure.over)
-            return { name: name as string, ...measureSql(measure as Measure<unknown>, source?.expr, source?.kind) }
+            const filter = measure.where === undefined ? undefined : measure.where(table, ctx)
+            return {
+                name: name as string,
+                ...measureSql(measure as Measure<unknown>, source?.expr, source?.kind, filter)
+            }
         })
         if (groups.length === 0 && measures.length === 0) {
             throw new InvalidRequestException('aggregate: nothing to select')

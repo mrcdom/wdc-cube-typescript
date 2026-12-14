@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { InvalidRequestException } from 'wdc-persistence-domain'
 
-import { fromBase64, JsonNumber, parseJsonText, parseTimestamp, toBase64, toUtcLdt } from './JsonText.js'
+import { fromBase64, JsonNumber, parseJsonText, parseTimestamp, toUtcLdt } from './JsonText.js'
 
 describe('parseJsonText', () => {
     it('keeps numbers as their text', () => {
@@ -20,13 +20,13 @@ describe('parseJsonText', () => {
 })
 
 describe('Base64', () => {
-    it('round-trips and skips line breaks', () => {
+    it('decodes and skips line breaks', () => {
         for (let n = 0; n < 10; n++) {
             const bytes = Uint8Array.from({ length: n }, (_, i) => (i * 37 + n) & 0xff)
-            expect(fromBase64(toBase64(bytes))).toEqual(bytes)
+            expect(fromBase64(btoa(String.fromCharCode(...bytes)))).toEqual(bytes)
         }
-        expect(toBase64(Uint8Array.from([104, 105]))).toBe('aGk=')
         expect(fromBase64('aG\nk=')).toEqual(Uint8Array.from([104, 105]))
+        expect(fromBase64('aGVs\nbG8=')).toEqual(new TextEncoder().encode('hello'))
     })
 })
 

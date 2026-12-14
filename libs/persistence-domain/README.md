@@ -162,6 +162,8 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 
 ### Unreleased
 
+Changed: a cursor encodes with the platform's `btoa`/`atob` instead of a codec of its own; the text is the same.
+
 Added: more of the aggregate contract. Group keys by ranges of a value (`Group.ranges`, the bands in their declared
 order, a value in none the null group), by named criteria (`Group.cases`, the first a row meets) and by map tile
 (`Group.tile`); the measures `Measure.first(over, by)` and `Measure.last(over, by)`, the value of the row with the

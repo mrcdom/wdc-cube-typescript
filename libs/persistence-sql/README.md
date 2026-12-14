@@ -29,8 +29,7 @@ without jOOQ. It builds on [`wdc-persistence-domain`](../persistence-domain) (cr
 - **`PostgresJsonDialect`.** Builds each object as a row converted whole,
   `(SELECT to_json(r) FROM (SELECT t.id AS "id", t.name AS "name") AS r)`, and collections with
   `json_agg(… ORDER BY …)`; binary values are Base64. The JSON stays a `json` value up to the column the application
-  reads, which is text. Other databases implement `JsonDialect`. `JsonSqlUtils` keeps the portable helpers of the Java
-  `JooqUtils`. Why this form, and what it was measured against, is in [How the JSON is built](#how-the-json-is-built).
+  reads, which is text. Other databases implement `JsonDialect`. Why this form, and what it was measured against, is in [How the JSON is built](#how-the-json-is-built).
 
 Statements run through an executor you supply:
 
@@ -523,6 +522,13 @@ server, whatever its locale. With the default collation of a server, ordering an
 
 Breaking: `wdc-persistence-domain` is a peer dependency, not a dependency: the application installs it, and every
 library uses that one copy (an exception the library throws is the class the application catches).
+
+Breaking: a smaller public API. No longer exported, as helpers of the library itself: `parseTimestamp`, `toBase64`,
+`fromBase64`, `plainJson`, `jsonNumber`, `quoteText`, `inlineText`, `isSqlNode`, `isNoCondition`, `fieldOf`,
+`enumKind`, `sameValue`, `selectCount`, the `fetchCount` function (the `JsonQuery.fetchCount` method stays),
+`trueCondition` and `falseCondition`. `JsonSqlUtils` and `JsonPair`, the portable JSON helpers ported from Java, are
+removed: nothing used them, and a database without a `JsonDialect` implements one. Binary values decode with the
+platform's `atob`.
 
 Added: `JsonQuery.stream`, an export over the keyset cursor in steps up to `RowCap.MAX_BATCH` (10 000), and the
 `SqlStreamOptions` and `CursorOptions` types exported.

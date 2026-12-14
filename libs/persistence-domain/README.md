@@ -37,7 +37,8 @@ options)` reads the rows a step at a time, for an export on the server: with `{ 
 - **Transactions**: `TransactionService` (one method per propagation: `required`, `requiresNew`, `mandatory`,
   `supports`, `notSupported`, `never`, plus `afterCommit`), `TransactionContext` and `AfterCommitTasks`.
 - **Exceptions**: `BusinessException`, `InvalidRequestException`, `NotFoundException`,
-  `ConstraintViolationException`, `ConcurrentUpdateException` (a write over data that changed since it was read), the
+  `ConstraintViolationException`, `ConcurrentUpdateException` (a write over data that changed since it was read),
+  `UnsupportedOperationException` (a feature the backend does not implement), the
   transaction exceptions and others. They are plain `Error` subclasses and do not
   know about HTTP.
 
@@ -130,6 +131,9 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 ## Changelog
 
 ### Unreleased
+
+Added: `UnsupportedOperationException`, a feature of the contract a backend does not implement, with the feature and
+the backend.
 
 Added: `ConcurrentUpdateException`, for a write over data that changed since it was read (a backend with optimistic
 concurrency: the version read with the data goes with the write).

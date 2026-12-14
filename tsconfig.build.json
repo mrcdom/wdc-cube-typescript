@@ -35,6 +35,9 @@
       "path": "libs/persistence-elastic"
     },
     {
+      "path": "libs/persistence-orama"
+    },
+    {
       "path": "apps/cube-tutorial/presentation"
     },
     {

@@ -1,0 +1,75 @@
+# wdc-persistence-orama
+
+An executor of [`wdc-persistence-elastic`](../persistence-elastic) over [Orama](https://orama.com), a search engine
+that runs in the browser. The mappings, criteria, projections, cursors and writes of a `DocQuery` work as they do over
+Elasticsearch, answered from Orama indices held in memory: a page with no server can search the way the application
+searches Elasticsearch.
+
+What Orama has no index for is refused with the domain's `UnsupportedOperationException`, which names the feature and
+the backend (`orama`). It is never answered some other way.
+
+```ts
+import { DocMappingBuilder } from 'wdc-persistence-elastic'
+import { oramaExecutor } from 'wdc-persistence-orama'
+
+const executor = oramaExecutor({ maxDocuments: 5000 })
+const BOOKS = new DocMappingBuilder<Book>()
+  .setIndex('books')
+  .setBeanFactory(() => ({}))
+  .setExecutor(() => executor)
+  .setId('id')
+  .addStr('id')
+  .addStr('title', 'title', { exact: 'title.keyword', words: 'title.words', sort: 'title.sort' })
+  .addI32('year')
+  .build()
+
+await BOOKS.createIndex()
+await BOOKS.bulk(books.map((b) => ({ insert: b })))
+const found = await BOOKS.fetch(null, T.translate(BOOKS.field('title'), criteria.title()), { limit: 20 })
+```
+
+## What Orama answers
+
+- **Conditions:** equality and lists (`term`, `terms`, `ids`); number and date ranges; presence (`exists`, and so
+  `isBlank`); `bool` with `filter`, `must`, `should` and `must_not`. Each one becomes Orama's `where`. A keyword is an
+  `enum[]`, a date is its epoch milliseconds, read in the field's `format`.
+- **Words:** `matchingWords`, with the domain's rule (`Words`) as Orama's tokenizer, so the answers match
+  Elasticsearch's and PostgreSQL's. Each word asked is one Orama search over the beginnings of the words. The library
+  intersects them itself, because Orama's own search of several words drops documents for a word of one letter.
+- **Order:** every key of the `sort`, ordered by Orama with the library's comparator. A keyword is ordered by code
+  point, as Elasticsearch orders it; a field with the `wdc_sort` normalizer is ordered case and accents aside. The
+  blanks go where the clause puts them, and the id breaks the ties.
+- **Slices and cursors:** `from`/`size`, the exact total, and `search_after` (the cursor of `fetchAfter`), found
+  among the documents in the order.
+- **The semi-join:** a `terms` aggregation over a keyword, which `DocQuery.values` sends, becomes Orama's facets.
+- **Streams:** a point in time is an id over the index. Orama keeps no snapshot, so a write to the index during the
+  reading refuses the next step with `ConcurrentUpdateException`, rather than answering from a changed index.
+- **Writes:** `insert`, `save`, `update` (the partial document merged as Elasticsearch merges it), the deletes and
+  `bulk`, with versions for optimistic concurrency. Every write is seen by the next search, so there is no refresh.
+  `createIndex` builds the index from the definition `toIndexMapping()` gives.
+- **The size:** Orama holds every index in memory, about 7 MB for a thousand short documents. An index takes up to
+  `maxDocuments` (5 000 by default); a write past it is refused.
+
+## What it refuses
+
+| Asked                                                          | Refused as                               |
+| -------------------------------------------------------------- | ---------------------------------------- |
+| a pattern: `like`, `ilike`, `containing`, `startingWith`       | `wildcard`                               |
+| a range over a text (`name >= 'J'`)                            | `range over the keyword field …`         |
+| a criterion inside a nested list                               | `nested`                                 |
+| the relations of a parent-child join                           | `a parent-child join`, at `createIndex`  |
+| `aggregate` (groups and measures)                              | `the composite aggregation` (or `filter`) |
+| a number or date field with many values                        | `a number field with many values`        |
+
+## Tests
+
+`pnpm test` runs the catalog suite of `wdc-persistence-conformance`, the checks the SQL and Elasticsearch
+repositories pass. Of its 32 checks, 22 give the same answers here, and 10 are refused with the feature they need:
+patterns, ranges over text, and aggregates. Three of those use a pattern only on the way to what they check (an OR
+across fields, `anyOf`, `fetchAndCount`). `orama.test.ts` checks the same without the pattern, together with the
+words, the order of every kind, cursors, dates, the semi-join, a stream, the writes and the refusals, over a synthetic
+index of books.
+
+## License
+
+MIT

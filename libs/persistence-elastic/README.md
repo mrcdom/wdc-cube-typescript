@@ -32,6 +32,9 @@ and gets the same answers.
   document at a time, with optimistic concurrency when the mapping asks for it (`setVersioned`); `createIndex` and
   `verifyIndexMapping` for the index the fields declare (see [Writes](#writes)).
 
+The executor is the only part that talks to the engine. [`wdc-persistence-orama`](../persistence-orama) is another
+executor, which answers the same `DocQuery` from Orama in the browser and refuses by name what Orama cannot do.
+
 For how the persistence packages fit together, see [the persistence architecture](../../docs/persistence-architecture.md).
 
 ## Usage

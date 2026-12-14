@@ -12,6 +12,7 @@ export {
     InvalidRequestException,
     ConstraintViolationException,
     ConcurrentUpdateException,
+    UnsupportedOperationException,
     NotFoundException,
     OfflineException,
     AccessDeniedException,

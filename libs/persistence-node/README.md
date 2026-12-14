@@ -28,10 +28,23 @@ Transactions of the WDC persistence framework on Node. This is a port of `Transa
 - **`wdc-persistence-node/pg`** provides `PgConnectionPool`, an adapter for a `pg.Pool`. `pg` is an optional peer
   dependency.
 
-The [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) shows the same transaction semantics in the browser, through [`wdc-persistence-pglite`](../persistence-pglite), which follows this library's rules.
+The [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) shows the same transaction semantics in the browser, through [`wdc-persistence-pglite`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-pglite), which follows this library's rules.
 
-For how the packages fit together, see [the persistence architecture](../../docs/persistence-architecture.md); to
-build an application step by step, [the usage guide](../../docs/persistence-guide.md).
+For how the packages fit together, see [the persistence architecture](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-architecture.md); to
+build an application step by step, [the usage guide](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-guide.md).
+
+## Install
+
+```sh
+npm install wdc-persistence-node wdc-persistence-domain
+# for the PostgreSQL pool, wdc-persistence-node/pg
+npm install pg
+npm install --save-dev @types/pg
+```
+
+`wdc-persistence-domain` is a peer dependency: the application installs it once, and every persistence library uses
+that copy. `pg` is an optional peer, needed only by the `wdc-persistence-node/pg` subpath; with TypeScript, that
+subpath also needs `@types/pg`, since its declarations name the types of `pg`. Node 20.19 or later.
 
 ## Usage
 
@@ -73,6 +86,17 @@ await storeTransactions.required(async (tx) => {
   `requiresNew` (or `notSupported` work that reads through the pool) inside an open transaction then waits for a
   connection that is never released — a deadlock. Test those propagations against a real PostgreSQL (`pg` pool). In
   the browser, where there is no `AsyncLocalStorage` either, PGlite runs with
-  [`wdc-persistence-pglite`](../persistence-pglite) instead, which refuses those propagations rather than waiting.
+  [`wdc-persistence-pglite`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-pglite) instead, which refuses those propagations rather than waiting.
 - A close failure on the error path is attached to the original error in a `suppressed` array. This replaces Java's
   `addSuppressed`.
+
+## Changelog
+
+### Unreleased
+
+Breaking: `wdc-persistence-domain` is a peer dependency, not a dependency: the application installs it, and every
+library uses that one copy (an exception the library throws is the class the application catches).
+
+## License
+
+MIT

@@ -69,8 +69,16 @@ Implementations live elsewhere: `wdc-persistence-sql` (PostgreSQL), and the tran
 
 To see these contracts at work, open the [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/): every page runs a real query on PostgreSQL in the browser and shows the SQL. [Criteria from the wire](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=criteria&ch-run=filter) and [Fetch with a projection](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=projections&ch-run=fetch) are good first stops.
 
-For how the packages fit together, see [the persistence architecture](../../docs/persistence-architecture.md); to
-build an application step by step, [the usage guide](../../docs/persistence-guide.md).
+For how the packages fit together, see [the persistence architecture](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-architecture.md); to
+build an application step by step, [the usage guide](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-guide.md).
+
+## Install
+
+```sh
+npm install wdc-persistence-domain
+```
+
+Node 20.19 or later, or a modern browser. It has no dependencies.
 
 ## Usage
 

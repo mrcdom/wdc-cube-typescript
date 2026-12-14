@@ -6,13 +6,7 @@ import {
     TransactionSystemException
 } from 'wdc-persistence-domain'
 
-import {
-    PARTICIPANT_FAILED,
-    PgliteTransactionService,
-    SINGLE_SESSION,
-    type PgliteResult,
-    type PgliteSession
-} from './PgliteTransactionService.js'
+import { PgliteTransactionService, type PgliteResult, type PgliteSession } from './PgliteTransactionService.js'
 
 const db = new PGlite()
 afterAll(() => db.close())
@@ -59,7 +53,7 @@ describe('PgliteTransactionService — required', () => {
             expect(ctx.isRollbackOnly()).toBe(true)
             return 'not a success'
         })
-        await expect(outcome).rejects.toThrow(PARTICIPANT_FAILED)
+        await expect(outcome).rejects.toThrow(TransactionSystemException)
         expect(await names()).toEqual([])
     })
 
@@ -75,12 +69,22 @@ describe('PgliteTransactionService — required', () => {
     })
 })
 
+// recognised by its type; the message only says why
+async function expectSingleSession(work: Promise<unknown>): Promise<void> {
+    const error: unknown = await work.then(
+        () => undefined,
+        (e: unknown) => e
+    )
+    expect(error).toBeInstanceOf(TransactionSystemException)
+    expect((error as Error).message).toMatch(/single session/)
+}
+
 describe('PgliteTransactionService — one session', () => {
     it('requiresNew opens a transaction when none is open; inside one it throws, and the outer carries on', async () => {
         await tx.requiresNew(() => insert('Rex'))
         await tx.required(async (ctx) => {
             await insert('Tom')
-            await expect(tx.requiresNew(() => insert('Bob'))).rejects.toThrow(SINGLE_SESSION)
+            await expectSingleSession(tx.requiresNew(() => insert('Bob')))
             expect(ctx.isRollbackOnly()).toBe(false)
         })
         expect(await names()).toEqual(['Rex', 'Tom'])
@@ -90,8 +94,8 @@ describe('PgliteTransactionService — one session', () => {
         await tx.required(async (ctx) => {
             await insert('Rex')
             const inside = await tx.notSupported(async (none) => {
-                await expect(insert('Tom')).rejects.toThrow(SINGLE_SESSION)
-                await expect(tx.required(() => insert('Bob'))).rejects.toThrow(SINGLE_SESSION)
+                await expectSingleSession(insert('Tom'))
+                await expectSingleSession(tx.required(() => insert('Bob')))
                 return none.isActive()
             })
             expect(inside).toBe(false)

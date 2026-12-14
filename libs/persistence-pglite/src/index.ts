@@ -7,9 +7,7 @@
  */
 
 export {
-    PARTICIPANT_FAILED,
     PgliteTransactionService,
-    SINGLE_SESSION,
     type PgliteExecutor,
     type PgliteQueryResult,
     type PgliteResult,

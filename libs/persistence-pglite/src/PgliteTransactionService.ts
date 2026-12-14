@@ -43,10 +43,10 @@ export interface PgliteExecutor {
 }
 
 /** Message of the `TransactionSystemException` thrown to the opener of a transaction a failed call doomed. */
-export const PARTICIPANT_FAILED = 'The transaction was rolled back: a call inside it failed.'
+const PARTICIPANT_FAILED = 'The transaction was rolled back: a call inside it failed.'
 
 /** Message of the `TransactionSystemException` for work that would need a second session. */
-export const SINGLE_SESSION =
+const SINGLE_SESSION =
     'PGlite is a single session, and an open transaction holds it: a second transaction, or a statement outside ' +
     'that one, cannot run until it ends.'
 
@@ -75,16 +75,14 @@ interface Frame {
  * - `required` joins the current transaction or opens one; `mandatory`, `supports` and `never` as their names say.
  * - The work's error rolls back and is rethrown intact. A call inside the transaction that fails — a participant, or
  *   a statement, which PostgreSQL aborts the transaction for — **dooms** it even if its caller catches the error: the
- *   owner rolls back and throws `TransactionSystemException` ({@link PARTICIPANT_FAILED}) instead of returning the
- *   result. `setRollbackOnly()` rolls back without throwing.
+ *   owner rolls back and throws `TransactionSystemException` instead of returning the result. `setRollbackOnly()` rolls back without throwing.
  * - `afterCommit` tasks run after the commit (outside the transaction, which may then open its own) and are discarded
  *   on rollback; without a transaction they run at once.
  *
  * **What one session cannot do.** A transaction that is suspended still holds the session, so nothing else can use it
  * until it ends:
  *
- * - `requiresNew` with a transaction open throws `TransactionSystemException` ({@link SINGLE_SESSION}). With none
- *   open, it is a `required`.
+ * - `requiresNew` with a transaction open throws `TransactionSystemException`. With none open, it is a `required`.
  * - Inside `notSupported` under an open transaction, the work runs, but a statement or a new transaction throws the
  *   same exception — on the session it would join the suspended transaction.
  *

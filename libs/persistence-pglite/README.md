@@ -1,13 +1,13 @@
 # wdc-persistence-pglite
 
 Transactions of the WDC persistence framework over [PGlite](https://pglite.dev), the PostgreSQL that runs in
-WebAssembly. With it, the repositories of [`wdc-persistence-sql`](../persistence-sql) run in the browser, on a real
+WebAssembly. With it, the repositories of [`wdc-persistence-sql`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-sql) run in the browser, on a real
 PostgreSQL kept in IndexedDB or OPFS, with the same `TransactionService` contract they have on a server.
 
 - **`PgliteTransactionService`** implements the `TransactionService` of
-  [`wdc-persistence-domain`](../persistence-domain): `required`, `requiresNew`, `mandatory`, `supports`,
+  [`wdc-persistence-domain`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-domain): `required`, `requiresNew`, `mandatory`, `supports`,
   `notSupported`, `never` and `afterCommit`, with the semantics of `TransactionServiceImpl` in
-  [`wdc-persistence-node`](../persistence-node).
+  [`wdc-persistence-node`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-node).
   - The work commits when it completes and rolls back when it throws. Its error is rethrown intact.
   - `tx.setRollbackOnly()` rolls back without throwing.
   - A call inside the transaction that fails dooms it, even when its caller catches the error: a participant, or a
@@ -22,8 +22,18 @@ The package uses no Node API, and needs neither PGlite's code nor its types: it 
 
 The [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) runs on this library: PGlite in a Web Worker, with its transactions. Its [transactions chapter](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=transactions&ch-run=commit) shows each propagation, including `requiresNew` refused inside a transaction.
 
-For how the packages fit together, see [the persistence architecture](../../docs/persistence-architecture.md); to
-build an application step by step, [the usage guide](../../docs/persistence-guide.md).
+For how the packages fit together, see [the persistence architecture](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-architecture.md); to
+build an application step by step, [the usage guide](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-guide.md).
+
+## Install
+
+```sh
+npm install wdc-persistence-pglite wdc-persistence-domain @electric-sql/pglite
+```
+
+`wdc-persistence-domain` and `@electric-sql/pglite` (0.2 or later) are peer dependencies: the application installs
+them once. The repositories come from [`wdc-persistence-sql`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-sql). It runs in a modern browser
+and on Node 20.19 or later.
 
 ## Usage
 
@@ -67,7 +77,7 @@ statement of the `executor` runs on it. Two consequences:
 - **No second transaction while one is open.** A suspended transaction still holds the session. So `requiresNew`
   inside a transaction throws `TransactionSystemException`; with none open it is a `required`. Inside `notSupported`
   under a transaction, the work runs, but a statement or a new transaction throws the same exception, since on the
-  session it would join the suspended transaction. The message is `SINGLE_SESSION`.
+  session it would join the suspended transaction. Its message says PGlite is a single session.
 
 ## In the browser
 
@@ -89,3 +99,17 @@ failed statement, the propagations, `afterCommit`, the queue, and failures of `B
 The conformance suites of `wdc-persistence-conformance` also run with this service, in `wdc-persistence-sql`
 (`src/test-fixtures/conformance.test.ts`). Every check passes except the two that need `requiresNew` inside a
 transaction.
+
+## Changelog
+
+### Unreleased
+
+Breaking: `wdc-persistence-domain` is a peer dependency, not a dependency: the application installs it, and every
+library uses that one copy.
+
+Breaking: the texts of two messages, `PARTICIPANT_FAILED` and `SINGLE_SESSION`, are no longer exported. Both errors
+are a `TransactionSystemException`; recognise them by that type.
+
+## License
+
+MIT

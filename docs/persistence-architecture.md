@@ -14,7 +14,7 @@ The answer rests on three ideas:
 - **A repository answers both with one statement.** On PostgreSQL, the database builds each row's JSON, shaped like
   the projection, relations and collections included, and the library parses it back into beans.
 
-This document describes the pieces and how a read and a write go through them. The
+This document describes the pieces and how a read and a write go through them, on PostgreSQL and on a search index. The
 [usage guide](persistence-guide.md) builds an application step by step, and the
 [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) runs every feature on a real
 PostgreSQL in the browser, with the SQL it sends.
@@ -32,6 +32,13 @@ PostgreSQL in the browser, with the SQL it sends.
    PostgreSQL: JSON      over a connection      in the browser (or any
    queries, typed SQL,   pool (pg adapter)      single session)
    DataGuard
+
+                 ▲
+                 │
+   wdc-persistence-elastic ◄── wdc-persistence-orama
+   repositories on a           the same requests answered
+   search index: mapping,      by Orama, in memory, in the
+   Query DSL, cursor, PIT      browser
 ```
 
 | Package | Role | Runs in |
@@ -40,7 +47,8 @@ PostgreSQL in the browser, with the SQL it sends.
 | [`wdc-persistence-sql`](../libs/persistence-sql) | The implementation of the repositories on PostgreSQL: the bean ↔ table mapping (`JsonQueryBuilder`), the criteria translation, owned-list writes, aggregates, and a small typed SQL model for everything else. | anywhere |
 | [`wdc-persistence-node`](../libs/persistence-node) | A `TransactionService` on Node: one connection per transaction, kept per async flow in `AsyncLocalStorage`. | Node |
 | [`wdc-persistence-pglite`](../libs/persistence-pglite) | A `TransactionService` over [PGlite](https://pglite.dev), PostgreSQL in WebAssembly: one session, one flow at a time. | browser, worker, Node |
-| [`wdc-persistence-elastic`](../libs/persistence-elastic) | The repositories on Elasticsearch 9: a document mapping (`DocMappingBuilder`), the criteria translated into the Query DSL with the meaning of SQL, the cursor over `search_after`. No transactions: a search engine is read, mostly. | Node (anywhere the client runs) |
+| [`wdc-persistence-elastic`](../libs/persistence-elastic) | The repositories on Elasticsearch 9: a document mapping (`DocMappingBuilder`), the criteria translated into the Query DSL with the meaning of SQL, the cursor over `search_after`. Writes per document, with optimistic concurrency; no transactions. | Node (anywhere the client runs) |
+| [`wdc-persistence-orama`](../libs/persistence-orama) | An executor for `wdc-persistence-elastic` that answers its requests with [Orama](https://github.com/oramasearch/orama), in memory. It covers the common part of a search and refuses the rest with `UnsupportedOperationException`. | browser, worker, Node |
 
 `wdc-persistence-sql` does not depend on either transaction package. It runs statements through a `SqlExecutor`,
 an object with a `query(sql, params)` method, and each transaction package supplies one that runs inside the current
@@ -310,6 +318,54 @@ await transactions.required(() => repos.books.update({ ...old, price: '35.00' },
 4. **A database error**, such as a duplicate key, comes back from `DataGuard` as a `ConstraintViolationException`.
    The transaction rolls back, even if a caller inside it catches the error.
 
+## A search, step by step
+
+`wdc-persistence-elastic` gives a search engine the same contracts as the database: the same beans, criteria,
+projections, cursor and export. A screen does not know which one answers it. What changes is underneath.
+
+**The document is written from rows.** A search index is not the truth: the application keeps its data in
+PostgreSQL, and copies into the index what a search needs, shaped for it, often with fields of related rows copied in
+(a book carries its author's name). The copy is read with a projection and written in bulk, after the transaction
+commits (`afterCommit`), so a rolled-back change never reaches the index.
+
+**A mapping says where each field is and how it is searched.** `DocMappingBuilder` declares, for each field of the
+bean, its path in the document, its kind, and the subfields that serve each operation: a keyword for equality, a
+`words` subfield for `matchingWords`, a `sort` subfield for an order without case or accents. The same mapping
+creates the index (`createIndex`) and checks one that exists (`verifyIndexMapping`). A criterion with no field to
+answer it is refused, rather than run as a costly scan.
+
+**The criteria become the Query DSL, with the meaning they have in SQL.** `EsCriterionTranslator` turns each
+criterion into a filter clause: `eq` a `term`, `in` a `terms`, `isNull` a missing `exists`, `matchingWords` a
+`match` with every word required. The same criteria give the same rows on PostgreSQL, Elasticsearch and Orama, word
+search included, because the library fixes the rule for a word (a run of letters and digits, without accents or case)
+and declares analyzers that follow it.
+
+**The projection becomes `_source`, and relations come in the same request.** Only the projected fields are read.
+A nested list is read from the document itself, or through `inner_hits` when it has its own criteria, order or slice;
+a parent or child document comes through `has_parent`/`has_child` with `inner_hits`; a reference to another index is
+read in a second request, in batch, for the whole page.
+
+**The slice keeps the guarantees of SQL.** The order always ends on the id, so equal values never swap between
+pages. A fetch asks for one row more than the cap and fails if it comes, rather than being cut. `fetchAfter`
+continues after the sort values of the last row (`search_after`), in an opaque cursor that is checked against the
+order. `stream` reads in steps of up to 10 000 over a point in time, a view of the index that does not change while
+the export runs, and closes it on every exit.
+
+**Aggregates answer in typed rows.** A composite aggregation reads the groups, with measures (filtered measures
+included) and month or day groups. The limits of the engine, 10 000 hits and 65 536 buckets, are checked before the
+request is sent.
+
+**Writes are per document, without transactions.** `update` writes only the fields that changed; with a versioned
+mapping it sends the sequence number of what was read, and a document changed in between is refused with
+`ConcurrentUpdateException`. A bulk reports every failed item.
+
+**The executor is the only part that knows the engine.** The mapping builds requests in the Elasticsearch format and
+hands them to an `EsExecutor`: `elasticExecutor(client)` sends them to an Elasticsearch 9 cluster, and
+`oramaExecutor()` of `wdc-persistence-orama` answers them with [Orama](https://github.com/oramasearch/orama), in
+memory, in the browser. Orama answers the common part (filters, word search, order, cursor, export, value lists and
+writes with versions) and refuses the rest with `UnsupportedOperationException`: text patterns, ranges over keywords,
+criteria inside nested lists, parent-child relations and most aggregates.
+
 ## Where it runs
 
 The contracts and the SQL repositories have no Node dependency. Only the transaction package changes with the
@@ -319,10 +375,13 @@ place:
 | --- | --- | --- | --- |
 | **A Node server** on PostgreSQL | `TransactionServiceImpl` of `wdc-persistence-node`, over `PgConnectionPool` | `TransactionAwareConnectionProvider` | One connection per transaction, tied to the request's async flow. Every propagation works, `requiresNew` included. |
 | **A browser** on PGlite | `PgliteTransactionService` of `wdc-persistence-pglite` | `transactions.executor` | PostgreSQL in the tab, in memory or kept in IndexedDB or OPFS. One session: one flow at a time, and no second transaction while one is open (`requiresNew` inside one is refused). |
+| **A Node server** with a search index | none in the index; the copy runs after the commit (`afterCommit`) | `elasticExecutor(client)` of `wdc-persistence-elastic` | Elasticsearch 9. The index is written from the rows and read with the same criteria and projections. |
+| **A browser** with a search index | as above, on PGlite | `oramaExecutor()` of `wdc-persistence-orama` | Orama in the tab, in memory, filled from PGlite. The common part of a search; the rest is refused. |
 | **A browser client** of a server | none on the client | none | The client holds the model package (beans, criteria, projections) and sends criteria and projections as JSON. A Java WDC server reads the same format. |
 
-The [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) uses the second arrangement,
-inside a Web Worker. Its page builds the criteria and projections and sends them to the worker as JSON text, as it
+The [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) uses the browser arrangements,
+PGlite and Orama inside a Web Worker. Run with Docker, the same lab uses PostgreSQL and Elasticsearch through a Node
+server. Its page builds the criteria and projections and sends them to the worker as JSON text, as it
 would send them to a server.
 
 ## Design decisions
@@ -343,6 +402,11 @@ would send them to a server.
   [README of `wdc-persistence-sql`](../libs/persistence-sql/README.md#fetching-order-slice-ambient-and-executor).
 - **A fetch over the cap fails.** A list silently cut at 1000 rows would look complete.
 - **Exact values.** Decimals are text, dates are `YYYY-MM-DD` text, and instants are `Date`.
+- **A search index is a copy, written from the rows.** The database stays the truth; the index holds what a search
+  needs, shaped for it, and is written after the commit. The index has no transactions to join.
+- **One criteria, one meaning, on every engine.** The library fixes the rule for a word and the order of equal
+  values, and declares the analyzers and tie-breakers that follow it, so a filter gives the same rows on PostgreSQL,
+  Elasticsearch and Orama. What an engine cannot answer the same way is refused, never approximated.
 - **Contracts first.** Use cases depend on `wdc-persistence-domain` only, so the same use case runs on a Node server,
   in a browser, or against a test database.
 
@@ -352,8 +416,10 @@ would send them to a server.
 - [The persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/), and its
   [README](../apps/persistence-lab/README.md): every feature, running.
 - The READMEs of [`wdc-persistence-domain`](../libs/persistence-domain/README.md),
-  [`wdc-persistence-sql`](../libs/persistence-sql/README.md), [`wdc-persistence-node`](../libs/persistence-node/README.md)
-  and [`wdc-persistence-pglite`](../libs/persistence-pglite/README.md): the reference of each package.
+  [`wdc-persistence-sql`](../libs/persistence-sql/README.md), [`wdc-persistence-node`](../libs/persistence-node/README.md),
+  [`wdc-persistence-pglite`](../libs/persistence-pglite/README.md),
+  [`wdc-persistence-elastic`](../libs/persistence-elastic/README.md) and
+  [`wdc-persistence-orama`](../libs/persistence-orama/README.md): the reference of each package.
 - `libs/persistence-conformance`: a complete store (users, products, purchases and their items) and the conformance
   suites every implementation passes — the store's, for a backend that writes with transactions, and the catalog's,
   the reading of the products, which SQL and Elasticsearch both pass.

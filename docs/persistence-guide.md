@@ -1,12 +1,14 @@
 # Using the persistence libraries
 
 This guide builds a small application, authors and their books, from the beans to the use cases. It runs on
-PostgreSQL, either on a Node server or in the browser on [PGlite](https://pglite.dev). Each step names the package its
+PostgreSQL, either on a Node server or in the browser on [PGlite](https://pglite.dev), and its last part adds a
+search index, on Elasticsearch or on Orama in the browser. Each step names the package its
 code comes from. The [architecture document](persistence-architecture.md) explains why the pieces are arranged this
 way, and the [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) runs every feature with
 the SQL it sends.
 
-The code in this guide was run as written, on PGlite. The SQL and the answers shown are what it produced.
+The code in this guide was run as written: steps 1 to 10 on PGlite, and step 11 on Elasticsearch 9.5.7 and on Orama.
+The SQL, the requests and the answers shown are what it produced.
 
 ## The layout
 
@@ -15,7 +17,7 @@ An application keeps its persistence code in two places:
 | Place | Holds | Depends on |
 | --- | --- | --- |
 | **The model**, shared by every layer | beans, criteria, repository contracts (abstract classes) | `wdc-persistence-domain` |
-| **The back end** | the schema, the mappings, the repository implementations, the transaction wiring | `wdc-persistence-sql`, plus `wdc-persistence-node` or `wdc-persistence-pglite` |
+| **The back end** | the schema, the mappings, the repository implementations, the transaction wiring | `wdc-persistence-sql`, plus `wdc-persistence-node` or `wdc-persistence-pglite`; for a search index, `wdc-persistence-elastic`, plus `wdc-persistence-orama` in the browser |
 
 Use cases import only the model. A client of a server holds the model too, to build criteria and projections.
 
@@ -536,6 +538,304 @@ try {
 answer the same: here, `books.count(BookCriteria.fromJson(JSON.parse(JSON.stringify(cheap.toJson()))))` counts the
 same 3 books as `books.count(cheap)`.
 
+## 11. A search index
+
+The books are searched by the words of their titles, and a listing pages through them without a total. A search
+engine does this well, so the same books go into an index. The index is written from SQL: PostgreSQL stays the
+truth, and the index holds a copy shaped for searching, here with the author's name copied into each book.
+
+The search part uses `wdc-persistence-elastic`, on [Elasticsearch](https://www.elastic.co/elasticsearch) 9 on a
+Node server, or on [Orama](https://github.com/oramasearch/orama) in the browser with `wdc-persistence-orama`. The
+code is the same; only the executor changes.
+
+```bash
+pnpm add wdc-persistence-elastic @elastic/elasticsearch   # on a Node server
+pnpm add wdc-persistence-elastic wdc-persistence-orama @orama/orama   # or: in the browser
+```
+
+### The document and its contract (model)
+
+The document is a bean like the others. Its contract takes the same `BookCriteria`, so a screen builds one filter
+and sends it to either repository:
+
+```ts
+import { AbstractReadOnlyRepository, ProjectionValues } from 'wdc-persistence-domain'
+
+const PV = ProjectionValues.INSTANCE
+
+export interface BookDoc {
+  id?: number
+  title?: string
+  isbn?: string
+  price?: string
+  author?: string // the author's name, copied in
+}
+
+export abstract class BookSearch extends AbstractReadOnlyRepository<BookDoc, BookCriteria, number> {
+  newProjection(): BookDoc {
+    return { id: PV.i64, title: PV.str, price: PV.bDec, author: PV.str }
+  }
+  abstract authorsOf(criteria: BookCriteria): Promise<unknown[]>
+  abstract update(newDoc: BookDoc, oldDoc: BookDoc): Promise<boolean>
+}
+```
+
+### The mapping (back end)
+
+`DocMappingBuilder` says, for each field of the bean, where it is in the document and of what kind. A text field
+names its subfields: `words` answers `matchingWords`, and `sort` orders without regard to case or accents.
+`setVersioned()` makes every update check that the document did not change since it was read.
+
+```ts
+import { DocMappingBuilder, type DocQuery, type EsExecutor } from 'wdc-persistence-elastic'
+
+let search: EsExecutor
+
+const BOOK_DOCS: DocQuery<BookDoc> = new DocMappingBuilder<BookDoc>()
+  .setIndex('books')
+  .setBeanFactory(() => ({}))
+  .setExecutor(() => search)
+  .setId('id')
+  .setVersioned()
+  .addI64('id')
+  .addStr('title', 'title', { words: 'title.words', sort: 'title.sort' })
+  .addStr('isbn')
+  .addDec('price', 'price', { scale: 2 })
+  .addStr('author')
+  .build()
+```
+
+The mapping also declares the index. `BOOK_DOCS.createIndex()` creates it, with the analyzers of the library's word
+rule, and `verifyIndexMapping()` lists the differences from an index that exists. The title comes out as:
+
+```json
+"title": {
+  "type": "keyword",
+  "fields": {
+    "words": { "type": "text", "analyzer": "wdc_words_index", "search_analyzer": "wdc_words_search" },
+    "sort": { "type": "keyword", "normalizer": "wdc_sort" }
+  }
+}
+```
+
+### The repository (back end)
+
+Conditions and orderings work as in step 6, with `EsCriterionTranslator` in place of `CriterionTranslator`. A
+criterion the index cannot answer is refused, rather than ignored:
+
+```ts
+import { InvalidRequestException, RowCap, type StreamOptions } from 'wdc-persistence-domain'
+import { EsCriterionTranslator as T, type DocSort, type EsQuery } from 'wdc-persistence-elastic'
+
+function conditions(c: BookCriteria | null | undefined): EsQuery | null {
+  if (c == null) return null
+  if (c.authorId().isSet()) throw new InvalidRequestException('the index does not hold the author id')
+  return T.and([
+    T.translate(BOOK_DOCS.field('id'), c.bookId()),
+    T.translate(BOOK_DOCS.field('title'), c.title()),
+    T.translate(BOOK_DOCS.field('price'), c.price())
+  ])
+}
+
+function ordering(c: BookCriteria | null | undefined): DocSort[] {
+  switch (c?.orderBy) {
+    case 'TITLE':
+      return [BOOK_DOCS.field('title').asc()]
+    case 'PRICE':
+      return [BOOK_DOCS.field('price').asc()]
+    default:
+      return []
+  }
+}
+
+class EsBookSearch extends BookSearch {
+  count(criteria: BookCriteria) {
+    return BOOK_DOCS.fetchCount(conditions(criteria))
+  }
+  async fetch(criteria: BookCriteria, offset = 0, limit = 0) {
+    const rows = await BOOK_DOCS.fetch(this.newProjection(), conditions(criteria), {
+      orderBy: ordering(criteria),
+      offset,
+      limit: RowCap.queryLimit(offset, limit)
+    })
+    return RowCap.fetched(limit, rows)
+  }
+  override fetchAfter(criteria: BookCriteria, cursor: string | null, limit: number) {
+    return BOOK_DOCS.fetchAfter(this.newProjection(), conditions(criteria), {
+      orderBy: ordering(criteria),
+      after: cursor,
+      limit
+    })
+  }
+  override stream(criteria: BookCriteria, options: StreamOptions) {
+    return BOOK_DOCS.stream(this.newProjection(), conditions(criteria), { ...options, orderBy: ordering(criteria) })
+  }
+  fetchById(id: number) {
+    return BOOK_DOCS.fetchById(id, this.newProjection())
+  }
+  authorsOf(criteria: BookCriteria) {
+    return BOOK_DOCS.values('author', conditions(criteria), { max: 1000 })
+  }
+  update(newDoc: BookDoc, oldDoc: BookDoc) {
+    return BOOK_DOCS.update(newDoc, oldDoc, null, { refresh: 'wait_for' })
+  }
+}
+```
+
+### Writing the index from SQL (back end)
+
+The index is filled by reading the rows with a projection, author's name included, and writing them in one bulk:
+
+```ts
+async function indexBooks(ids?: number[]): Promise<number> {
+  const criteria = new BookCriteria().withProjection({
+    id: PV.i64,
+    title: PV.str,
+    isbn: PV.str,
+    price: PV.bDec,
+    author: { name: PV.str }
+  })
+  if (ids) criteria.bookId().in(ids)
+  const rows = await books.fetch(criteria)
+  await BOOK_DOCS.bulk(
+    rows.map((b) => ({ save: { id: b.id, title: b.title, isbn: b.isbn, price: b.price, author: b.author?.name } })),
+    { refresh: 'wait_for' }
+  )
+  return rows.length
+}
+```
+
+A change to a row is copied after its transaction commits, with `afterCommit`. A transaction that rolls back writes
+nothing to the index:
+
+```ts
+await transactions.required(async () => {
+  const old = (await books.fetchById(2))!
+  await books.update({ ...old, price: '42.00' }, old)
+  transactions.afterCommit(() => indexBooks([2]).then(() => undefined))
+})
+await bookSearch.fetchById(2)
+// {"id":2,"title":"Quincas Borba","price":"42.00","author":"Machado de Assis"}
+```
+
+The index has no transactions. If the copy fails after the commit, the row and the document differ until the next
+copy, so a real application also reindexes on a schedule, or keeps the changes to copy in a table of its own.
+
+### The wiring (back end)
+
+**On a Node server, on Elasticsearch:**
+
+```ts
+import { Client } from '@elastic/elasticsearch'
+import { elasticExecutor } from 'wdc-persistence-elastic'
+
+search = elasticExecutor(new Client({ node: process.env.ES_URL }))
+const bookSearch: BookSearch = new EsBookSearch()
+await BOOK_DOCS.createIndex()
+await indexBooks()
+```
+
+**In the browser, on Orama:**
+
+```ts
+import { oramaExecutor } from 'wdc-persistence-orama'
+
+search = oramaExecutor()
+```
+
+Orama holds the index in memory and takes the same requests. It refuses, with `UnsupportedOperationException`, what
+it cannot do the same way: text patterns (`LIKE`), ranges over keywords, criteria inside nested lists, parent-child
+relations and most aggregates. See the [README of `wdc-persistence-orama`](../libs/persistence-orama/README.md).
+
+### The search use cases
+
+**Words.** Each word asked for must start a word of the title, without regard to case or accents:
+
+```ts
+const words = new BookCriteria()
+words.title().matchingWords('mem pos')
+await bookSearch.fetch(words)
+// [{"id":3,"title":"Memórias Póstumas","price":"29.00","author":"Machado de Assis"}]
+```
+
+```json
+{
+  "query": { "bool": { "filter": [{ "match": { "title.words": { "query": "mem pos", "operator": "and" } } }] } },
+  "size": 1001,
+  "sort": [{ "id": { "order": "asc", "missing": 9007199254740991 } }],
+  "_source": ["id", "title", "price", "author"],
+  "seq_no_primary_term": true
+}
+```
+
+`size` is 1001: the cap plus one, so a result over the cap fails instead of being cut. The order ends on the id, so
+two equal values never swap places between pages.
+
+The same criteria run on the SQL repository, which answers with `wdc_words(title) @@ wdc_words_query($1)`. That
+needs the functions of `wordsDdl()` and, on PGlite, the `unaccent` extension:
+
+```ts
+import { unaccent } from '@electric-sql/pglite/contrib/unaccent'
+import { wordsDdl } from 'wdc-persistence-sql'
+
+const db = await PGlite.create({ extensions: { unaccent } })
+await db.exec(wordsDdl())
+```
+
+**A listing by cursor.** `fetchAfter` returns a step and an opaque cursor for the next one, which the screen hands
+back unchanged. No total is counted:
+
+```ts
+const byPrice = new BookCriteria().withOrderBy('PRICE')
+const first = await bookSearch.fetchAfter(byPrice, null, 2)
+// {"items":[{"id":3,…,"price":"29.00"},{"id":4,…,"price":"34.90"}],"next":"eyJ2IjoxLCJzIjoieTh6aHQ5Z3BlIiwibyI6WzM0LjksNF19"}
+await bookSearch.fetchAfter(byPrice, first.next, 2)
+// {"items":[{"id":1,…,"price":"35.00"},{"id":2,…,"price":"44.50"}],"next":null}
+```
+
+The second request goes on after the values of the last book, `"search_after": [34.9, 4]`, and asks for one row more
+than the step, to know whether there is a next one. A cursor of another order, or edited by hand, is refused with
+`InvalidRequestException`.
+
+**The values of a field**, for a filter panel, with the same criteria:
+
+```ts
+const cheap = new BookCriteria()
+cheap.price().lt(40)
+await bookSearch.authorsOf(cheap)
+// ["Machado de Assis","Clarice Lispector"]
+```
+
+**An export.** `stream` reads in steps over a point in time, a view of the index that does not change while the
+export runs, and closes it at the end, on `break` and on an error:
+
+```ts
+for await (const doc of bookSearch.stream(new BookCriteria().withOrderBy('TITLE'), { max: 100_000, batch: 2 })) {
+  // write the row
+}
+```
+
+**Two writers.** Each document read carries its version. The update sends it back, and the engine refuses the write
+if the document changed in between:
+
+```ts
+const a = (await bookSearch.fetchById(3))!
+const b = (await bookSearch.fetchById(3))!
+await bookSearch.update({ ...a, title: 'Memórias Póstumas de Brás Cubas' }, a)
+await bookSearch.update({ ...b, price: '1.00' }, b) // throws ConcurrentUpdateException
+```
+
+**What the index does not hold:**
+
+```ts
+const byAuthor = new BookCriteria()
+byAuthor.authorId().eq(1)
+await bookSearch.count(byAuthor) // throws InvalidRequestException: the index does not hold the author id
+```
+
+All of the above was run on Elasticsearch 9.5.7 and on Orama, with the same answers and the same requests. The one
+difference: under a point in time, Elasticsearch adds its own tie-breaker to the cursor of `stream`.
+
 ## Next steps
 
 - **Ambient values** (a language, a reference day) that reach every query:
@@ -548,6 +848,9 @@ same 3 books as `books.count(cheap)`.
 - **Transactions**: the propagations, rollback-only, `afterCommit`, and what a single session changes, in the
   READMEs of [`wdc-persistence-node`](../libs/persistence-node/README.md) and
   [`wdc-persistence-pglite`](../libs/persistence-pglite/README.md).
+- **Searching further**: relations between documents (nested lists, parent-child, references and semi-joins),
+  aggregates and the index mapping, in the [README of `wdc-persistence-elastic`](../libs/persistence-elastic/README.md),
+  and the lab's [Search](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=search) chapter.
 - **A complete application**: the lab's [model](../apps/persistence-lab/model/src) and
   [back end](../apps/persistence-lab/backend/src), with six tables and a mapping of every field kind, and the store in
   `libs/persistence-sql/src/test-fixtures`.

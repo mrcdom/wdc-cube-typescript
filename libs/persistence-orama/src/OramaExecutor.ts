@@ -140,7 +140,7 @@ class Translator {
         const sets: Set<string>[] = []
         // one search a word: Orama's own search of several words drops documents for a word of one letter
         for (const word of words) {
-            const found = await oramaSearch(this.index.db, {
+            const found = await oramaSearch(await this.index.database(), {
                 term: word,
                 properties: [field.prop!],
                 limit,
@@ -439,7 +439,7 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
         if (cond === false) return answer([], 0, {})
         const after = request.search_after
         const all = Math.max(index.docs.size, 1)
-        const found = await oramaSearch(index.db, {
+        const found = await oramaSearch(await index.database(), {
             ...(cond === true ? {} : { where: cond as never }),
             ...(order.keys.length === 0
                 ? {}

@@ -1,0 +1,21 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "types": ["node"],
+    "lib": ["ES2024"],
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../model" },
+    { "path": "../backend" },
+    { "path": "../../../libs/persistence-domain" },
+    { "path": "../../../libs/persistence-elastic" },
+    { "path": "../../../libs/persistence-node" },
+    { "path": "../../../libs/persistence-sql" }
+  ]
+}

@@ -13,6 +13,8 @@
   "references": [
     { "path": "../model" },
     { "path": "../../../libs/persistence-domain" },
+    { "path": "../../../libs/persistence-elastic" },
+    { "path": "../../../libs/persistence-orama" },
     { "path": "../../../libs/persistence-pglite" },
     { "path": "../../../libs/persistence-sql" }
   ]

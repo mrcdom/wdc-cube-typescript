@@ -77,15 +77,28 @@ export class OverviewPresenter extends CubePresenter<RootPresenter, OverviewScop
             if (token !== this.pending) return
             this.scope.database = info.database
             this.scope.version = info.version
-            this.scope.tables = info.tables.map((table) => {
-                const row = new TableRowScope()
-                row.identity = table.name
-                row.name = table.name
-                row.rows = table.rows
-                row.purpose = PURPOSES[table.name] ?? ''
-                row.update = this.update
-                return row
-            })
+            this.scope.searchEngine = info.search.engine
+            this.scope.searchVersion = info.search.version
+            const row = (name: string, rows: number, purpose: string) => {
+                const scope = new TableRowScope()
+                scope.identity = name
+                scope.name = name
+                scope.rows = rows
+                scope.purpose = purpose
+                scope.update = this.update
+                return scope
+            }
+            this.scope.tables = [
+                ...info.tables.map((table) => row(table.name, table.rows, PURPOSES[table.name] ?? '')),
+                ...info.search.indexes.map((index) =>
+                    row(
+                        `${index.name} (${info.search.engine} index)`,
+                        index.rows,
+                        'One document per product, written from the rows: the category’s and the tags’ names copied ' +
+                            'in, both languages side by side, the notes as a nested list.'
+                    )
+                )
+            ]
         } catch (caught) {
             this.scope.error = caught instanceof Error ? caught.message : 'Could not reach the lab’s back end.'
         } finally {

@@ -1,8 +1,8 @@
 # Persistence Lab
 
 A hands-on tour of the WDC persistence libraries. Every page runs a real query on a real PostgreSQL, started inside
-your browser tab, and shows the answer, the SQL the database received and the code that sent it. Change an input,
-run it again, and see what changes in the SQL.
+your browser tab, and on a search index beside it. It shows the answer, the SQL statements and search requests that
+were received, and the code that sent them. Change an input, run it again, and see what changes.
 
 **Live: <https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/>**, published from `master` by
 [`.github/workflows/pages.yml`](../../.github/workflows/pages.yml). There is nothing to install and no server behind
@@ -16,6 +16,25 @@ pnpm compile      # the libraries and the lab's model, back end and presentation
 pnpm start:lab    # http://localhost:3005
 ```
 
+### Two modes
+
+| | In the browser (`pnpm start:lab`, and the live site) | Docker (`pnpm start:lab:docker`) |
+| --- | --- | --- |
+| SQL | PGlite in the page's worker | PostgreSQL 19 |
+| Transactions | `wdc-persistence-pglite` (one session) | `wdc-persistence-node` (a pool) |
+| Search | Orama in the worker (`wdc-persistence-orama`) | Elasticsearch 9.5 |
+| Back end | the worker | the Vite dev server, on Node |
+
+The scenarios are the same in both. Two of them answer differently, on purpose. `requiresNew` inside a transaction
+is refused on PGlite and commits on a second session on PostgreSQL. The aggregation by month needs Elasticsearch, so
+in the browser its page says so instead of running it.
+
+The Docker mode starts the two servers of [`docker-compose.yml`](docker-compose.yml), waits until they are healthy,
+and serves the lab on them. It needs about 2 GB for the containers. On Colima, `colima start --memory 4` is enough,
+and Elasticsearch needs `vm.max_map_count` of at least 262144:
+`colima ssh -- sudo sysctl -w vm.max_map_count=262144`. `LAB_PG_URL` and `LAB_ES_URL` point it at other servers.
+`docker compose -f apps/persistence-lab/docker-compose.yml down` stops them.
+
 ## The libraries it shows
 
 | Package | What it does |
@@ -23,7 +42,9 @@ pnpm start:lab    # http://localhost:3005
 | [`wdc-persistence-domain`](../../libs/persistence-domain) | The contracts: criteria (with a JSON wire format shared with the Java framework), projections, repositories, pages and the row cap. |
 | [`wdc-persistence-sql`](../../libs/persistence-sql) | The repositories on PostgreSQL: a projection becomes one statement that returns each bean as JSON, plus a small typed SQL model for everything else. |
 | [`wdc-persistence-pglite`](../../libs/persistence-pglite) | Transactions over PGlite, so those repositories run in a browser. The lab uses it. |
-| [`wdc-persistence-node`](../../libs/persistence-node) | The same transactions on Node, over a pool of connections. The lab does not use it, since it has no server. |
+| [`wdc-persistence-node`](../../libs/persistence-node) | The same transactions on Node, over a pool of connections. The Docker mode uses it. |
+| [`wdc-persistence-elastic`](../../libs/persistence-elastic) | Repositories over a search index, with the same criteria and projections: the search chapter. |
+| [`wdc-persistence-orama`](../../libs/persistence-orama) | The engine behind `wdc-persistence-elastic` in the browser: Orama answers the requests it builds, and refuses by name what Orama cannot do. |
 
 The central idea is the **projection**: a bean whose set fields say what to read or write. The page fills one, the
 repository turns it into a single SQL statement that reads only those columns (and the relations asked for), and the
@@ -73,8 +94,10 @@ rollback-only, so the data stays the seed whatever you run.
 
 Each scenario is written once, against the repository contracts, and runs on `wdc-persistence-sql` over
 [PGlite](https://pglite.dev), PostgreSQL compiled to WebAssembly, with transactions from `wdc-persistence-pglite`.
+The search scenarios run on `wdc-persistence-elastic` over [Orama](https://orama.com), through
+`wdc-persistence-orama`. The index is written from the rows when the database loads.
 
-The page starts a Web Worker that holds the database, the repositories and the scenarios. The page and the worker
+The page starts a Web Worker that holds the database, the index, the repositories and the scenarios. The page and the worker
 exchange JSON text, so the criteria and projections a page builds still cross a boundary as they would on the way to
 a server. The front end is built with [wdc-cube](../../libs/cube) and SolidJS.
 
@@ -89,14 +112,18 @@ PGlite has a single session. Because of that, `requiresNew` inside a transaction
 refused by `wdc-persistence-pglite`; the transactions chapter shows the refusal, and `requiresNew` with no transaction
 open.
 
+In the Docker mode the same back end runs in the Vite dev server (`vite --mode docker`), which answers the page's
+calls at `/lab/<operation>`. `server` opens PostgreSQL through a pool and Elasticsearch through the official client.
+
 ## Packages
 
 | Package | What it holds |
 | --- | --- |
 | `model` | Shared by the page and the back end: beans, criteria, repository contracts, the ambient values (`locale`, `day`), the wire codecs and the calls between the page and the worker. |
-| `backend` | Opens PGlite, creates the schema and loads the seed. Also holds the repositories, the scenarios (`src/demos`) and the statement recorder. `createLabBackend()` answers the page's calls; the worker (`renderer-solid/src/scripts/lab.worker.ts`) runs it and hands it its own source, for the code panels. |
+| `backend` | Opens PGlite and Orama, creates the schema, loads the seed and writes the index from it. Also holds the repositories (`src/sql`, `src/search`), the scenarios (`src/demos`) and the recorder of statements and requests. `createLabBackend()` answers the page's calls; the worker (`renderer-solid/src/scripts/lab.worker.ts`) runs it and hands it its own source, for the code panels. |
+| `server` | The Docker mode: the same back end over PostgreSQL (`wdc-persistence-node`) and Elasticsearch, and the HTTP middleware the Vite dev server mounts. |
 | `presentation` | The catalog of chapters (the text and inputs of each scenario), plus the places, presenters and scopes. `LabService` sends the calls to the worker. |
-| `renderer-solid` | The SolidJS views, and the worker. |
+| `renderer-solid` | The SolidJS views, and the worker. In the Docker mode, `HttpPort` sends the calls to the dev server instead. |
 
 ## The tables
 
@@ -110,6 +137,7 @@ The model is not a system. Each table, and each column, is there because it show
 | `product_tag` | A composite primary key. It is read as a `Set` of beans and as a list of values. |
 | `product_note` | An owned list ordered by position, with a text column per language. |
 | `stock_move` | Enough rows to cross the row cap, to sum into a stock and to group by month. |
+| `products` (index) | One document per product, written from the rows: the category's and the tags' names copied in, both languages side by side, the notes as a nested list. |
 
 The seed is generated with a fixed random seed, so every run starts from the same rows. Every write scenario runs in a transaction that it marks rollback-only, so the data you read is always the seed. The "Restore the seed" button rebuilds the tables anyway.
 
@@ -127,6 +155,7 @@ The seed is generated with a fixed random seed, so every run starts from the sam
 | Aggregates | `aggregate` with groupings, measures and a having. |
 | Writes | Insert, update of only the changed fields, `diffChildren`, many-to-many links, deletes, and typed errors (`DataGuard`). |
 | Transactions | Propagations, rollback, rollback-only, a failing participant, `requiresNew`, `afterCommit`. |
+| Search | The index written from the rows; one criteria on SQL and on the index; words, accents and case aside; a cursor with the total; a filter panel; an export over a point in time; the document written again after the commit; optimistic concurrency; groups by month (Elasticsearch only). |
 | The typed SQL model | `select`/`join`/`groupBy`/`exists`/row values/lateral joins/`insert … returning`. |
 
 ## Adding a scenario

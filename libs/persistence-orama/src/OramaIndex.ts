@@ -9,7 +9,7 @@
 // One index of the executor: an Orama database built from the definition of an Elasticsearch index — the fields it
 // declares, each indexed by Orama as the operations of the library read it — and the documents as they were written.
 
-import { create, insert, remove, type AnyOrama } from '@orama/orama'
+import { create, insert, type AnyOrama } from '@orama/orama'
 import { InvalidRequestException, UnsupportedOperationException, Words } from 'wdc-persistence-domain'
 
 import { parseDate } from './dates.js'
@@ -109,11 +109,19 @@ export interface Stored {
     readonly seqNo: number
 }
 
-/** An index: its definition, the Orama database, and the documents by `_id`. */
+/**
+ * An index: its definition, the Orama database, and the documents by `_id`.
+ *
+ * A document is never removed from Orama: Orama 3.1's index of numbers loses documents when removals and insertions
+ * alternate (with ten documents or more, a `term` over a number stops matching). An overwrite or a delete marks the
+ * database stale instead, and the next search builds it again from the documents ({@link database}).
+ */
 export class OramaIndex {
     readonly fields: ReadonlyMap<string, IndexedField>
-    readonly db: AnyOrama
     readonly docs = new Map<string, Stored>()
+    readonly #schema: { [prop: string]: string }
+    #db: AnyOrama
+    #stale = false
     /** Counts the writes, so a point in time can tell the index changed under it. */
     writes = 0
     #seqNo = 0
@@ -150,7 +158,23 @@ export class OramaIndex {
             if (field.has === undefined && has !== undefined) fields.set(path, { ...field, has })
         }
         this.fields = fields
-        this.db = create({ schema: schema as never, components: { tokenizer } })
+        this.#schema = schema
+        this.#db = this.#create()
+    }
+
+    #create(): AnyOrama {
+        return create({ schema: this.#schema as never, components: { tokenizer } })
+    }
+
+    /** The Orama database of the documents as they are now: built again when a write left it stale. */
+    async database(): Promise<AnyOrama> {
+        if (this.#stale) {
+            const db = this.#create()
+            for (const [id, stored] of this.docs) await insert(db, this.#oramaDoc(id, stored.source) as never)
+            this.#db = db
+            this.#stale = false
+        }
+        return this.#db
     }
 
     field(path: string): IndexedField | undefined {
@@ -181,8 +205,9 @@ export class OramaIndex {
                 `the index ${this.name} holds up to ${this.maxDocuments} documents in the browser (maxDocuments)`
             )
         }
-        if (this.docs.has(id)) await remove(this.db, id)
-        await insert(this.db, doc as never)
+        // an overwrite rebuilds the database at the next search; a new document goes straight in (unless it is stale)
+        if (this.docs.has(id)) this.#stale = true
+        else if (!this.#stale) await insert(this.#db, doc as never)
         const stored = { source, seqNo: ++this.#seqNo }
         this.docs.set(id, stored)
         this.writes++
@@ -190,7 +215,7 @@ export class OramaIndex {
     }
 
     async delete(id: string): Promise<void> {
-        await remove(this.db, id)
+        this.#stale ||= this.docs.has(id)
         this.docs.delete(id)
         this.writes++
     }

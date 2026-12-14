@@ -16,13 +16,15 @@ import {
  * page never describes what a scenario does in code — the back end sends the regions of its own source that ran.
  */
 
-/** The four libraries, as a chapter names them. */
-export type Library = 'domain' | 'sql' | 'pglite'
+/** The libraries, as a chapter names them. */
+export type Library = 'domain' | 'sql' | 'pglite' | 'elastic' | 'orama'
 
 export const LIBRARIES: Readonly<Record<Library, string>> = {
     domain: 'wdc-persistence-domain',
     sql: 'wdc-persistence-sql',
-    pglite: 'wdc-persistence-pglite'
+    pglite: 'wdc-persistence-pglite',
+    elastic: 'wdc-persistence-elastic',
+    orama: 'wdc-persistence-orama'
 }
 
 export type InputSpec =
@@ -47,6 +49,8 @@ export interface ScenarioSpec {
     /** Something to try. */
     readonly tryThis?: string
     readonly inputs?: readonly InputSpec[]
+    /** The search engine the scenario needs: Orama refuses what it asks, so only the Docker mode runs it. */
+    readonly requires?: 'Elasticsearch'
 }
 
 export interface ChapterSpec {
@@ -588,10 +592,11 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                 title: 'requiresNew',
                 lesson: [
                     '`requiresNew` opens a transaction of its own, which commits or rolls back on its own. Beside an ' +
-                        'open transaction it would need a second session, and PGlite has one: ' +
-                        '`wdc-persistence-pglite` refuses it with `TransactionSystemException` instead of waiting ' +
-                        'forever. The refusal does not doom the outer transaction, which commits; with no transaction ' +
-                        'open, `requiresNew` runs.'
+                        'open transaction it needs a second session. In the Docker mode a pool lends one ' +
+                        '(`wdc-persistence-node`), and the inner transaction commits before the outer one.',
+                    'PGlite has one session: in the page, `wdc-persistence-pglite` refuses it with ' +
+                        '`TransactionSystemException` instead of waiting forever. The refusal does not doom the outer ' +
+                        'transaction, which commits; with no transaction open, `requiresNew` runs.'
                 ]
             },
             {
@@ -606,6 +611,154 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                 id: 'propagation',
                 title: 'Propagation',
                 lesson: ['What each propagation finds outside a transaction, and inside one.']
+            }
+        ]
+    },
+    {
+        id: 'search',
+        title: 'Search',
+        icon: 'search',
+        summary: 'The products again, in a search index written from the rows, read with the same criteria.',
+        libraries: ['domain', 'elastic', 'orama'],
+        intro: [
+            'The database keeps the products; a search index holds a copy shaped for reading — one document per ' +
+                'product, with its category’s and its tags’ names copied in, both languages side by side. In the ' +
+                'page, the index is Orama, beside PGlite; in the Docker mode, it is Elasticsearch.',
+            'Either way, `wdc-persistence-elastic` builds the request: a mapping (`DocMappingBuilder`) says where ' +
+                'each field of the bean is in the document, and the repository translates the same `ProductCriteria` ' +
+                'the SQL repository reads. On Orama, `wdc-persistence-orama` answers that request, and refuses by ' +
+                'name what Orama cannot do. Each request the index received is shown, as the SQL statements are.'
+        ],
+        scenarios: [
+            {
+                id: 'index',
+                title: 'From the rows to the documents',
+                lesson: [
+                    'Three statements read every product with its category, its tags and its notes; one `bulk` ' +
+                        'writes the documents. The Portuguese texts fall back to English here, once, and not at ' +
+                        'every read.',
+                    'The answer ends with one document as the index holds it.'
+                ],
+                inputs: [product()]
+            },
+            {
+                id: 'same',
+                title: 'One criteria, two engines',
+                lesson: [
+                    'The criteria arrive as JSON and run twice: on the SQL repository and on the search repository. ' +
+                        'The two answers are compared: the same products, in the same order.',
+                    'A criterion the index does not hold — the tag, the situation, the stock, which SQL computes ' +
+                        'against the day and the moves — is refused with `InvalidRequestException`. On Orama, a ' +
+                        'pattern (`startingWith`) is refused too, as `UnsupportedOperationException`.'
+                ],
+                inputs: [
+                    {
+                        kind: 'json',
+                        name: 'criteria',
+                        label: 'Criteria',
+                        presets: [
+                            criteria('Goods of 100 or more, dearest first', (c) => {
+                                c.kind().eq('GOOD')
+                                c.price().ge(100)
+                                c.withOrderBy('PRICE_HIGH_FIRST')
+                            }),
+                            criteria('In Pens or Paper, by name', (c) => {
+                                c.categoryId().in([6, 7])
+                                c.withOrderBy('NAME')
+                            }),
+                            criteria('Released in 2025, newest first', (c) => {
+                                c.releasedOn().between('2025-01-01', '2025-12-31')
+                                c.withOrderBy('NEWEST_RELEASE')
+                            }),
+                            criteria('Without a category', (c) => c.categoryId().isNull()),
+                            criteria('Best rated, inactive', (c) => {
+                                c.active().eq(false)
+                                c.withOrderBy('BEST_RATED')
+                            }),
+                            criteria('Name starts with “Blue”', (c) => c.name().startingWith('Blue')),
+                            criteria('Tagged “eco” (not in the index)', (c) => c.tagId().eq(1))
+                        ]
+                    },
+                    { kind: 'int', name: 'limit', label: 'Limit', initial: 10, min: 1, max: 50 }
+                ]
+            },
+            {
+                id: 'words',
+                title: 'Words, accents and case aside',
+                lesson: [
+                    '`matchingWords`: each word asked starts some word of the name, accents and case aside. The rule ' +
+                        'of a word is the domain’s (`Words`), so SQL, Elasticsearch and Orama find the same products: ' +
+                        'the answer shows the count of both.',
+                    'The name read is the request’s language: switch to Portuguese and search “cad” or “cafe”.'
+                ],
+                tryThis: 'In Portuguese: “cad”, “caneta az”, “cafe”. In English: “blue”, “st”.',
+                inputs: [{ kind: 'text', name: 'words', label: 'Words', initial: 'blue m' }]
+            },
+            {
+                id: 'cursor',
+                title: 'Pages by cursor, with the total',
+                lesson: [
+                    '`fetchAfterAndCount`: the documents after the cursor and the total, in one search. The cursor ' +
+                        'holds the sort values of the last document (`search_after`) and a signature of the order: ' +
+                        'one of another order is refused.',
+                    'The library ends every order with the id, so ties never repeat or skip a document.'
+                ],
+                inputs: [
+                    {
+                        kind: 'select',
+                        name: 'orderBy',
+                        label: 'Order',
+                        initial: 'PRICE_HIGH_FIRST',
+                        options: PRODUCT_ORDERINGS.filter((o) => o !== 'STOCK_LOW_FIRST')
+                    },
+                    { kind: 'int', name: 'size', label: 'Page size', initial: 5, min: 1, max: 20 }
+                ]
+            },
+            {
+                id: 'facets',
+                title: 'A filter panel',
+                lesson: [
+                    '`values`: the distinct values of a field among the documents the other filters keep — the kinds, ' +
+                        'the categories and the tags a panel still offers. One search per field.'
+                ],
+                inputs: [{ kind: 'text', name: 'words', label: 'Words in the name', initial: '' }]
+            },
+            {
+                id: 'export',
+                title: 'An export, step by step',
+                lesson: [
+                    '`stream`: every document in order, a step at a time, over a point in time — the index as it was ' +
+                        'when the reading began. The point is closed when the reading ends, also when it stops early.'
+                ],
+                inputs: [{ kind: 'int', name: 'batch', label: 'Step', initial: 25, min: 5, max: 100 }]
+            },
+            {
+                id: 'sync',
+                title: 'The row changes; the document follows',
+                lesson: [
+                    'The price changes in a SQL transaction, and the document is written again in an `afterCommit` ' +
+                        'task: after the commit, never before — and not at all if the transaction rolls back. The ' +
+                        'answer shows the price the index had before and after.',
+                    'The row and the document are put back afterwards.'
+                ]
+            },
+            {
+                id: 'versions',
+                title: 'Optimistic concurrency',
+                lesson: [
+                    'Two readers read the same document, with its version. The first writes; the second writes over ' +
+                        'what it read, which is no longer the document — `ConcurrentUpdateException`.'
+                ]
+            },
+            {
+                id: 'months',
+                title: 'Groups by kind and month',
+                lesson: [
+                    '`aggregate`: the products by kind and month of release, how many, and the sum of the prices of ' +
+                        'the active ones — a measure with a filter of its own. A composite aggregation: Elasticsearch ' +
+                        'answers it; Orama does not.'
+                ],
+                requires: 'Elasticsearch'
             }
         ]
     },

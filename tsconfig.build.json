@@ -53,6 +53,9 @@
       "path": "apps/persistence-lab/backend"
     },
     {
+      "path": "apps/persistence-lab/server"
+    },
+    {
       "path": "apps/persistence-lab/presentation"
     }
   ]

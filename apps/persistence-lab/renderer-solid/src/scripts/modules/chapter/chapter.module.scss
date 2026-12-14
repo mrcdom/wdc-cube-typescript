@@ -226,6 +226,13 @@
     color: var(--bad);
 }
 
+.unavailable {
+    padding: 10px 12px;
+    border-radius: var(--radius);
+    background: var(--warn-soft);
+    color: var(--warn);
+}
+
 .runs {
     transition: opacity 0.15s;
 }

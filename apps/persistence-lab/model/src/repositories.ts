@@ -2,6 +2,7 @@ import { AbstractRepository, ProjectionValues, type TransactionService } from 'w
 
 import type { Category, Product, ProductNote, StockMove, Tag } from './beans.js'
 import { CategoryCriteria, ProductCriteria, StockMoveCriteria, TagCriteria } from './criteria.js'
+import type { ProductSearchRepository } from './search.js'
 
 /**
  * The repository contracts of the lab.
@@ -154,11 +155,13 @@ export abstract class StockMoveRepository extends AbstractRepository<StockMove, 
     abstract totals(grouping: StockGrouping, criteria: StockMoveCriteria, minMoves: number): Promise<StockTotals[]>
 }
 
-/** What a use case of the lab runs against: the four repositories of one request, and the transactions. */
+/** What a use case of the lab runs against: the repositories of one request, and the transactions. */
 export interface LabRepositories {
     readonly categories: CategoryRepository
     readonly tags: TagRepository
     readonly products: ProductRepository
     readonly moves: StockMoveRepository
+    /** The products again, in the search index. */
+    readonly search: ProductSearchRepository
     readonly transactions: TransactionService
 }

@@ -3,9 +3,10 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "SolidJS view layer of the persistence lab, and the worker that runs its back end — PGlite, the repositories and the scenarios — in the browser.",
+  "description": "SolidJS view layer of the persistence lab, and the worker that runs its back end — PGlite, Orama, the repositories and the scenarios — in the browser; in the Docker mode, the dev server runs it on Node instead.",
   "scripts": {
     "start": "vite",
+    "start:docker": "vite --mode docker",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
@@ -26,6 +27,7 @@
     "sass": "^1.108.2",
     "typescript": "7.0.2",
     "vite": "^8.4.1",
-    "wdc-cube-test": "workspace:*"
+    "wdc-cube-test": "workspace:*",
+    "wdc-persistence-lab-server": "workspace:*"
   }
 }

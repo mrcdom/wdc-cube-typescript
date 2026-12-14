@@ -435,6 +435,9 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 
 ### Unreleased
 
+Breaking: `wdc-persistence-domain` is a peer dependency, not a dependency: the application installs it, and every
+library uses that one copy.
+
 First version: document mappings, the criteria translated with the meaning of SQL, the word search, the order with the
 id as a tie-break, slices within the window, the cursor over `search_after`, and the errors translated.
 

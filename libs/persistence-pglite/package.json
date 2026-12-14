@@ -49,14 +49,13 @@
   "engines": {
     "node": ">=20.19.0"
   },
-  "dependencies": {
-    "wdc-persistence-domain": "workspace:^"
-  },
   "peerDependencies": {
-    "@electric-sql/pglite": ">=0.2.0"
+    "@electric-sql/pglite": ">=0.2.0",
+    "wdc-persistence-domain": "workspace:^"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wdc-persistence-domain": "workspace:^"
   }
 }

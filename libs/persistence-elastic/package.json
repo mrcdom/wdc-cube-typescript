@@ -49,17 +49,16 @@
   "engines": {
     "node": ">=20.19.0"
   },
-  "dependencies": {
-    "wdc-persistence-domain": "workspace:^"
-  },
   "peerDependencies": {
-    "@elastic/elasticsearch": ">=8.19.0"
+    "@elastic/elasticsearch": ">=8.19.0",
+    "wdc-persistence-domain": "workspace:^"
   },
   "devDependencies": {
     "@elastic/elasticsearch": "^9.6.1",
     "elasticsearch-client-8": "npm:@elastic/elasticsearch@~8.19.2",
     "vitest": "^5.1.2",
-    "wdc-persistence-conformance": "workspace:^"
+    "wdc-persistence-conformance": "workspace:^",
+    "wdc-persistence-domain": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@elastic/elasticsearch": {

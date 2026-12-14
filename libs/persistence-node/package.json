@@ -51,11 +51,9 @@
   "engines": {
     "node": ">=20.19.0"
   },
-  "dependencies": {
-    "wdc-persistence-domain": "workspace:^"
-  },
   "peerDependencies": {
-    "pg": "^8.0.0"
+    "pg": "^8.0.0",
+    "wdc-persistence-domain": "workspace:^"
   },
   "peerDependenciesMeta": {
     "pg": {
@@ -67,6 +65,7 @@
     "@types/node": "26.6.11",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wdc-persistence-domain": "workspace:^"
   }
 }

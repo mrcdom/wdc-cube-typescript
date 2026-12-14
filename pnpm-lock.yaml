@@ -639,10 +639,6 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(msw@3.0.8(@types/node@26.6.11)(typescript@7.0.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2))
 
   libs/persistence-elastic:
-    dependencies:
-      wdc-persistence-domain:
-        specifier: workspace:^
-        version: link:../persistence-domain
     devDependencies:
       '@elastic/elasticsearch':
         specifier: ^9.6.1
@@ -656,12 +652,11 @@ importers:
       wdc-persistence-conformance:
         specifier: workspace:^
         version: link:../persistence-conformance
-
-  libs/persistence-node:
-    dependencies:
       wdc-persistence-domain:
         specifier: workspace:^
         version: link:../persistence-domain
+
+  libs/persistence-node:
     devDependencies:
       '@electric-sql/pglite':
         specifier: ^0.6.3
@@ -678,18 +673,15 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(msw@3.0.8(@types/node@26.6.11)(typescript@7.0.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2))
+      wdc-persistence-domain:
+        specifier: workspace:^
+        version: link:../persistence-domain
 
   libs/persistence-orama:
     dependencies:
       '@orama/orama':
         specifier: ^3.1.18
         version: 3.1.18
-      wdc-persistence-domain:
-        specifier: workspace:^
-        version: link:../persistence-domain
-      wdc-persistence-elastic:
-        specifier: workspace:^
-        version: link:../persistence-elastic
     devDependencies:
       vitest:
         specifier: ^5.1.2
@@ -697,12 +689,14 @@ importers:
       wdc-persistence-conformance:
         specifier: workspace:^
         version: link:../persistence-conformance
-
-  libs/persistence-pglite:
-    dependencies:
       wdc-persistence-domain:
         specifier: workspace:^
         version: link:../persistence-domain
+      wdc-persistence-elastic:
+        specifier: workspace:^
+        version: link:../persistence-elastic
+
+  libs/persistence-pglite:
     devDependencies:
       '@electric-sql/pglite':
         specifier: ^0.6.3
@@ -710,12 +704,11 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(msw@3.0.8(@types/node@26.6.11)(typescript@7.0.2)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2)))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(less@4.9.1)(sass-embedded@1.108.2)(sass@1.108.2))
-
-  libs/persistence-sql:
-    dependencies:
       wdc-persistence-domain:
         specifier: workspace:^
         version: link:../persistence-domain
+
+  libs/persistence-sql:
     devDependencies:
       '@electric-sql/pglite':
         specifier: ^0.6.3
@@ -735,6 +728,9 @@ importers:
       wdc-persistence-conformance:
         specifier: workspace:^
         version: link:../persistence-conformance
+      wdc-persistence-domain:
+        specifier: workspace:^
+        version: link:../persistence-domain
       wdc-persistence-node:
         specifier: workspace:^
         version: link:../persistence-node

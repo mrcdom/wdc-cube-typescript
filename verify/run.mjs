@@ -63,7 +63,8 @@ function packEverything() {
 function peersOf(name, exclude = []) {
     const manifest = manifests.find((m) => m.name === name)
     return Object.entries(manifest.peerDependencies ?? {})
-        .filter(([dependency]) => !dependency.startsWith('wdc-cube') && !exclude.includes(dependency))
+        // the libraries of this repository come from their tarballs, not from a range
+        .filter(([dependency]) => !dependency.startsWith('wdc-') && !exclude.includes(dependency))
         .map(([dependency, range]) => `${dependency}@${range}`)
 }
 

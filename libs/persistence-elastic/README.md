@@ -326,7 +326,9 @@ const rows = await SALES.aggregate(
   aggregate then runs inside a `nested` aggregation, over the elements of the documents `where` selects — and the
   conditions of `where` over that list (its `nested` clauses that the query requires, not those under an OR or a
   NOT) are said again inside it, so only the elements that meet them count. Every field of one aggregate is of the
-  documents or of the elements of the same list; a case key is over the documents only.
+  documents or of the elements of the same list. A case key there is over the elements: each element falls in the
+  first case it meets. Its conditions are over the list's fields (a `nested` clause on the list is read inside it), and
+  one over a field of the document is refused, since inside the list it would match nothing.
 - **A distinct count by partitions:** a field declared with `partitions: { path, count }` keeps, beside its value,
   the partition of the value (a stable hash, or the `of` given — what an index loaded by others must use too). Its
   `countDistinct` is then read with the groups: a `cardinality` per partition, each exact below its precision
@@ -453,6 +455,9 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: a case key over the elements of a nested list, each element in the first case it meets; a case over a field
+of the document is refused there.
 
 Added: `distinctValues` with a `label`: a `terms` by the label with the values below it, and the values without a
 label apart.

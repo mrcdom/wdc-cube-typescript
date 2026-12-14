@@ -356,9 +356,13 @@ counts, the blank first, or, with a text, those that have it (an autocomplete); 
 field's own filter and keeps the server's restrictions (`anyOf`). The engine reads the candidates, and the library
 orders them by its own rule, so PostgreSQL, Elasticsearch and Orama give the same list.
 
-**Aggregates answer in typed rows.** A composite aggregation reads the groups, with measures (filtered measures
-included) and month or day groups. The limits of the engine, 10 000 hits and 65 536 buckets, are checked before the
-request is sent.
+**Aggregates answer in typed rows.** A composite aggregation reads the groups, with measures (filtered measures,
+`first` and `last` included) and month, day or map-tile groups. A range or case key has no source in it, so each of
+its groups is read apart, with its condition; a top-N per group (`per`) is cut over every group read, so it is exact,
+as SQL's `row_number()`. Over the fields of a nested list the aggregate runs over its elements, and the criteria over
+that list are said again inside, so only the elements they select count. A distinct count is exact: over a field the
+index partitions, a `cardinality` per partition, each below its precision; otherwise the pairs of a group and a value,
+read to the end. The limits of the engine, 10 000 hits and 65 536 buckets, are checked before the request is sent.
 
 **Writes are per document, without transactions.** `update` writes only the fields that changed; with a versioned
 mapping it sends the sequence number of what was read, and a document changed in between is refused with

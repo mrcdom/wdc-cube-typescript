@@ -362,6 +362,15 @@ export const aggregates: Chapter = {
             )
         }
     },
+    bands: {
+        source: ['sql-bands'],
+        async run({ repos }, params) {
+            const criteria = new ProductCriteria()
+            const kind = params.kind
+            if (kind === 'GOOD' || kind === 'SERVICE' || kind === 'DIGITAL') criteria.kind().eq(kind)
+            return repos.products.priceBands(criteria, int(params, 'top', 3, 1, 10))
+        }
+    },
     moves: {
         source: ['sql-totals'],
         async run({ repos }, params) {

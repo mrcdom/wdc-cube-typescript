@@ -28,12 +28,31 @@ options)` reads the rows a step at a time, for an export on the server: with `{ 
   row instead (`wdc-persistence-sql` does). `Cursor` writes and checks the cursors: a cursor of another order, or edited,
   is refused with `InvalidRequestException`.
 - **Aggregates**: `AggregatingRepository.aggregate(criteria, spec)`, a capability a repository declares by implementing
-  it, takes an `AggregateSpec` — group keys and `Measure`s (`count`, `countDistinct`, `sum`, `avg`, `min`, `max`) over
-  the bean's fields by name, an order and a `limit` (a top-N) — and answers one flat row per group. A group key is a
-  field or a period of a date field (`Group.day`, `Group.month`, `Group.year`); `Measure.filtered(measure, criteria)`
-  computes a measure over the rows of the group that match criteria too, and `Aggregates.mapWhere` lets a backend turn
-  those criteria into its own condition. A backend answers every spec alike, and may take more
-  (`wdc-persistence-sql` also takes expressions of its tables).
+  it, takes an `AggregateSpec` — group keys and `Measure`s (`count`, `countDistinct`, `sum`, `avg`, `min`, `max`,
+  `first`, `last`) over the bean's fields by name, an order and a `limit` (a top-N, or with `per` a top-N inside each
+  group of outer keys) — and answers one flat row per group. A group key is a field, a period of a date field
+  (`Group.day`, `Group.month`, `Group.year`), ranges of a value (`Group.ranges`), named criteria (`Group.cases`, the
+  first a row meets) or the map tile of a point (`Group.tile`, where a backend has points). `Measure.first(f, by)` is
+  the value of `f` in the row with the lowest `by`; `Measure.filtered(measure, criteria)` computes a measure over the
+  rows of the group that match criteria too, and `Aggregates.mapWhere` lets a backend turn the criteria of a filtered
+  measure or a case key into its own condition. A backend answers every spec alike, refuses what it has no index for
+  (`UnsupportedOperationException`), and may take more (`wdc-persistence-sql` also takes expressions of its tables).
+
+  ```ts
+  await PRODUCTS.aggregate(criteria, {
+      groupBy: { kind: 'kind', band: Group.ranges('price', { cheap: { to: 20 }, dear: { from: 20 } }) },
+      measures: { n: Measure.count(), cheapest: Measure.first('name', 'price') }
+  })
+  // [{ kind: 'GOOD', band: 'cheap', n: 7, cheapest: 'Notebook' }, …] — the bands in their declared order
+
+  await PRODUCTS.aggregate(criteria, {
+      groupBy: { kind: 'kind', name: 'name' },
+      measures: { price: Measure.max('price') },
+      orderBy: [{ by: 'kind' }, { by: 'price', desc: true }],
+      limit: 3,
+      per: ['kind'] // the 3 dearest of each kind
+  })
+  ```
 - **Transactions**: `TransactionService` (one method per propagation: `required`, `requiresNew`, `mandatory`,
   `supports`, `notSupported`, `never`, plus `afterCommit`), `TransactionContext` and `AfterCommitTasks`.
 - **Exceptions**: `BusinessException`, `InvalidRequestException`, `NotFoundException`,
@@ -140,6 +159,13 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 ## Changelog
 
 ### Unreleased
+
+Added: more of the aggregate contract. Group keys by ranges of a value (`Group.ranges`, the bands in their declared
+order, a value in none the null group), by named criteria (`Group.cases`, the first a row meets) and by map tile
+(`Group.tile`); the measures `Measure.first(over, by)` and `Measure.last(over, by)`, the value of the row with the
+lowest or highest `by`; and `per`, the `limit` counted inside each value of outer keys (a top-N per group).
+`Aggregates.mapWhere` translates the criteria of the case keys too; `Aggregates.ranges` and `Aggregates.per` hold the
+checks every backend makes. Breaking: `GroupKey` takes the type of a case's condition.
 
 Added: `DistinctValuesRepository.distinctValues(field, criteria, options)`, the domain of a field — its values with
 their counts, the blank first — for a filter panel; with a `text`, the values that have it, accents and case aside, for

@@ -1,6 +1,6 @@
 import { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Group, ProjectionList, ProjectionValues } from 'wdc-persistence-domain'
+import { Group, ProjectionList, ProjectionValues, UnsupportedOperationException } from 'wdc-persistence-domain'
 
 import { count, sql, type Field } from '../sql/Field.js'
 import { select, type SqlExecutor, type SqlRow } from '../sql/Statement.js'
@@ -408,6 +408,28 @@ describe('aggregates over a mapping', () => {
         await expect(
             CUSTOMERS.aggregate({ groupBy: { day: Group.day('name') }, measures: { n: Measure.count() } }, { executor })
         ).rejects.toThrow(/neither/)
+    })
+    it('a range key is a CASE computed once per row, beside the table; a map tile is refused', async () => {
+        log.length = 0
+        const rows = await CUSTOMERS.aggregate(
+            {
+                groupBy: { band: Group.ranges('balance', { low: { to: 6 }, high: { from: 6 } }) },
+                measures: { count: Measure.count(), first: Measure.first('name', 'since') }
+            },
+            { executor }
+        )
+        expect(rows).toEqual([
+            { band: 'low', count: 3, first: expect.any(String) as string },
+            { band: 'high', count: 2, first: expect.any(String) as string }
+        ])
+        expect(log[0]).toMatch(/LEFT JOIN LATERAL \(SELECT CASE WHEN/)
+        expect(log[0]).toMatch(/array_agg\(/)
+        await expect(
+            CUSTOMERS.aggregate(
+                { groupBy: { t: Group.tile('name', 5) }, measures: { n: Measure.count() } },
+                { executor }
+            )
+        ).rejects.toBeInstanceOf(UnsupportedOperationException)
     })
 })
 

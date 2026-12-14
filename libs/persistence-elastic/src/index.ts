@@ -31,7 +31,16 @@ export {
 } from './EsExecutor.js'
 
 // :: Mapping
-export { DocSort, type DocField, type DocKind, type Blank } from './DocField.js'
+export type { PartitionsOptions } from './DocFieldsBuilder.js'
+export {
+    DocSort,
+    partitionOf,
+    type DocField,
+    type DocKind,
+    type Blank,
+    type GeoPoint,
+    type Partitions
+} from './DocField.js'
 export {
     DocMappingBuilder,
     type DocQuery,

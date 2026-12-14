@@ -35,6 +35,23 @@ export interface ProductSummary {
     averageWeightKg: number | null
 }
 
+/** One group of {@link ProductRepository.priceBands}: a kind and a band of prices, or one of the dearest products. */
+export interface ProductBand {
+    kind: string | null
+    /** `under 20`, `20 to 100`, `100 and up`; `null` for a product without a price. */
+    band: string | null
+    products: number
+    /** The name of the cheapest product of the band. */
+    cheapest: string | null
+}
+
+/** One of the dearest products of a kind ({@link ProductRepository.priceBands}). */
+export interface DearProduct {
+    kind: string | null
+    name: string | null
+    price: string | null
+}
+
 export const ProductGrouping = {
     KIND: 'KIND',
     CATEGORY: 'CATEGORY',
@@ -135,6 +152,11 @@ export abstract class ProductRepository extends AbstractRepository<Product, Prod
     abstract setTags(productId: number, tagIds: readonly number[]): Promise<ListDiff>
     /** Groups the products of the criteria and measures them. */
     abstract summary(grouping: ProductGrouping, criteria: ProductCriteria): Promise<ProductSummary[]>
+    /** The products of each kind by band of price, and the `top` dearest of each kind. */
+    abstract priceBands(
+        criteria: ProductCriteria,
+        top: number
+    ): Promise<{ bands: ProductBand[]; dearest: DearProduct[] }>
 }
 
 // :: Stock move

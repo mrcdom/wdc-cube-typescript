@@ -23,7 +23,25 @@ import type { EsSortClause } from './EsExecutor.js'
  * - `strList`: a list of texts (`keyword`, many values);
  * - `json`: an object, read as it is (`flattened` or `object`).
  */
-export type DocKind = 'str' | 'i32' | 'i64' | 'f64' | 'dec' | 'bit' | 'date' | 'odt' | 'strList' | 'json'
+export type DocKind = 'str' | 'i32' | 'i64' | 'f64' | 'dec' | 'bit' | 'date' | 'odt' | 'strList' | 'json' | 'geo'
+
+/** A point of a `geo` field (`addGeoPoint`): its latitude and longitude, in degrees. */
+export interface GeoPoint {
+    readonly lat: number
+    readonly lon: number
+}
+
+/**
+ * The partitions of a field's values, for an exact distinct count (`Measure.countDistinct`): the document keeps, in
+ * the field at `path`, the partition of its value — `of(value)`, from 0 to `count - 1` — and a value is always in the
+ * same partition. The count then adds the distinct values of each partition, each small enough to count exactly.
+ * The mapping writes the partition with the value; an index loaded by others must be written with the same `of`.
+ */
+export interface Partitions {
+    readonly path: string
+    readonly count: number
+    readonly of: (value: unknown) => number
+}
 
 /** When a text counts as blank: only when absent, or also when it holds `''`. */
 export type Blank = 'absent' | 'absentOrEmpty'
@@ -50,6 +68,8 @@ export interface DocField {
     readonly scale?: number
     /** The analyzer of a text field (`toIndexMapping`): the field is then `text`, compared by its `exact` subfield. */
     readonly analyzer?: string
+    /** The partitions of its values, for an exact distinct count; see {@link Partitions}. */
+    readonly partitions?: Partitions
     /** Ascending: the missing values last, as in PostgreSQL. */
     asc(): DocSort
     /** Descending: the missing values first, as in PostgreSQL. */
@@ -136,7 +156,25 @@ export function readValue(kind: DocKind, value: unknown): unknown {
             return (Array.isArray(value) ? value : [value]).map(text).filter((v) => v !== undefined)
         case 'json':
             return value
+        case 'geo':
+            return geoPoint(value)
     }
+}
+
+/** A point as Elasticsearch takes it: `{ lat, lon }`, `"lat,lon"`, or `[lon, lat]`; `undefined` for anything else. */
+function geoPoint(value: unknown): GeoPoint | undefined {
+    let lat: unknown
+    let lon: unknown
+    if (Array.isArray(value)) {
+        ;[lon, lat] = value as unknown[]
+    } else if (typeof value === 'string') {
+        ;[lat, lon] = value.split(',').map((v) => Number(v.trim()))
+    } else if (typeof value === 'object' && value !== null) {
+        ;({ lat, lon } = value as { lat?: unknown; lon?: unknown })
+    }
+    const ok = (n: unknown, max: number): n is number =>
+        typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= max
+    return ok(lat, 90) && ok(lon, 180) ? { lat, lon } : undefined
 }
 
 /** The path that names the document's `_id`: a field there is not in `_source`. */
@@ -192,6 +230,11 @@ export function writeValue(field: DocField, value: unknown): unknown {
         case 'json':
             if (typeof value !== 'object') throw wrong('an object')
             return value
+        case 'geo': {
+            const point = typeof value === 'object' && !Array.isArray(value) ? geoPoint(value) : undefined
+            if (point === undefined) throw wrong('a point { lat, lon }, within ±90 and ±180')
+            return { lat: point.lat, lon: point.lon }
+        }
     }
 }
 
@@ -225,5 +268,20 @@ export function mappingType(field: DocField): { [key: string]: unknown } {
             return { type: 'date' }
         case 'json':
             return { type: 'flattened' }
+        case 'geo':
+            return { type: 'geo_point' }
+    }
+}
+
+/** A partition by a stable hash of the value's text (32-bit FNV-1a): the default `of` of {@link Partitions}. */
+export function partitionOf(count: number): (value: unknown) => number {
+    return (value) => {
+        const text = value instanceof Date ? value.toISOString() : String(value)
+        let hash = 0x811c9dc5
+        for (let i = 0; i < text.length; i++) {
+            hash ^= text.charCodeAt(i)
+            hash = Math.imul(hash, 0x01000193) >>> 0
+        }
+        return hash % count
     }
 }

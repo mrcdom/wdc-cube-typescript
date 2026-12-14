@@ -10,9 +10,11 @@ import {
     Customer,
     CUSTOMERS,
     EN_CUSTOMER,
+    EN_PHONE,
     EN_TAG,
     EN_UNIT,
     EnCustomer,
+    EnPhone,
     EnTag,
     EnUnit,
     PHONES,
@@ -597,5 +599,31 @@ describe('stream: steps past the cap of a cursor', () => {
         )
         const tooBig = CUSTOMERS.stream({ id: PV.i64 }, noWhere, { executor, first: 5, batch: 10_001 })
         await expect(tooBig[Symbol.asyncIterator]().next()).rejects.toThrow(/1 to 10000 rows/)
+    })
+})
+
+describe('distinct values: an empty text as the blank', () => {
+    class Tagged {
+        label?: string
+    }
+
+    it("comes from a column written as nullif(column, '')", async () => {
+        await db.exec(`UPDATE "CL_PHONE" SET "LABEL" = '' WHERE "NUMBER" = '112'`)
+        // prettier-ignore
+        const LABELS = new JsonQueryBuilder<Tagged, EnPhone>()
+            .setBeanFactory(() => new Tagged())
+            .setTableFactory((alias) => EN_PHONE.as(alias))
+            .addStr('label', (t) => sql<string>`nullif(${t.LABEL}, '')`)
+            .build()
+        const plain = await LABELS.distinctValues('label', noWhere, { executor, limit: 10 })
+        const raw = await select(count().as('n')).from(EN_PHONE).where(EN_PHONE.LABEL.eq('')).fetch(executor)
+        expect(Number(raw[0]?.['n'])).toBe(1)
+        expect(plain.values[0]?.value).toBe(null)
+        expect(plain.values.some((v) => v.value === '')).toBe(false)
+        const blank = await select(count().as('n'))
+            .from(EN_PHONE)
+            .where(sql`nullif(${EN_PHONE.LABEL}, '') IS NULL`)
+            .fetch(executor)
+        expect(plain.values[0]?.count).toBe(Number(blank[0]?.['n']))
     })
 })

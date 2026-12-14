@@ -1611,62 +1611,83 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
     ): Promise<DistinctValues> {
         this.#builder.runLazyInit()
         const checked = DistinctValuesRule.check(options)
-        const scalar = this.#me.scalar(name)
         const what = `${this.#me.tableName()}.${name}`
+        const scalar = this.#me.scalar(name)
         if (scalar === undefined) {
             throw new InvalidRequestException(`distinct values: ${what} is not a scalar field of the mapping`)
         }
         if (scalar.kind.type === 'JSON' || scalar.kind.type === 'BINARY' || scalar.kind.type === 'DATETIME') {
             throw new InvalidRequestException(`distinct values of ${what}, a field of kind ${scalar.kind.type}`)
         }
+        const labelName = options.label
+        const label = labelName === undefined ? undefined : this.#me.scalar(labelName)
+        if (
+            labelName !== undefined &&
+            (label === undefined || label.kind !== JsonValueKinds.str || labelName === name)
+        ) {
+            throw new InvalidRequestException(
+                `distinct values of ${what} labelled by ${labelName}, which is not another text field of the mapping`
+            )
+        }
         if (checked.text === '') return { values: [], more: false }
-        if (checked.text !== undefined && scalar.kind !== JsonValueKinds.str) {
+        // a text is looked for in the label, when there is one
+        if (checked.text !== undefined && label === undefined && scalar.kind !== JsonValueKinds.str) {
             throw new InvalidRequestException(`distinct values of ${what} by a text need a text field`)
         }
         const size = DistinctValuesRule.candidates(checked.limit)
+        type Extra = (value: Field<unknown>, label: Field<unknown> | undefined) => readonly Condition[]
         const where =
-            (extra: (column: Field<unknown>) => readonly Condition[]): WhereClause<T> =>
+            (extra: Extra): WhereClause<T> =>
             (table, query, ctx) => {
                 whereClause(table, query, ctx)
-                for (const c of extra(scalar.column(table, ctx))) query.where(c)
+                for (const c of extra(scalar.column(table, ctx), label?.column(table, ctx))) query.where(c)
             }
-        const read = async (extra: (column: Field<unknown>) => readonly Condition[]) => {
+        const read = async (extra: Extra) => {
             const rows = await this.aggregate(
                 {
-                    groupBy: { v: name },
+                    groupBy: (labelName === undefined ? { v: name } : { l: labelName, v: name }) as Record<
+                        string,
+                        GroupKey<T>
+                    >,
                     measures: { n: Measure.count<T>() },
-                    where: where((column) => [column.isNotNull(), ...extra(column)]),
-                    orderBy: [{ by: 'v' }],
+                    where: where((value, l) => [value.isNotNull(), ...extra(value, l)]),
+                    orderBy: labelName === undefined ? [{ by: 'v' }] : [{ by: 'l' }, { by: 'v' }],
                     limit: size + 1
                 },
                 options
             )
-            const values = rows
-                .slice(0, size)
-                .map((r): DistinctValue => ({ value: r['v'] as DistinctValue['value'], count: Number(r['n']) }))
+            const values = rows.slice(0, size).map((r): DistinctValue => ({
+                value: r['v'] as DistinctValue['value'],
+                count: Number(r['n']),
+                ...(labelName === undefined ? {} : { label: (r['l'] as string | null | undefined) ?? null })
+            }))
             return { values, more: rows.length > size }
         }
+        const labelled = labelName !== undefined
         if (checked.text === undefined) {
             const all = await read(() => [])
             if (checked.blank) {
                 const [blank] = await this.aggregate(
-                    { measures: { n: Measure.count<T>() }, where: where((column) => [column.isNull()]) },
+                    { measures: { n: Measure.count<T>() }, where: where((value) => [value.isNull()]) },
                     options
                 )
                 const count = Number(blank?.['n'] ?? 0)
-                if (count > 0) all.values.unshift({ value: null, count })
+                if (count > 0) all.values.unshift({ value: null, count, ...(labelled ? { label: null } : {}) })
             }
-            return DistinctValuesRule.answer(all.values, checked, all.more)
+            return DistinctValuesRule.answer(all.values, checked, all.more, labelled)
         }
         // the values that start with the text first; those that have it elsewhere, if the first do not fill the list
         const pattern = checked.text.replace(/[\\%_]/g, (ch) => `\\${ch}`)
         const folded = (column: Field<unknown>) =>
             fieldOf<string>({ render: (ctx) => `wdc_fold(${column.render(ctx)})` })
-        const starts = (column: Field<unknown>) => folded(column).like(`${pattern}%`)
-        const first = await read((column) => [starts(column)])
-        if (first.values.length > checked.limit) return DistinctValuesRule.answer(first.values, checked, true)
-        const rest = await read((column) => [folded(column).like(`%${pattern}%`), not(starts(column))])
-        return DistinctValuesRule.answer([...first.values, ...rest.values], checked, first.more || rest.more)
+        const searched = (value: Field<unknown>, l: Field<unknown> | undefined) => folded(l ?? value)
+        const starts = (value: Field<unknown>, l: Field<unknown> | undefined) => searched(value, l).like(`${pattern}%`)
+        const first = await read((value, l) => [starts(value, l)])
+        if (first.values.length > checked.limit) {
+            return DistinctValuesRule.answer(first.values, checked, true, labelled)
+        }
+        const rest = await read((value, l) => [searched(value, l).like(`%${pattern}%`), not(starts(value, l))])
+        return DistinctValuesRule.answer([...first.values, ...rest.values], checked, first.more || rest.more, labelled)
     }
 
     async aggregate<G extends string = never, M extends string = never>(

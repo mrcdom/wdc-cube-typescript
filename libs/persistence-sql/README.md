@@ -388,6 +388,17 @@ limit, then ordered by the domain's rule and cut. A field with more values than 
 which ones come is then the collation's; the blank is counted apart. A text is refused on a field that is not text,
 and a JSON, binary or date-time field is refused.
 
+With `label`, another text field of the mapping labels each value: the rows are grouped by both
+(`GROUP BY label, value`), in the order of the labels, and a `text` is looked for in the label, so the value may be a
+number or a code. A value with two labels comes once for each, and one without a label comes after the others.
+
+An empty text is a value in SQL, not a blank. For a column where `''` means "no value", map the field as
+`nullif(column, '')`: the blank then counts it, and the projection reads it as absent.
+
+```ts
+.addStr('label', (t) => sql<string>`nullif(${t.LABEL}, '')`)
+```
+
 ## Writing owned lists
 
 `insertInto(t).values(items, (row, item, i) => row.set(…))` inserts many rows in one statement (a column a row leaves
@@ -536,6 +547,8 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: `distinctValues` with a `label` (`GROUP BY label, value`, a text looked for in the label).
 
 Changed: a decimal comes in the row's JSON as its exact text, a JSON string (`(t.price)::text`), and every row is read
 by the native `JSON.parse`: 20% less time to read a large projection with decimals on PostgreSQL 19, 13% on PGlite.

@@ -29,6 +29,9 @@ pnpm add wdc-persistence-node pg              # on a Node server
 pnpm add wdc-persistence-pglite @electric-sql/pglite   # or: in the browser
 ```
 
+`wdc-persistence-domain` is a peer of the others: the application installs it once, and every library uses that
+copy, so an exception thrown by SQL is the class the application catches.
+
 ## 2. The beans (model)
 
 A bean is a plain interface whose properties are all optional, because the same type is a result, a projection and
@@ -550,7 +553,7 @@ code is the same; only the executor changes.
 
 ```bash
 pnpm add wdc-persistence-elastic @elastic/elasticsearch   # on a Node server
-pnpm add wdc-persistence-elastic wdc-persistence-orama @orama/orama   # or: in the browser
+pnpm add wdc-persistence-elastic wdc-persistence-orama   # or: in the browser
 ```
 
 ### The document and its contract (model)

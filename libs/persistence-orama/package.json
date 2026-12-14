@@ -49,12 +49,16 @@
     "node": ">=20.19.0"
   },
   "dependencies": {
-    "@orama/orama": "^3.1.18",
-    "wdc-persistence-domain": "workspace:^",
-    "wdc-persistence-elastic": "workspace:^"
+    "@orama/orama": "^3.1.18"
   },
   "devDependencies": {
     "vitest": "^5.1.2",
-    "wdc-persistence-conformance": "workspace:^"
+    "wdc-persistence-conformance": "workspace:^",
+    "wdc-persistence-domain": "workspace:^",
+    "wdc-persistence-elastic": "workspace:^"
+  },
+  "peerDependencies": {
+    "wdc-persistence-domain": "workspace:^",
+    "wdc-persistence-elastic": "workspace:^"
   }
 }

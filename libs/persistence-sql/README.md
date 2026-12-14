@@ -521,6 +521,9 @@ server, whatever its locale. With the default collation of a server, ordering an
 
 ### Unreleased
 
+Breaking: `wdc-persistence-domain` is a peer dependency, not a dependency: the application installs it, and every
+library uses that one copy (an exception the library throws is the class the application catches).
+
 Added: `JsonQuery.stream`, an export over the keyset cursor in steps up to `RowCap.MAX_BATCH` (10 000), and the
 `SqlStreamOptions` and `CursorOptions` types exported.
 

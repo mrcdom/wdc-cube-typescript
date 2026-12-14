@@ -1,4 +1,4 @@
-import { ConcurrentUpdateException, Criteria, ProjectionValues } from 'wdc-persistence-domain'
+import { ConcurrentUpdateException, Criteria, ProjectionList, ProjectionValues } from 'wdc-persistence-domain'
 import {
     PRODUCT_FACETS,
     PRODUCT_ORDERINGS,
@@ -10,6 +10,7 @@ import {
 
 import { LabRequestError, type Chapter, type ScenarioContext } from '../lab.js'
 import { indexProducts } from '../search/indexer.js'
+import { indexStock, type MoveCriteria, type StockIndex, type StockMove, type StockProduct } from '../search/stock.js'
 import { generateLabData } from '../seed.js'
 import { LIST, int, json, oneOf, text } from './params.js'
 
@@ -31,12 +32,28 @@ const ids = (rows: readonly { id?: number }[]) => rows.map((r) => r.id!)
 /** The product the writing scenarios change, and put back. */
 const SYNC_ID = 7
 const ORDERS = PRODUCT_ORDERINGS.filter((o) => o !== 'STOCK_LOW_FIRST')
+/** The categories of the goods: the products that have stock moves. */
+const STOCK_CATEGORIES = ['Office', 'Kitchen', 'Garden', 'Paper', 'Pens', 'Cookware', 'Tools']
 
 /** A scenario that needs Elasticsearch: Orama refuses what it asks, so the page does not offer it there. */
 function needsElasticsearch(ctx: ScenarioContext): void {
     if (ctx.repos.search.engine !== 'Elasticsearch') {
         throw new LabRequestError('this scenario needs Elasticsearch: start the lab in the Docker mode')
     }
+}
+
+/** The stock indexes written already: the moves are not changed by any scenario, so once per database is enough. */
+const STOCK_WRITTEN = new WeakSet<StockIndex>()
+
+/** The stock index, written from SQL the first time a scenario asks for it. */
+async function stockIndex(ctx: ScenarioContext): Promise<StockIndex> {
+    const stock = ctx.db.stock
+    if (!STOCK_WRITTEN.has(stock)) {
+        const written = await indexStock(ctx.db.executor, stock)
+        ctx.narrate(`wrote the stock index: ${written} documents, products and their moves`)
+        STOCK_WRITTEN.add(stock)
+    }
+    return stock
 }
 
 /** Writes the documents of these products again, from SQL: what a scenario that changed them leaves behind. */
@@ -218,5 +235,63 @@ export const search: Chapter = {
             return ctx.repos.search.releasesByMonth(new ProductCriteria())
         }
         // #endregion demo-search-months
+    },
+    children: {
+        source: ['demo-search-children', 'stock-mapping', 'stock-documents'],
+        // #region demo-search-children
+        async run(ctx, params) {
+            // The products that received a delivery of at least N units (has_child), each with its three largest
+            // deliveries (inner_hits) — the children's criteria, order and limit, in the same search.
+            needsElasticsearch(ctx)
+            const { PRODUCTS } = await stockIndex(ctx)
+            const atLeast = int(params, 'atLeast', 38, 1, 40)
+            const moves = PRODUCTS.children('moves')
+            const largest: MoveCriteria = { atLeast, largestFirst: true }
+            const prj: StockProduct = {
+                id: PV.i64,
+                sku: PV.str,
+                name: PV.str,
+                moves: new ProjectionList<StockMove>(
+                    { id: PV.str, quantity: PV.i32, movedOn: PV.str },
+                    largest
+                ).withLimit(3)
+            }
+            const where = moves.where({ range: { [moves.field('quantity').exact]: { gte: atLeast } } })
+            const { items, totalItems } = await PRODUCTS.fetchAndCount(prj, where, {
+                orderBy: [PRODUCTS.field('id').asc()],
+                limit: 10
+            })
+            // at least two such deliveries: the same relation, counted
+            const twice = await PRODUCTS.fetchCount(
+                moves.where({ range: { [moves.field('quantity').exact]: { gte: atLeast } } }, { min: 2 })
+            )
+            return { atLeast, total: totalItems, atLeastTwice: twice, rows: items }
+        }
+        // #endregion demo-search-children
+    },
+    parent: {
+        source: ['demo-search-parent', 'stock-mapping'],
+        // #region demo-search-parent
+        async run(ctx, params) {
+            // The moves of the products of a category (has_parent), each with its product (inner_hits), in one
+            // search: the parent is read, not looked up again.
+            needsElasticsearch(ctx)
+            const { MOVES } = await stockIndex(ctx)
+            const category = oneOf(params, 'category', STOCK_CATEGORIES, 'Kitchen')
+            const product = MOVES.parent('product')
+            const prj: StockMove = {
+                id: PV.str,
+                quantity: PV.i32,
+                movedOn: PV.str,
+                product: { id: PV.i64, sku: PV.str, name: PV.str }
+            }
+            const { items, totalItems } = await MOVES.fetchAndCount(
+                prj,
+                product.where({ term: { [product.field('category').exact]: category } }),
+                { orderBy: [MOVES.field('movedOn').desc(), MOVES.field('id').asc()], limit: 10 }
+            )
+            return { category, total: totalItems, rows: items }
+        }
+        // #endregion demo-search-parent
     }
 }

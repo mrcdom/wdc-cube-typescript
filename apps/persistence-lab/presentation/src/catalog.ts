@@ -790,6 +790,41 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                         'answers it; Orama does not.'
                 ],
                 requires: 'Elasticsearch'
+            },
+            {
+                id: 'children',
+                title: 'Parents by their children',
+                lesson: [
+                    'Parents and children in one index: the products, and their stock moves as documents of their ' +
+                        'own, each in its product’s shard (`setJoin`, `addChildList`, `addParent`). A move is ' +
+                        'written alone, with its product’s id as `parent`; the product is not written again.',
+                    "`children('moves').where(...)` is `has_child`: the products that received a delivery of at " +
+                        'least N units; with `{ min: 2 }`, at least two of them. A `ProjectionList` with criteria ' +
+                        'and `withLimit(3)` brings each product’s three largest deliveries in the same search ' +
+                        '(`inner_hits`).',
+                    'The index is written from SQL the first time one of these scenarios runs. Orama has no join.'
+                ],
+                inputs: [{ kind: 'int', name: 'atLeast', label: 'Delivery of at least', initial: 38, min: 1, max: 40 }],
+                requires: 'Elasticsearch'
+            },
+            {
+                id: 'parent',
+                title: 'Children by their parent',
+                lesson: [
+                    "`parent('product').where(...)` is `has_parent`: the moves of the products of a category, the " +
+                        'latest first. The product projected in the move is read in the same search (`inner_hits`), ' +
+                        'not looked up again.'
+                ],
+                inputs: [
+                    {
+                        kind: 'select',
+                        name: 'category',
+                        label: 'Category',
+                        initial: 'Kitchen',
+                        options: ['Office', 'Kitchen', 'Garden', 'Paper', 'Pens', 'Cookware', 'Tools']
+                    }
+                ],
+                requires: 'Elasticsearch'
             }
         ]
     },

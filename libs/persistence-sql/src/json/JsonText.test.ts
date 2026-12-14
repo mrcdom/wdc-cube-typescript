@@ -19,6 +19,47 @@ describe('parseJsonText', () => {
     })
 })
 
+describe('parseJsonText answers as JSON.parse does', () => {
+    // numbers aside: both normalised to plain JSON
+    const plain = (v: unknown): unknown =>
+        v instanceof JsonNumber
+            ? v.toNumber()
+            : Array.isArray(v)
+              ? v.map(plain)
+              : v !== null && typeof v === 'object'
+                ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]))
+                : v
+
+    it('on the same texts', () => {
+        const texts = [
+            '{"__proto__":{"x":1},"y":2}',
+            '{"a":1,"a":2}',
+            '"a\\u0000b"',
+            '"tab\\tand \\"quote\\" — ç😀"',
+            ' [1 , -0, 0.10, 1e3, -1.5E-7] ',
+            '{"nested":[{"a":[]},{}]}'
+        ]
+        for (const text of texts) {
+            const ours = parseJsonText(text)
+            expect(plain(ours), text).toEqual(JSON.parse(text))
+            expect(Object.keys(ours ?? {}), text).toEqual(Object.keys(JSON.parse(text) ?? {}))
+        }
+    })
+
+    it('keeps a "__proto__" key as an own property, leaving the prototype alone', () => {
+        const value = parseJsonText('{"__proto__":{"x":1}}') as Record<string, unknown>
+        expect(Object.getPrototypeOf(value)).toBe(Object.prototype)
+        expect(Object.keys(value)).toEqual(['__proto__'])
+    })
+
+    it('refuses what JSON.parse refuses', () => {
+        for (const bad of ['01', '-01', '1.', '.5', '"\t"', '"a\nb"', 'NaN', '+1']) {
+            expect(() => JSON.parse(bad), bad).toThrow(SyntaxError)
+            expect(() => parseJsonText(bad), bad).toThrow(SyntaxError)
+        }
+    })
+})
+
 describe('Base64', () => {
     it('decodes and skips line breaks', () => {
         for (let n = 0; n < 10; n++) {

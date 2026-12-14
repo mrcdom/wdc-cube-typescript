@@ -46,7 +46,16 @@ export function plainJson(value: JsonText): unknown {
     return out
 }
 
-/** Parses JSON keeping each number as its text. */
+// a JSON number, as the grammar has it: no leading zero, digits on both sides of the point
+const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y
+// a run of string characters with nothing to decode: not a quote, a backslash or a control character
+// oxlint-disable-next-line eslint/no-control-regex -- JSON forbids raw control characters in a string
+const PLAIN = /[^"\\\u0000-\u001f]*/y
+
+/**
+ * Parses JSON keeping each number as its text. Otherwise it answers as `JSON.parse` does: the same grammar, the last
+ * of repeated keys, and a `"__proto__"` key kept as an own property.
+ */
 export function parseJsonText(text: string): JsonText {
     let i = 0
 
@@ -60,13 +69,14 @@ export function parseJsonText(text: string): JsonText {
         i++ // opening quote
         let out = ''
         for (;;) {
+            PLAIN.lastIndex = i
+            PLAIN.test(text)
+            out += text.slice(i, PLAIN.lastIndex)
+            i = PLAIN.lastIndex
             if (i >= text.length) fail('unterminated string')
             const ch = text[i++]
             if (ch === '"') return out
-            if (ch !== '\\') {
-                out += ch
-                continue
-            }
+            if (ch !== '\\') fail('control character in string')
             const esc = text[i++]
             switch (esc) {
                 case '"':
@@ -118,7 +128,16 @@ export function parseJsonText(text: string): JsonText {
                 const key = str()
                 ws()
                 if (text[i++] !== ':') fail("expected ':'")
-                obj[key] = value()
+                if (key === '__proto__') {
+                    Object.defineProperty(obj, key, {
+                        value: value(),
+                        writable: true,
+                        enumerable: true,
+                        configurable: true
+                    })
+                } else {
+                    obj[key] = value()
+                }
                 ws()
                 const sep = text[i++]
                 if (sep === '}') return obj
@@ -154,10 +173,11 @@ export function parseJsonText(text: string): JsonText {
             i += 4
             return null
         }
-        const m = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(i, i + 400))
-        if (m === null) return fail('unexpected token')
-        i += m[0].length
-        return new JsonNumber(m[0])
+        NUMBER.lastIndex = i
+        if (!NUMBER.test(text)) return fail('unexpected token')
+        const number = text.slice(i, NUMBER.lastIndex)
+        i = NUMBER.lastIndex
+        return new JsonNumber(number)
     }
 
     const result = value()

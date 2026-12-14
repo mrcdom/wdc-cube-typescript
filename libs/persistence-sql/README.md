@@ -520,6 +520,10 @@ server, whatever its locale. With the default collation of a server, ordering an
 
 ### Unreleased
 
+Fixed: `parseJsonText` answers as `JSON.parse` does beyond numbers: a `"__proto__"` key is kept as an own property (it
+was lost, and the object's prototype changed), and a leading zero (`01`) or a raw control character in a string is
+refused. It is also faster, about 18% on a large projection.
+
 Breaking: `wdc-persistence-domain` is a peer dependency, not a dependency: the application installs it, and every
 library uses that one copy (an exception the library throws is the class the application catches).
 

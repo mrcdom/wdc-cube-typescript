@@ -246,6 +246,36 @@ function byText(a: string, b: string): number {
  * type, or with another analyzer, normalizer, format or scale. What the index has and the mapping does not read is
  * no difference.
  */
+/** The partition counts an index mapping records (`_meta.wdc.partitions`), by the path of each partition field. */
+export function partitionsOfMeta(meta: unknown): { [path: string]: unknown } {
+    const wdc = isObj(meta) ? meta['wdc'] : undefined
+    const partitions = isObj(wdc) ? wdc['partitions'] : undefined
+    return isObj(partitions) ? partitions : {}
+}
+
+/**
+ * The partition fields whose count the live index does not record as declared, a line each: an index loaded with
+ * another count would make a distinct count wrong, with no error. The function of the partition (`of`) cannot be
+ * seen in the index: only its count is checked.
+ */
+export function partitionDifferences(
+    declared: { [path: string]: unknown },
+    live: { [path: string]: unknown },
+    out: string[] = []
+): string[] {
+    for (const [path, count] of Object.entries(declared)) {
+        const recorded = live[path]
+        if (recorded === undefined) {
+            out.push(
+                `${path}: the index does not record its partitions (_meta.wdc.partitions), ${String(count)} declared`
+            )
+        } else if (recorded !== count) {
+            out.push(`${path}: ${JSON.stringify(recorded)} partitions in the index, ${String(count)} declared`)
+        }
+    }
+    return out
+}
+
 export function mappingDifferences(declared: Obj, live: Obj | undefined, path = '', out: string[] = []): string[] {
     for (const [name, value] of Object.entries(declared)) {
         const d = value as Obj

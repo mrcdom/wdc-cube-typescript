@@ -390,6 +390,23 @@ describe.skipIf(!ES_URL)('aggregate — Elasticsearch only: nested, tiles, parti
         expect(JSON.stringify(sent[0]!.aggs)).toContain('"customer_part"')
     })
 
+    it('the index records its partition counts: verifyIndexMapping tells another count, or none', async () => {
+        expect(await ORDERS.verifyIndexMapping()).toEqual([])
+        const meta = async (partitions?: object) =>
+            client.indices.putMapping({ index, _meta: partitions === undefined ? {} : { wdc: { partitions } } })
+        try {
+            await meta({ customer_part: 4 })
+            expect(await ORDERS.verifyIndexMapping()).toEqual(['customer_part: 4 partitions in the index, 8 declared'])
+            await meta()
+            expect(await ORDERS.verifyIndexMapping()).toEqual([
+                'customer_part: the index does not record its partitions (_meta.wdc.partitions), 8 declared'
+            ])
+        } finally {
+            await meta({ customer_part: 8 })
+        }
+        expect(await ORDERS.verifyIndexMapping()).toEqual([])
+    })
+
     it('first and last over instants, ranges of dates, and a top-N per region', async () => {
         const regions = ['east', 'north', 'south', 'west', null]
         const ofRegion = (r: string | null) => orders.filter((o) => o.region === r)

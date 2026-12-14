@@ -36,6 +36,8 @@ export interface GeoPoint {
  * the field at `path`, the partition of its value — `of(value)`, from 0 to `count - 1` — and a value is always in the
  * same partition. The count then adds the distinct values of each partition, each small enough to count exactly.
  * The mapping writes the partition with the value; an index loaded by others must be written with the same `of`.
+ * The index records the count of each partition field in its mapping (`_meta.wdc.partitions`, by the path of the
+ * field): `createIndex` writes it, and `verifyIndexMapping` tells an index that records another count, or none.
  */
 export interface Partitions {
     readonly path: string

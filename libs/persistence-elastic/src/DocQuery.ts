@@ -59,6 +59,8 @@ import {
     documentOf,
     idOf,
     mappingDifferences,
+    partitionDifferences,
+    partitionsOfMeta,
     mergeDeep,
     partialOf,
     recordVersion,
@@ -1387,8 +1389,10 @@ class BuiltDocQuery<B> implements DocQuery<B> {
     async verifyIndexMapping(options?: DocQueryOptions): Promise<string[]> {
         const live = await this.#writer(options?.executor, 'getMapping').getMapping!(this.#spec.index)
         if (live === null) return [`the index ${this.#spec.index} does not exist`]
-        const declared = this.toIndexMapping().mappings['properties'] as { [key: string]: unknown }
-        return mappingDifferences(declared, live['properties'] as { [key: string]: unknown } | undefined)
+        const mappings = this.toIndexMapping().mappings
+        const declared = mappings['properties'] as { [key: string]: unknown }
+        const out = mappingDifferences(declared, live['properties'] as { [key: string]: unknown } | undefined)
+        return partitionDifferences(partitionsOfMeta(mappings['_meta']), partitionsOfMeta(live['_meta']), out)
     }
 
     versionOf(bean: B): EsVersion | undefined {
@@ -1408,21 +1412,24 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         if (d !== undefined && this.#spec.join === undefined) {
             at(properties, d.path)[leaf(d.path)] = { type: 'keyword' }
         }
-        addFields(properties, this.#spec.fields)
+        const partitions: PartitionCounts = {}
+        addFields(properties, this.#spec.fields, partitions)
         const children: string[] = []
         for (const relation of this.#spec.relations) {
             if (relation.type === 'nested') {
                 const inner: Properties = {}
                 addFields(
                     inner,
-                    resolveTarget(relation.target).QUERY.decls.map((decl) => makeField(decl))
+                    resolveTarget(relation.target).QUERY.decls.map((decl) => makeField(decl)),
+                    partitions,
+                    `${relation.path}.`
                 )
                 at(properties, relation.path)[leaf(relation.path)] = { type: 'nested', properties: inner }
             } else if (relation.type === 'children') {
                 const child = resolveTarget(relation.target).QUERY as BuiltDocQuery<unknown>
                 children.push(joinKindOf(child, relation.name))
                 const own: Properties = {}
-                addFields(own, child.#spec.fields)
+                addFields(own, child.#spec.fields, partitions)
                 merge(properties, own, this.#spec.index)
             }
         }
@@ -1435,7 +1442,8 @@ class BuiltDocQuery<B> implements DocQuery<B> {
             }
             at(properties, join.field)[leaf(join.field)] = { type: 'join', relations: { [join.kind]: children } }
         }
-        return { settings: { analysis: ANALYSIS }, mappings: { properties } }
+        const meta = Object.keys(partitions).length === 0 ? {} : { _meta: { wdc: { partitions } } }
+        return { settings: { analysis: ANALYSIS }, mappings: { ...meta, properties } }
     }
 }
 
@@ -1549,7 +1557,15 @@ function leaf(path: string): string {
     return path.split('.').at(-1)!
 }
 
-function addFields(properties: Properties, fields: readonly DocField[]): void {
+/** How many partitions each partition field of the index has (`_meta.wdc.partitions`), by its path. */
+type PartitionCounts = { [path: string]: number }
+
+function addFields(
+    properties: Properties,
+    fields: readonly DocField[],
+    partitions: PartitionCounts,
+    prefix = ''
+): void {
     const sub = (field: DocField, path: string | undefined) =>
         path !== undefined && path !== field.path && path.startsWith(field.path + '.')
             ? path.slice(field.path.length + 1)
@@ -1582,6 +1598,7 @@ function addFields(properties: Properties, fields: readonly DocField[]): void {
         at(properties, field.path)[leaf(field.path)] = own
         if (field.partitions !== undefined) {
             at(properties, field.partitions.path)[leaf(field.partitions.path)] = { type: 'integer' }
+            partitions[prefix + field.partitions.path] = field.partitions.count
         }
     }
 }

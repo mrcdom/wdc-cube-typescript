@@ -27,7 +27,8 @@ pnpm start:lab    # http://localhost:3005
 
 The scenarios are the same in both. A few answer differently, on purpose. `requiresNew` inside a transaction is
 refused on PGlite and commits on a second session on PostgreSQL. The aggregation by month and the two scenarios of
-parents and children need Elasticsearch, so in the browser their pages say so instead of running them.
+parents and children, and the dashboard's series and rankings, need Elasticsearch, so in the browser their pages say
+so instead of running them.
 
 The Docker mode starts the two servers of [`docker-compose.yml`](docker-compose.yml), waits until they are healthy,
 and serves the lab on them. It needs about 2 GB for the containers. On Colima, `colima start --memory 4` is enough,
@@ -156,6 +157,7 @@ The seed is generated with a fixed random seed, so every run starts from the sam
 | Writes | Insert, update of only the changed fields, `diffChildren`, many-to-many links, deletes, and typed errors (`DataGuard`). |
 | Transactions | Propagations, rollback, rollback-only, a failing participant, `requiresNew`, `afterCommit`. |
 | Search | The index written from the rows; one criteria on SQL and on the index; words, accents and case aside; a cursor with the total; a filter panel, each field without its own filter, and an autocomplete; an export over a point in time; the document written again after the commit; optimistic concurrency; groups by month; the products by their stock moves and the moves by their product, parents and children of a join (these three on Elasticsearch only). |
+| A dashboard | The stock moves as facts and the categories as a catalog in one index (a discriminator); a semi-join from the catalog to the facts; a panel with an OR of notes, values labelled by another field and the blank; a series by month and by named conditions with an exact distinct count by partitions; bands, a top-N per group and an approximate top-N (these two on Elasticsearch only); a cache keyed by `_id`. |
 | The typed SQL model | `select`/`join`/`groupBy`/`exists`/row values/lateral joins/`insert … returning`. |
 
 ## Adding a scenario

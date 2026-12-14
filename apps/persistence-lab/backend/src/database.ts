@@ -11,6 +11,7 @@ import { Recorder } from './recorder.js'
 import { indexProducts } from './search/indexer.js'
 import { DocProductSearchRepository, PRODUCT_INDEX, documentMapping, type ProductDocument } from './search/products.js'
 import { recordingExecutor } from './search/recording.js'
+import { ledgerMappings, type LedgerIndex } from './search/ledger.js'
 import { stockMappings, type StockIndex } from './search/stock.js'
 import {
     CATEGORY,
@@ -93,6 +94,8 @@ export interface LabDatabase {
     readonly documents: DocQuery<ProductDocument>
     /** The products and their stock moves, parents and children of a join (`search/stock.ts`): Elasticsearch only. */
     readonly stock: StockIndex
+    /** The dashboard's index (moves and categories, by a discriminator) and its cache (`search/ledger.ts`). */
+    readonly ledger: LedgerIndex
     /** Whether `requiresNew` can run beside an open transaction: PGlite has one session, a pool has many. */
     readonly sessions: 'one' | 'many'
     close(): Promise<void>
@@ -145,6 +148,7 @@ export async function createLabDatabase(parts: LabParts): Promise<LabDatabase> {
     const search = () => parts.search.executor
     const documents = documentMapping(search)
     const stock = stockMappings(search)
+    const ledger = ledgerMappings(search)
 
     async function reset(): Promise<void> {
         const data = generateLabData()
@@ -171,6 +175,7 @@ export async function createLabDatabase(parts: LabParts): Promise<LabDatabase> {
         executor,
         documents,
         stock,
+        ledger,
         sessions: parts.sessions,
         async info() {
             const tables: TableInfo[] = []

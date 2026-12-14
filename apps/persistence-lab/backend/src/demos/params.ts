@@ -30,6 +30,12 @@ export function ints(params: Params, name: string): number[] {
     return value.map(Number).filter((n) => Number.isInteger(n) && n > 0)
 }
 
+export function strings(params: Params, name: string): string[] {
+    const value = params[name]
+    if (!Array.isArray(value)) return []
+    return value.map((v) => String(v).trim()).filter((v) => v.length > 0)
+}
+
 export function json(params: Params, name: string): unknown {
     const value = params[name]
     if (value === undefined) throw new InvalidRequestException(`'${name}' is missing`)

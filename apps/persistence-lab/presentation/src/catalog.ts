@@ -829,6 +829,113 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         ]
     },
     {
+        id: 'dashboard',
+        title: 'A dashboard',
+        icon: 'chart',
+        summary: 'Facts and a catalog in one index, and what a panel of filters, series and rankings asks of them.',
+        libraries: ['domain', 'elastic', 'orama'],
+        intro: [
+            'The stock moves again, now as the facts of a dashboard: one document per move, with its product’s and ' +
+                'its category’s names copied in, and the categories as a catalog in the same index. The index is ' +
+                'written from SQL the first time one of these scenarios runs.',
+            'Filters, the catalog and the cache run on Orama too; the series and the rankings need Elasticsearch.'
+        ],
+        scenarios: [
+            {
+                id: 'kinds',
+                title: 'Two kinds in one index',
+                lesson: [
+                    "Two mappings over the same index, told apart by a discriminator (`setDiscriminator('type', " +
+                        "'move')`): every search of a kind starts with its term, and every write adds it. The " +
+                        'index is created from the moves’ mapping with the categories’ merged over it.',
+                    'The answer counts each kind and shows one document of each. The first move is of a product ' +
+                        'without a category, and without a note: the blanks of the panel.'
+                ]
+            },
+            {
+                id: 'semijoin',
+                title: 'A catalog, then the facts',
+                lesson: [
+                    "The categories are searched by words in either language; `values('id', …)` reads the ids they " +
+                        'found (with a `max`, never cut), and `inValues` turns them into a criterion of the moves. ' +
+                        'Two searches; a memo keeps the first for the rest of the request.'
+                ],
+                tryThis: 'Try “pa”: Paper and Panelas (Cookware) both start with it.',
+                inputs: [{ kind: 'text', name: 'words', label: 'Category words', initial: 'cozinha' }]
+            },
+            {
+                id: 'panel',
+                title: 'A panel with labels and blanks',
+                lesson: [
+                    'The notes are ORed — `(blank)` stands for none, `isBlank` — and ANDed with a category. Each ' +
+                        'field offers its values among the moves the other filter keeps.',
+                    'The category is offered by its id, labelled by its name (`label`): the values come in the order ' +
+                        'of the labels. The blank comes first, with its count: the moves of the products without a ' +
+                        'category.'
+                ],
+                inputs: [
+                    { kind: 'list', name: 'notes', label: 'Notes (comma separated)', initial: 'sale, (blank)' },
+                    {
+                        kind: 'select',
+                        name: 'category',
+                        label: 'Category',
+                        initial: 'Kitchen',
+                        options: [
+                            '(any)',
+                            '(blank)',
+                            'Office',
+                            'Kitchen',
+                            'Garden',
+                            'Paper',
+                            'Pens',
+                            'Cookware',
+                            'Tools'
+                        ]
+                    }
+                ]
+            },
+            {
+                id: 'months',
+                title: 'A series by month, in and out',
+                lesson: [
+                    'Groups by month and by named conditions (`Group.cases`): each move falls in the first case it ' +
+                        'meets. The units, and how many distinct products moved — exact, since the product’s field ' +
+                        'is declared with `partitions`: a `cardinality` per partition, each below its precision, ' +
+                        'summed, in the same reading as the groups.'
+                ],
+                inputs: [{ kind: 'int', name: 'months', label: 'Months', initial: 4, min: 1, max: 12 }],
+                requires: 'Elasticsearch'
+            },
+            {
+                id: 'rankings',
+                title: 'Bands and rankings',
+                lesson: [
+                    '`Group.ranges`: bands of the quantity, in the order declared — `from` in, `to` out. Then the ' +
+                        'products that sent out the most units in each category: a top-N per group (`per`), over ' +
+                        'every group read, so exact; and the products with the most moves, exact and with ' +
+                        '`approximate: true` — one `terms` aggregation, approximate across shards.'
+                ],
+                inputs: [{ kind: 'int', name: 'top', label: 'Top per category', initial: 3, min: 1, max: 10 }],
+                requires: 'Elasticsearch'
+            },
+            {
+                id: 'cache',
+                title: 'A cache by id',
+                lesson: [
+                    'A summary per product, in an index of its own, keyed by `_id` only (a field declared at the ' +
+                        'path `_id`). Read it; when it is missing or older than its validity, make it from SQL and ' +
+                        '`save` it. Then keep it, or invalidate it (`deleteById`).'
+                ],
+                tryThis: 'Run it twice: the second answer comes from the cache. Then invalidate it.',
+                inputs: [
+                    product('productId', 7),
+                    { kind: 'int', name: 'validForSeconds', label: 'Valid for (s)', initial: 60, min: 1, max: 3600 },
+                    { kind: 'select', name: 'then', label: 'Then', initial: 'keep', options: ['keep', 'invalidate'] }
+                ]
+            }
+        ]
+    },
+    {
         id: 'sql',
         title: 'The typed SQL model',
         icon: 'code',

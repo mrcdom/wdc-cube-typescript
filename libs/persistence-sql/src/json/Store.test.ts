@@ -3,8 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { InvalidRequestException, ProjectionList, ProjectionSet, ProjectionValues } from 'wdc-persistence-domain'
 
 import { Table } from '../sql/Table.js'
-import { inline, sql, type SortField } from '../sql/Field.js'
-import { select, type SqlExecutor, type SqlRow } from '../sql/Statement.js'
+import { type SqlExecutor, type SqlRow } from '../sql/Statement.js'
 import {
     EN_USER,
     EnPurchase,
@@ -26,8 +25,6 @@ import {
 } from '../test-fixtures/index.js'
 import type { JsonDialect } from './JsonDialect.js'
 import { JsonQueryBuilder } from './JsonQueryBuilder.js'
-import { JsonSqlUtils } from './JsonSqlUtils.js'
-import { parseJsonText } from './JsonText.js'
 import { PostgresJsonDialect } from './PostgresJsonDialect.js'
 
 const PV = ProjectionValues.INSTANCE
@@ -544,25 +541,5 @@ describe('JsonQueryBuilder', () => {
             [2, [2]]
         ])
         expect(withSet[0].purchases).toBeInstanceOf(Set)
-    })
-
-    it('builds JSON with the portable helpers', async () => {
-        const u = EN_USER.as('u')
-        const json = JsonSqlUtils.toJsonObjectField([
-            JsonSqlUtils.toJsonNum('id', u.ID),
-            JsonSqlUtils.toJsonStr('name', sql`${u.NAME} || '"\\'`),
-            JsonSqlUtils.toJsonBool('admin', sql`${u.ROLES} = 'ADMIN'`),
-            JsonSqlUtils.toJsonOdt('at', inline("timestamp '2024-01-15 12:30:00'")),
-            JsonSqlUtils.toJsonStr('none', inline('NULL::varchar'))
-        ])
-        const sort: SortField[] = [u.ID.asc()]
-        const rows = await select(json.as('j')).from(u).orderBy(sort).fetch(executor)
-        expect(parseJsonText(rows[0].j as string)).toEqual({
-            id: expect.anything(),
-            name: 'Alice A"\\',
-            admin: true,
-            at: '2024-01-15 12:30:00',
-            none: null
-        })
     })
 })

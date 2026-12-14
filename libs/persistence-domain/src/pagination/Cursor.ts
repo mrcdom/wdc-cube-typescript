@@ -24,7 +24,9 @@ export type CursorValue = string | number | boolean | null
 
 const VERSION = 1
 
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+// the platform's codec (browsers, Node 16+), declared here because the library's lib is ES only
+declare function btoa(data: string): string
+declare function atob(data: string): string
 
 /** JSON with every character past ASCII written as `\uXXXX`: one byte per character, whatever the values. */
 function asciiJson(value: unknown): string {
@@ -36,30 +38,13 @@ function asciiJson(value: unknown): string {
 
 /** Base64url of an ASCII text, without padding. */
 function toBase64Url(text: string): string {
-    let out = ''
-    for (let i = 0; i < text.length; i += 3) {
-        const n = (text.charCodeAt(i) << 16) | ((text.charCodeAt(i + 1) || 0) << 8) | (text.charCodeAt(i + 2) || 0)
-        const chars = Math.min(4, Math.ceil(((text.length - i) * 8) / 6))
-        for (let j = 0; j < chars; j++) out += ALPHABET[(n >> (18 - 6 * j)) & 63]
-    }
-    return out
+    return btoa(text).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 }
 
 /** The ASCII text of a base64url, or `null` if it is not one. */
 function fromBase64Url(text: string): string | null {
-    if (text.length % 4 === 1) return null
-    let out = ''
-    for (let i = 0; i < text.length; i += 4) {
-        let n = 0
-        const chars = Math.min(4, text.length - i)
-        for (let j = 0; j < 4; j++) {
-            const digit = j < chars ? ALPHABET.indexOf(text[i + j]!) : 0
-            if (digit < 0) return null
-            n = (n << 6) | digit
-        }
-        for (let j = 0; j < chars - 1; j++) out += String.fromCharCode((n >> (16 - 8 * j)) & 255)
-    }
-    return out
+    if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) return null
+    return atob(text.replaceAll('-', '+').replaceAll('_', '/'))
 }
 
 function isCursorValue(value: unknown): value is CursorValue {

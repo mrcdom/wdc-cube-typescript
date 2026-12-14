@@ -14,9 +14,7 @@ export {
     SqlTemplate,
     SqlList,
     quoteName,
-    quoteText,
     renderSql,
-    isSqlNode,
     type SqlNode,
     type RenderedSql
 } from './sql/Sql.js'
@@ -31,14 +29,9 @@ export {
     exists,
     condition,
     noCondition,
-    isNoCondition,
-    trueCondition,
-    falseCondition,
     val,
     inline,
-    inlineText,
     sql,
-    fieldOf,
     subquery,
     count,
     row,
@@ -55,8 +48,6 @@ export {
     Delete,
     select,
     selectOne,
-    selectCount,
-    fetchCount,
     nextval,
     insertInto,
     update,
@@ -69,7 +60,7 @@ export {
     type SqlRow
 } from './sql/Statement.js'
 export { DataGuard } from './sql/DataGuard.js'
-export { diffChildren, sameValue, type ChildListSpec, type ChildListDiff } from './sql/diffChildren.js'
+export { diffChildren, type ChildListSpec, type ChildListDiff } from './sql/diffChildren.js'
 
 // :: JSON projection
 export {
@@ -103,13 +94,7 @@ export {
     type RelationTarget,
     type RelationJoin
 } from './json/JsonQueryBuilder.js'
-export {
-    JsonValueKinds,
-    enumKind,
-    type JsonValueKind,
-    type JsonValueKindName,
-    type JsonValueOf
-} from './json/JsonValueKind.js'
+export { JsonValueKinds, type JsonValueKind, type JsonValueKindName, type JsonValueOf } from './json/JsonValueKind.js'
 export {
     Measure,
     type AggregateFunction,
@@ -123,15 +108,4 @@ export {
     type MeasureOptions
 } from './json/JsonAggregate.js'
 export { CriterionTranslator, type Converter } from './json/CriterionTranslator.js'
-export { JsonSqlUtils, type JsonPair } from './json/JsonSqlUtils.js'
-export {
-    JsonNumber,
-    jsonNumber,
-    plainJson,
-    parseJsonText,
-    parseTimestamp,
-    toUtcLdt,
-    toBase64,
-    fromBase64,
-    type JsonText
-} from './json/JsonText.js'
+export { JsonNumber, parseJsonText, toUtcLdt, type JsonText } from './json/JsonText.js'

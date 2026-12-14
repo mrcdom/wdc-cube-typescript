@@ -168,43 +168,15 @@ export function parseJsonText(text: string): JsonText {
 
 // :: Base64 (binary fields)
 
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-const LOOKUP = new Map(ALPHABET.split('').map((c, i) => [c, i]))
-
-/** Encodes bytes as Base64. */
-export function toBase64(bytes: Uint8Array): string {
-    let out = ''
-    for (let i = 0; i < bytes.length; i += 3) {
-        const b0 = bytes[i]
-        const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0
-        const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0
-        out += ALPHABET[b0 >> 2] + ALPHABET[((b0 & 3) << 4) | (b1 >> 4)]
-        out += i + 1 < bytes.length ? ALPHABET[((b1 & 15) << 2) | (b2 >> 6)] : '='
-        out += i + 2 < bytes.length ? ALPHABET[b2 & 63] : '='
-    }
-    return out
-}
+// the platform's codec (browsers, Node 16+), declared here because the library's lib is ES only
+declare function atob(data: string): string
 
 /**
- * Decodes Base64, skipping whitespace and line breaks — PostgreSQL's `encode(…, 'base64')` breaks lines every 76
- * characters (RFC 2045), as Java's MIME decoder tolerates.
+ * Decodes Base64 with the platform's `atob`, which skips whitespace and line breaks — PostgreSQL's
+ * `encode(…, 'base64')` breaks lines every 76 characters (RFC 2045).
  */
 export function fromBase64(text: string): Uint8Array {
-    const out: number[] = []
-    let buffer = 0
-    let bits = 0
-    for (const ch of text) {
-        if (ch === '=') break
-        const v = LOOKUP.get(ch)
-        if (v === undefined) continue // whitespace, line breaks
-        buffer = (buffer << 6) | v
-        bits += 6
-        if (bits >= 8) {
-            bits -= 8
-            out.push((buffer >> bits) & 0xff)
-        }
-    }
-    return Uint8Array.from(out)
+    return Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
 }
 
 // :: Timestamps

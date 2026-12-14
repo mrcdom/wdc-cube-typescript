@@ -23,7 +23,9 @@ options)` reads the rows a step at a time, for an export on the server: with `{ 
   `ResultTooLargeException` before the first one when more than `max` match; with `{ first }` only the first rows of
   the order, by choice (the first N of a download), with no count. A step asks for `batch` rows, up to
   `RowCap.MAX_BATCH` (10 000); a step of `fetchAfter`, which may reach a client, stays within `RowCap.MAX_ROWS`
-  (1000), so the default `stream`, which reads by `fetchAfter`, reads a larger batch in steps of 1000. Leaving the
+  (1000), so the default `stream`, which reads by `fetchAfter`, reads a larger batch in steps of 1000, unless the
+  backend gives it a larger step its own cursor takes (`ReadOnlyRepository.stream(repo, criteria, options,
+  largestStep)`, as `wdc-persistence-sql` does). Leaving the
   loop early ends the reading. The defaults carry an offset; a backend that can carries the values of the last
   row instead (`wdc-persistence-sql` does). `Cursor` writes and checks the cursors: a cursor of another order, or edited,
   is refused with `InvalidRequestException`.
@@ -176,6 +178,9 @@ limit says so (`more`), never cut in silence.
 Added: `Criteria.without(criteria, ...names)`, a view of a criteria without the named fields: the slice of a panel's
 field, whose values are those of the rows the other filters keep. The alternative groups (`anyOf`) are kept whole, as
 the server's restrictions they are. `Criteria` is now a value as well as a type.
+
+Added: `ReadOnlyRepository.stream` takes the largest step a backend's cursor reads (`largestStep`, `RowCap.MAX_ROWS`
+by default): a backend whose cursor runs on the server reads a `batch` up to `RowCap.MAX_BATCH` in one step.
 
 Added: `UnsupportedOperationException`, a feature of the contract a backend does not implement, with the feature and
 the backend.

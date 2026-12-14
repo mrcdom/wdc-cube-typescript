@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { InvalidRequestException, ResultTooLargeException } from '../exception/BusinessException.js'
-import { AbstractReadOnlyRepository, type StreamOptions } from '../repository/Repository.js'
+import { AbstractReadOnlyRepository, ReadOnlyRepository, type StreamOptions } from '../repository/Repository.js'
 import { RowCap } from '../repository/RowCap.js'
 import { Cursor } from './Cursor.js'
 
@@ -86,6 +86,29 @@ describe('the default fetchAfter and stream', () => {
         const repo = new Rows(5)
         expect(await all(repo.stream(null, { max: 5, batch: 2 }))).toEqual(['row0', 'row1', 'row2', 'row3', 'row4'])
         expect(repo.asked).toEqual(['count', 'fetch 0+2', 'fetch 2+2', 'fetch 4+2'])
+    })
+
+    it('stream: steps cut at the largest step the reading takes — MAX_ROWS by default, more when given', async () => {
+        const repo = new Rows(2500)
+        await all(repo.stream(null, { max: 2500, batch: 2000 }))
+        expect(repo.asked).toEqual(['count', 'fetch 0+1000', 'fetch 1000+1000', 'fetch 2000+501'])
+
+        const steps: number[] = []
+        const larger = {
+            count: async () => 2500,
+            fetchAfter: async (_: null, cursor: string | null, limit: number) => {
+                steps.push(limit)
+                const from = cursor === null ? 0 : Number(cursor)
+                const items = Array.from({ length: Math.max(0, Math.min(limit, 2500 - from)) }, (_, i) => from + i)
+                return { items, next: from + items.length < 2500 ? String(from + items.length) : null }
+            }
+        }
+        const read: number[] = []
+        for await (const n of ReadOnlyRepository.stream(larger, null, { max: 2500, batch: 2000 }, RowCap.MAX_BATCH)) {
+            read.push(n)
+        }
+        expect(read).toHaveLength(2500)
+        expect(steps).toEqual([2000, 501])
     })
 
     it('stream refuses before the first row when more than max match, and when rows grow past it', async () => {

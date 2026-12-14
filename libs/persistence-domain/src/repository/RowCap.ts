@@ -36,6 +36,12 @@ export const RowCap = {
     MAX_ROWS: 1000,
 
     /**
+     * The most rows one step of a reading on the server ({@link ReadOnlyRepository.stream}) asks for — an export, which
+     * never reaches a client a step at a time. A step of `fetchAfter`, which may, stays within {@link MAX_ROWS}.
+     */
+    MAX_BATCH: 10000,
+
+    /**
      * Checks the slice of a `fetch`, as the client of a remote repository does before sending it.
      *
      * @throws InvalidRequestException if the offset or the limit is negative (or not an integer), or the limit is above

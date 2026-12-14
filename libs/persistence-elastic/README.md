@@ -14,7 +14,7 @@ and gets the same answers.
   and which field each operation reads: `exact` for equality, lists, ranges and patterns; `words` for the word search;
   `sort` for the order.
 - **`DocQuery`**, built by it, runs the searches: `fetch`, `fetchOne`, `fetchAndCount`, `fetchCount`, `fetchById`, and
-  `fetchAfter` (the cursor, over `search_after`), with `fetchAfterAndCount` for a step and the total in one search. Its `toIndexMapping()` gives the index the fields declare.
+  `fetchAfter` (the cursor, over `search_after`), with `fetchAfterAndCount` for a step and the total in one search, and `stream` (an export, over a point in time). Its `toIndexMapping()` gives the index the fields declare.
 - **`EsCriterionTranslator`** translates the criteria into the Query DSL, with the meaning they have in SQL.
 - **`elasticExecutor`** runs the searches on the official client, `@elastic/elasticsearch`, and translates its errors.
   The executor is an interface of one method, so a test, a log or another engine can stand in for it.
@@ -144,8 +144,16 @@ A keyword orders by code point (`"Agua" < "beta" < "Água"`), as SQL's C collati
 - A slice that ends past the index's `max_result_window` (10 000 by default, `setMaxResultWindow`) is refused before it
   is sent, with `InvalidRequestException`: such a reading pages with the cursor.
 - `fetchAfter` sends `search_after` with the sort values of the last hit, and returns them as the next cursor, with a
-  signature of the index and the order. A cursor of another order or index, or edited, is refused. The repositories'
-  `stream` reads in steps of the cursor, after a count that refuses more than its `max`.
+  signature of the index and the order. A cursor of another order or index, or edited, is refused.
+- `stream(prj, where, { max | first, batch, orderBy, keepAlive })` is the reading of an export: `search_after` over a
+  point in time, so every step reads the index as it was when the reading began — a document written or deleted
+  meanwhile does not repeat or lose another. A step takes up to `RowCap.MAX_BATCH` (10 000) documents, and up to the
+  index's window. With `max`, the exact total comes with the first step, from the same point, and more than `max` is
+  refused before any document; with `first`, only the first documents of the order. The point is closed when the
+  reading ends — also when the caller leaves the loop early, or a step fails. A repository overrides the domain's
+  `stream` with it.
+- The point in time needs `openPointInTime` and `closePointInTime` of the executor; `elasticExecutor` has them when
+  the client does (the official one does). A search over a point names no index and is not cached by the shards.
 - `fetchAndCount` asks the exact total along (`track_total_hits: true`), in the same search; `fetchAfterAndCount` does
   the same for a step of the cursor — a table paged by cursor that shows its total sends one search a page.
 
@@ -260,6 +268,9 @@ docker stop wdc-es
 
 First version: document mappings, the criteria translated with the meaning of SQL, the word search, the order with the
 id as a tie-break, slices within the window, the cursor over `search_after`, and the errors translated.
+
+Export: `stream` over a point in time, with `max` or `first`, steps up to 10 000 documents; the executor opens and
+closes points in time.
 
 Relations: nested lists, the children and the parent of a parent-child join, references to another index, the
 semi-join (`values`, `inValues`), the window of inner hits, and the index mapping of a join.

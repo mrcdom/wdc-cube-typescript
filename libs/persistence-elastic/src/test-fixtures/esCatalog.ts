@@ -9,7 +9,7 @@
 // The catalog of the conformance suite (wdc-persistence-conformance) over Elasticsearch: the products are documents of
 // one index, read by a repository over a DocQuery — the way an application writes one.
 
-import { AbstractReadOnlyRepository, ProjectionValues, RowCap } from 'wdc-persistence-domain'
+import { AbstractReadOnlyRepository, ProjectionValues, RowCap, type StreamOptions } from 'wdc-persistence-domain'
 import { type Catalog, type Product, ProductCriteria, type ProductReader } from 'wdc-persistence-conformance'
 
 import { DocMappingBuilder, type DocQuery } from '../DocQuery.js'
@@ -105,6 +105,13 @@ export class EsProductRepository extends AbstractReadOnlyRepository<Product, Pro
             orderBy: ordering(this.docs, criteria),
             after: cursor,
             limit
+        })
+    }
+
+    override stream(criteria: ProductCriteria, options: StreamOptions) {
+        return this.docs.stream(criteria?.projection ?? this.newProjection(), conditions(this.docs, criteria), {
+            ...options,
+            orderBy: ordering(this.docs, criteria)
         })
     }
 

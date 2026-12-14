@@ -21,12 +21,36 @@ const OFFSET_CURSOR = 'offset'
 /** How many rows a step of `stream` asks for by default. */
 const STREAM_BATCH = 500
 
-/** How to read every row of a criteria: {@link ReadOnlyRepository.stream}. */
-export interface StreamOptions {
-    /** The most rows the reading may bring. More than these match: `ResultTooLargeException`, before any row. */
-    readonly max: number
-    /** How many rows each step asks for (1 to `RowCap.MAX_ROWS`); 500 by default. */
-    readonly batch?: number
+/**
+ * How to read the rows of a criteria: {@link ReadOnlyRepository.stream}. One of `max` (every row, refused past it) or
+ * `first` (the first rows of the order, by choice).
+ */
+export type StreamOptions =
+    | {
+          /** Every row: more than these match, `ResultTooLargeException` before any row. */
+          readonly max: number
+          readonly first?: undefined
+          /** How many rows each step asks for (1 to `RowCap.MAX_BATCH`); 500 by default. */
+          readonly batch?: number
+      }
+    | {
+          /**
+           * Only the first rows of the order, these many at most: the reading stops there — the caller asked for no
+           * more (an export of the first N), so nothing is cut in silence. No count is made.
+           */
+          readonly first: number
+          readonly max?: undefined
+          /** How many rows each step asks for (1 to `RowCap.MAX_BATCH`); 500 by default. */
+          readonly batch?: number
+      }
+
+/** The options of a `stream`, checked: {@link ReadOnlyRepository.checkStream}. */
+export interface CheckedStream {
+    readonly batch: number
+    /** `max` or `first`. */
+    readonly rows: number
+    /** `true` for `max`: more rows than `rows` are refused. `false` for `first`: the reading stops at `rows`. */
+    readonly refuse: boolean
 }
 
 /**
@@ -80,8 +104,13 @@ export interface ReadOnlyRepository<E, C, K> {
     fetchAfter(criteria: C, cursor: string | null, limit: number): Promise<Slice<E>>
 
     /**
-     * Every row of the criteria, in its order, a step of `fetchAfter` at a time — for an export. `max` is required:
-     * when more rows match, it throws `ResultTooLargeException` before the first row, instead of cutting the reading.
+     * The rows of the criteria, in its order, a step at a time — for an export, on the server. With `max`, every row:
+     * when more match, it throws `ResultTooLargeException` before the first row, instead of cutting the reading. With
+     * `first`, the first rows of the order only. A step asks for `batch` rows, up to {@link RowCap.MAX_BATCH}.
+     *
+     * The default reads by `fetchAfter`, whose step stays within {@link RowCap.MAX_ROWS}: a larger `batch` is read in
+     * steps of that size. A backend that reads larger steps (Elasticsearch, over a point in time) overrides it. Leaving
+     * the loop early (`break`) ends the reading and frees what it held.
      */
     stream(criteria: C, options: StreamOptions): AsyncIterable<E>
 
@@ -175,34 +204,62 @@ export const ReadOnlyRepository = {
         return { items, next }
     },
 
-    /** The default `stream`: `count` against `max`, then `fetchAfter` step by step (see the interface). */
+    /**
+     * The options of a `stream` checked, with the default `batch`: one of `max` and `first`, each a positive integer,
+     * and a batch of 1 to {@link RowCap.MAX_BATCH}.
+     *
+     * @throws InvalidRequestException otherwise
+     */
+    checkStream(options: StreamOptions): CheckedStream {
+        const batch = options.batch ?? STREAM_BATCH
+        if (!Number.isInteger(batch) || batch < 1 || batch > RowCap.MAX_BATCH) {
+            throw new InvalidRequestException(
+                `a step of a stream takes 1 to ${RowCap.MAX_BATCH} rows, not ${String(batch)}`
+            )
+        }
+        const { max, first } = options
+        if ((max === undefined) === (first === undefined)) {
+            throw new InvalidRequestException("a stream takes one of 'max' and 'first'")
+        }
+        const bound = max ?? first
+        if (!Number.isInteger(bound) || bound < 1) {
+            throw new InvalidRequestException(
+                `'${max === undefined ? 'first' : 'max'}' must be a positive integer, not ${String(bound)}`
+            )
+        }
+        return { batch, rows: bound, refuse: max !== undefined }
+    },
+
+    /**
+     * The default `stream`: with `max`, `count` against it first; then `fetchAfter` step by step, in steps of at most
+     * {@link RowCap.MAX_ROWS} (see the interface).
+     */
     async *stream<E, C>(
         repository: Pick<ReadOnlyRepository<E, C, unknown>, 'count' | 'fetchAfter'>,
         criteria: C,
         options: StreamOptions
     ): AsyncGenerator<E, void, undefined> {
-        const { max } = options
-        const batch = options.batch ?? STREAM_BATCH
-        if (!Number.isInteger(max) || max < 1) {
-            throw new InvalidRequestException(`'max' must be a positive integer, not ${String(max)}`)
+        const { batch, rows, refuse } = ReadOnlyRepository.checkStream(options)
+        const step = Math.min(batch, RowCap.MAX_ROWS)
+        if (refuse) {
+            const total = await repository.count(criteria)
+            if (total > rows) {
+                throw new ResultTooLargeException(`${total} rows match, more than the ${rows} the reading may bring`)
+            }
         }
-        checkStep(batch)
-        const total = await repository.count(criteria)
-        if (total > max) {
-            throw new ResultTooLargeException(`${total} rows match, more than the ${max} the reading may bring`)
-        }
+        // `max` reads one row past it, so that rows written since the count are still not cut in silence
+        const until = refuse ? rows + 1 : rows
         let cursor: string | null = null
         let read = 0
         do {
-            const slice: Slice<E> = await repository.fetchAfter(criteria, cursor, Math.min(batch, max - read + 1))
+            const slice: Slice<E> = await repository.fetchAfter(criteria, cursor, Math.min(step, until - read))
             for (const item of slice.items) {
-                // rows written since the count: still no cut in silence
-                if (++read > max) {
-                    throw new ResultTooLargeException(`more than the ${max} rows the reading may bring`)
+                if (++read > rows) {
+                    throw new ResultTooLargeException(`more than the ${rows} rows the reading may bring`)
                 }
                 yield item
             }
-            cursor = slice.next
+            cursor = read < until ? slice.next : null
         } while (cursor !== null)
     }
 } as const

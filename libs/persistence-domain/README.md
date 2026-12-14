@@ -15,12 +15,16 @@ The domain contracts of the WDC persistence framework, ported from the Java modu
   form of their field declarations (`addI64('id', column)`).
 - **Repositories**: `ReadOnlyRepository` and `Repository` (all async), their `Abstract*` base classes, `Page`,
   `Counted`, `RowCap` (the row cap and the slice rules) and `Repository.changed`. `fetchAndCount(criteria, offset,
-  limit)` answers a slice and the total that match (`{ items, totalItems }`); its default asks `count` and then
+limit)` answers a slice and the total that match (`{ items, totalItems }`); its default asks `count` and then
   `fetch`, a backend that can ask both at once overrides it, and `fetchPage` goes through it.
 - **Cursors and exports**: `fetchAfter(criteria, cursor, limit)` answers a `Slice` (`{ items, next }`): the rows after
   the cursor in the criteria's order, and the cursor of the next ones (`null` when none is left). `stream(criteria,
-  { max, batch })` reads every row a step at a time, for an export, and throws `ResultTooLargeException` before the
-  first row when more than `max` match. The defaults carry an offset; a backend that can carries the values of the last
+options)` reads the rows a step at a time, for an export on the server: with `{ max }` every row, throwing
+  `ResultTooLargeException` before the first one when more than `max` match; with `{ first }` only the first rows of
+  the order, by choice (the first N of a download), with no count. A step asks for `batch` rows, up to
+  `RowCap.MAX_BATCH` (10 000); a step of `fetchAfter`, which may reach a client, stays within `RowCap.MAX_ROWS`
+  (1000), so the default `stream`, which reads by `fetchAfter`, reads a larger batch in steps of 1000. Leaving the
+  loop early ends the reading. The defaults carry an offset; a backend that can carries the values of the last
   row instead (`wdc-persistence-sql` does). `Cursor` writes and checks the cursors: a cursor of another order, or edited,
   is refused with `InvalidRequestException`.
 - **Aggregates**: `AggregatingRepository.aggregate(criteria, spec)`, a capability a repository declares by implementing
@@ -126,6 +130,11 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 Added: `ReadOnlyRepository.fetchAfter` and `stream`, with `Slice`, `StreamOptions`, `Cursor` and
 `ResultTooLargeException`; `AbstractReadOnlyRepository` and the `ReadOnlyRepository` defaults implement them over
 `fetch` and `count`. An implementation of `ReadOnlyRepository` that is not a subclass delegates them to the defaults.
+
+Added: `StreamOptions` takes one of `max` (every row, refused past it) and `first` (the first rows of the order);
+`RowCap.MAX_BATCH` (10 000), the most rows a step of `stream` asks for; `ReadOnlyRepository.checkStream`, the check a
+backend's own `stream` shares. Breaking: `StreamOptions` is a union, and a `stream` without `max` or `first` is
+refused.
 
 Added: the aggregate contract — `AggregatingRepository`, `AggregateSpec`, `Measure`, `AggregateOrder`, `AggregateRow`,
 `AggregateValue` — moved here from `wdc-persistence-sql`, with `limit`.

@@ -12,9 +12,11 @@ import {
     hasCriteria,
     hasSlice,
     InvalidRequestException,
+    ReadOnlyRepository,
     ResultTooLargeException,
     RowCap,
     type Counted,
+    type StreamOptions,
     type CursorValue,
     type QueryAmbient,
     type Slice
@@ -66,6 +68,17 @@ export interface DocCursorOptions extends DocQueryOptions {
     /** The `next` of the previous step; none: from the first document. */
     readonly after?: string | null
 }
+
+/**
+ * The options of {@link DocQuery.stream}: one of `max` and `first`, the `batch` of each step (1 to `RowCap.MAX_BATCH`
+ * and to the index's window), the order, and how long the point in time lives between two steps.
+ */
+export type DocStreamOptions = DocQueryOptions &
+    StreamOptions & {
+        readonly orderBy?: readonly DocSort[]
+        /** How long the point in time is kept between two steps; `1m` by default. */
+        readonly keepAlive?: string
+    }
 
 /**
  * The values the semi-joins of one request already read: the same `values` asked twice in a request (the cards of a
@@ -152,6 +165,18 @@ export interface DocQuery<B> {
      * `EsCriterionTranslator.inValues(field, values)` (no value: no document). More than `max` is refused, never cut.
      */
     values(name: keyof B & string, where: EsQuery | null | undefined, options: DocValuesOptions): Promise<unknown[]>
+    /**
+     * The documents in the order, a step of `search_after` at a time over a point in time — for an export: every step
+     * reads the index as it was when the reading began, so no document repeats or is lost when the index changes
+     * meanwhile. With `max`, the total comes with the first step, from the same point, and more than `max` is refused
+     * before any document; with `first`, only the first documents. The point in time is closed when the reading ends,
+     * also when the caller leaves the loop early or a step fails.
+     */
+    stream(
+        prjBean: B | null | undefined,
+        where: EsQuery | null | undefined,
+        options: DocStreamOptions
+    ): AsyncGenerator<B, void, undefined>
     /** The index the fields declare, for a test, a demonstration, or an index the application creates. */
     toIndexMapping(): IndexDefinition
 }
@@ -843,6 +868,71 @@ class BuiltDocQuery<B> implements DocQuery<B> {
                 : null
         const items = await this.#beans(plan, page, options)
         return total ? { items, next, totalItems: totalOf(response.hits.total) } : { items, next }
+    }
+
+    async *stream(
+        prjBean: B | null | undefined,
+        where: EsQuery | null | undefined,
+        options: DocStreamOptions
+    ): AsyncGenerator<B, void, undefined> {
+        const { batch, rows, refuse } = ReadOnlyRepository.checkStream(options)
+        if (batch > this.#spec.window) {
+            throw new InvalidRequestException(
+                `a step of a stream takes up to the window of the index, ${this.#spec.window} documents, not ${batch}`
+            )
+        }
+        const executor = this.#executor(options)
+        const { openPointInTime, closePointInTime } = executor
+        if (openPointInTime === undefined || closePointInTime === undefined) {
+            throw new Error(`DocQuery ${this.#spec.index}: the executor opens no point in time, which a stream needs`)
+        }
+        const plan = this.#plan(prjBean)
+        const sort = this.#sort(options.orderBy)
+        const query = this.#query(where, plan)
+        const keepAlive = options.keepAlive ?? '1m'
+        let pit = await openPointInTime.call(executor, this.#spec.index, keepAlive)
+        try {
+            // `max` reads one past it, so that a document the point missed is still not cut in silence
+            const until = refuse ? rows + 1 : rows
+            let read = 0
+            let after: readonly unknown[] | undefined
+            while (read < until) {
+                const size = Math.min(batch, until - read)
+                const counts = refuse && after === undefined
+                const response = await executor.search({
+                    index: this.#spec.index,
+                    pit: { id: pit, keep_alive: keepAlive },
+                    query,
+                    size,
+                    sort,
+                    ...(after === undefined ? {} : { search_after: after }),
+                    ...(counts ? { track_total_hits: true } : {}),
+                    _source: plan.source
+                })
+                pit = response.pit_id ?? pit
+                if (counts) {
+                    const total = totalOf(response.hits.total)
+                    if (total > rows) {
+                        throw new ResultTooLargeException(
+                            `${total} documents match, more than the ${rows} the reading may bring`
+                        )
+                    }
+                }
+                const hits = response.hits.hits
+                for (const bean of await this.#beans(plan, hits, options)) {
+                    if (++read > rows) {
+                        throw new ResultTooLargeException(`more than the ${rows} documents the reading may bring`)
+                    }
+                    yield bean
+                }
+                const last = hits[hits.length - 1]
+                if (hits.length < size || last?.sort === undefined) break
+                after = last.sort
+            }
+        } finally {
+            // the reading's outcome is what the caller sees: a point that fails to close expires by its keep-alive
+            await closePointInTime.call(executor, pit).catch(() => undefined)
+        }
     }
 
     values(name: keyof B & string, where: EsQuery | null | undefined, options: DocValuesOptions): Promise<unknown[]> {

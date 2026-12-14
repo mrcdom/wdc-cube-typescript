@@ -208,6 +208,23 @@ export function catalogConformance(factory: CatalogFactory): ConformanceCheck[] 
         assert.equal(read, [])
     })
 
+    check('cursor: stream with first reads only the first rows of the order; leaving early ends it', async (s) => {
+        const byPrice = new ProductCriteria().withOrderBy('MOST_EXPENSIVE_FIRST')
+        const first: (string | undefined)[] = []
+        for await (const p of s.products.stream(byPrice, { first: 3, batch: 2 })) first.push(p.name)
+        assert.equal(first, ['Coffee', 'Cake', 'Cocoa'])
+        const early: (string | undefined)[] = []
+        for await (const p of s.products.stream(byPrice, { max: 5, batch: 2 })) {
+            early.push(p.name)
+            if (early.length === 3) break
+        }
+        assert.equal(early, ['Coffee', 'Cake', 'Cocoa'])
+        await assert.rejects(async () => {
+            for await (const p of s.products.stream(byPrice, { max: 5, batch: RowCap.MAX_BATCH + 1 }))
+                early.push(p.name)
+        }, InvalidRequestException)
+    })
+
     check('operator: EQ and NE (NE leaves out null columns)', async (s) => {
         assert.equal(await names(s, (c) => c.name().eq('Tea')), ['Tea'])
         assert.equal(await names(s, (c) => c.price().ne(10.5)), ['Cocoa', 'Juice', 'Tea'])

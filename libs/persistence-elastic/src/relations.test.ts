@@ -6,7 +6,8 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { Client } from '@elastic/elasticsearch'
+import type { Client } from '@elastic/elasticsearch'
+import { esTestClient } from './test-fixtures/esClient.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
     InvalidRequestException,
@@ -62,7 +63,7 @@ describe.skipIf(!ES_URL)('relations — Elasticsearch (WDC_ES_URL)', () => {
     let docs: Schools
 
     beforeAll(async () => {
-        client = new Client({ node: ES_URL })
+        client = esTestClient(ES_URL)
         executor = counting(elasticExecutor(client))
         docs = schoolDocs(index, subjects, executor, 4)
         await createSchools(client as unknown as IndexingClient, docs, seed)

@@ -386,8 +386,20 @@ await ARTICLES.deleteById('a1', { expected: old }) // refused if it changed sinc
 
 ## Versions
 
-The library is written for Elasticsearch 9.x and the client 9.x. The client is a peer dependency from 8.19: its
-`search` talks to a 9.x cluster, and every operation of the library was checked with both clients against 9.5.
+The library supports Elasticsearch 9.0 and later. The official client is a peer dependency from 8.19, so an
+application still on the 8.19 client can use it against a 9.x cluster; the 9.x client works too.
+
+The whole suite (the unit tests and every suite over a real cluster) passes on each of these, with both clients:
+
+| Elasticsearch | client 9.x | client 8.19 |
+| --- | --- | --- |
+| 9.0.8 | pass | pass |
+| 9.1.6 | pass | pass |
+| 9.2.0 | pass | pass |
+| 9.5.7 | pass | pass |
+
+9.0.8 is the oldest release the library declares, and 9.5.7 the newest at the time; 9.1 and 9.2 are versions that
+clusters run in production. Clusters on Elasticsearch 8.x are not tested, and so not supported.
 
 ## Tests
 
@@ -407,12 +419,21 @@ WDC_ES_URL=http://localhost:9200 pnpm --filter wdc-persistence-elastic test
 docker stop wdc-es
 ```
 
+`WDC_ES_CLIENT=8` runs the same suite with the 8.19 client instead of the 9.x one.
+
+To check every supported version, `pnpm --filter wdc-persistence-elastic test:versions` starts each one in Docker in
+turn, runs the suite with each client, stops it, and prints the table of the section above. It fails when any run
+fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9` the clients.
+
 ## Changelog
 
 ### Unreleased
 
 First version: document mappings, the criteria translated with the meaning of SQL, the word search, the order with the
 id as a tie-break, slices within the window, the cursor over `search_after`, and the errors translated.
+
+Versions: tested on Elasticsearch 9.0.8, 9.1.6, 9.2.0 and 9.5.7, with the 9.x client and the 8.19 one;
+`test:versions` runs the suite on each, and `WDC_ES_CLIENT=8` with the 8.19 client.
 
 Export: `stream` over a point in time, with `max` or `first`, steps up to 10 000 documents; the executor opens and
 closes points in time.

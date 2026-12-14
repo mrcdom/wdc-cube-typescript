@@ -6,7 +6,7 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-// The store's repositories of the conformance suite (`./conformance`) over SQL: the same schema and the same rules
+// The store's repositories of the conformance suite (`wdc-persistence-conformance`) over SQL: the same schema and the same rules
 // as `repositories.ts`, written against the suite's domain. Test-only: not compiled into `lib/`.
 
 import {
@@ -35,7 +35,7 @@ import {
     type User,
     UserCriteria,
     UserRepository
-} from './conformance/index.js'
+} from 'wdc-persistence-conformance'
 
 import { CriterionTranslator } from '../json/CriterionTranslator.js'
 import type { JsonChildQueryBuilder } from '../json/JsonChildQueryBuilder.js'

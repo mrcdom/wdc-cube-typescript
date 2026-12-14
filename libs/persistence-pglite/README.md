@@ -86,6 +86,6 @@ statement of the `executor` runs on it. Two consequences:
 `pnpm test` runs the service on a PGlite in memory: commit and rollback for real, dooming by a participant and by a
 failed statement, the propagations, `afterCommit`, the queue, and failures of `BEGIN`, `COMMIT` and `ROLLBACK`.
 
-The store conformance suite of `wdc-persistence-sql` also runs with this service
+The conformance suites of `wdc-persistence-conformance` also run with this service, in `wdc-persistence-sql`
 (`src/test-fixtures/conformance.test.ts`). Every check passes except the two that need `requiresNew` inside a
 transaction.

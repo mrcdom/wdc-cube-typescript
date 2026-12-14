@@ -1,0 +1,393 @@
+/**
+ * Copyright © 2017-2026 WeDoCode Consultoria e Soluções Avançadas LTDA.
+ * Licensed under the MIT License. See LICENSE in the project root.
+ *
+ * Author: Marcelo Domingos
+ * Source: https://github.com/mrcdom/wdc-cube-typescript
+ */
+
+import { describe, expect, it } from 'vitest'
+import {
+    ComparableCriterion,
+    InvalidRequestException,
+    OfflineException,
+    ResultTooLargeException,
+    RowCap,
+    TextCriterion,
+    TooManyRequestsException
+} from 'wdc-persistence-domain'
+
+import { DocMappingBuilder } from './DocQuery.js'
+import { EsCriterionTranslator as T } from './EsCriterionTranslator.js'
+import { EsErrors, elasticExecutor, type EsSearchRequest, type EsSearchResponse } from './EsExecutor.js'
+
+// The shape of what the library sends, over an executor that records the requests. The meaning of the criteria
+// against a real index is the catalog suite's (catalog.test.ts).
+
+interface News {
+    id?: string
+    title?: string
+    date?: string
+    views?: number
+    tags?: string[]
+}
+
+function recorder(hits: EsSearchResponse['hits']['hits'] = [], total = hits.length) {
+    const sent: EsSearchRequest[] = []
+    return {
+        sent,
+        executor: {
+            search(request: EsSearchRequest): Promise<EsSearchResponse> {
+                sent.push(request)
+                return Promise.resolve({ hits: { total: { value: total, relation: 'eq' }, hits } })
+            }
+        }
+    }
+}
+
+function newsDocs(executor = recorder().executor) {
+    // prettier-ignore
+    return new DocMappingBuilder<News>()
+        .setIndex('news')
+        .setDiscriminator('kind', 'news')
+        .setBeanFactory(() => ({}))
+        .setExecutor(() => executor)
+        .setId('id')
+        .addStr ('id')
+        .addStr ('title', 'title', { exact: 'title.keyword', words: 'title.words', sort: 'title.sort' })
+        .addDate('date',  'date',  { format: 'yyyy-MM-dd HH:mm:ss' })
+        .addI32 ('views', 'stats.views')
+        .addStrList('tags', 'tags', { blank: 'absentOrEmpty' })
+        .build()
+}
+
+const owner = {}
+/** A text criterion of a field, with the requests `apply` makes. */
+function text(apply: (c: TextCriterion<typeof owner>) => unknown) {
+    const c = new TextCriterion<typeof owner>(owner, 'f')
+    apply(c)
+    return c
+}
+function number(apply: (c: ComparableCriterion<typeof owner, number>) => unknown) {
+    const c = new ComparableCriterion<typeof owner, number>(owner, 'f')
+    apply(c)
+    return c
+}
+
+describe('DocQuery: the search of a fetch', () => {
+    it('filters by the discriminator and the where clause, ties by the id, asks only the projected paths', () => {
+        const docs = newsDocs()
+        const request = docs.searchRequest(
+            { title: 'x' },
+            { term: { 'title.keyword': 'A' } },
+            {
+                orderBy: [docs.field('date').desc()],
+                offset: 20,
+                limit: 10
+            }
+        )
+        expect(request).toEqual({
+            index: 'news',
+            query: { bool: { filter: [{ term: { kind: 'news' } }, { term: { 'title.keyword': 'A' } }] } },
+            from: 20,
+            size: 10,
+            sort: [{ date: { order: 'desc', missing: 253402300799999 } }, { id: { order: 'asc', missing: '_last' } }],
+            _source: ['id', 'title']
+        })
+    })
+
+    it('without a limit asks one past the cap, so passing it is refused, not cut', async () => {
+        const hits = Array.from({ length: RowCap.MAX_ROWS + 1 }, (_, i) => ({ _source: { id: String(i) } }))
+        const { sent, executor } = recorder(hits)
+        const docs = newsDocs(executor)
+        await expect(docs.fetch(null, null)).rejects.toBeInstanceOf(InvalidRequestException)
+        expect(sent[0]?.size).toBe(RowCap.MAX_ROWS + 1)
+    })
+
+    it('refuses a slice past the window before sending it', () => {
+        const docs = newsDocs()
+        expect(() => docs.searchRequest(null, null, { offset: 9995, limit: 10 })).toThrow(/fetchAfter/)
+        expect(() => docs.searchRequest(null, null, { offset: -1, limit: 10 })).toThrow(InvalidRequestException)
+    })
+
+    it('reads the beans from _source: dotted paths, inner objects, the kinds', async () => {
+        const { executor } = recorder([
+            { _source: { id: 'n1', title: 'Hello', 'stats.views': '12', tags: 'one' } },
+            { _source: { id: 'n2', date: '2024-01-10 12:00:00', stats: { views: 3.9 }, tags: ['a', 'b'] } }
+        ])
+        const beans = await newsDocs(executor).fetch(null, null, { limit: 10 })
+        expect(beans).toEqual([
+            { id: 'n1', title: 'Hello', views: 12, tags: ['one'] },
+            { id: 'n2', date: '2024-01-10 12:00:00', views: 3, tags: ['a', 'b'] }
+        ])
+    })
+
+    it('counts with size 0 and the exact total; fetchAndCount asks the total along', async () => {
+        const { sent, executor } = recorder([], 42)
+        const docs = newsDocs(executor)
+        expect(await docs.fetchCount(null)).toBe(42)
+        expect(sent[0]).toEqual({
+            index: 'news',
+            query: { bool: { filter: [{ term: { kind: 'news' } }] } },
+            size: 0,
+            track_total_hits: true
+        })
+        expect((await docs.fetchAndCount(null, null, { limit: 5 })).totalItems).toBe(42)
+        expect(sent[1]?.track_total_hits).toBe(true)
+    })
+})
+
+describe('DocQuery: the cursor', () => {
+    it('sends search_after with the values of the last hit, and refuses a cursor of another order', async () => {
+        const { sent, executor } = recorder([
+            { _source: { id: 'a' }, sort: ['2024-01-02 00:00:00', 'a'] },
+            { _source: { id: 'b' }, sort: ['2024-01-01 00:00:00', 'b'] }
+        ])
+        const docs = newsDocs(executor)
+        const byDate = [docs.field('date').desc()]
+        const first = await docs.fetchAfter(null, null, { orderBy: byDate, limit: 1 })
+        expect(first.items).toEqual([{ id: 'a' }])
+        expect(first.next).not.toBeNull()
+        expect(sent[0]?.size).toBe(2)
+        await docs.fetchAfter(null, null, { orderBy: byDate, limit: 1, after: first.next })
+        expect(sent[1]?.search_after).toEqual(['2024-01-02 00:00:00', 'a'])
+        await expect(
+            docs.fetchAfter(null, null, { orderBy: [docs.field('title').asc()], limit: 1, after: first.next })
+        ).rejects.toBeInstanceOf(InvalidRequestException)
+        await expect(docs.fetchAfter(null, null, { limit: 0 })).rejects.toBeInstanceOf(InvalidRequestException)
+    })
+
+    it('fetchAfterAndCount asks the total along, in the same search', async () => {
+        const { sent, executor } = recorder([{ _source: { id: 'a' }, sort: ['a'] }], 7)
+        const slice = await newsDocs(executor).fetchAfterAndCount(null, null, { limit: 5 })
+        expect(slice).toEqual({ items: [{ id: 'a' }], next: null, totalItems: 7 })
+        expect(sent).toHaveLength(1)
+        expect(sent[0]?.track_total_hits).toBe(true)
+    })
+
+    it('does not repeat the id when the order already reads it', () => {
+        const docs = newsDocs()
+        expect(docs.searchRequest(null, null, { orderBy: [docs.field('id').desc()], limit: 1 }).sort).toEqual([
+            { id: { order: 'desc', missing: '_first' } }
+        ])
+    })
+})
+
+describe('DocSort: where the missing values go', () => {
+    it('as PostgreSQL by default — last ascending, first descending — with values inside the kind', () => {
+        const docs = newsDocs()
+        expect(docs.field('views').asc().clause()).toEqual({ 'stats.views': { order: 'asc', missing: 2147483647 } })
+        expect(docs.field('views').desc().clause()).toEqual({ 'stats.views': { order: 'desc', missing: 2147483647 } })
+        expect(docs.field('views').asc().nullsFirst().clause()).toEqual({
+            'stats.views': { order: 'asc', missing: -2147483648 }
+        })
+        expect(docs.field('title').asc().clause()).toEqual({ 'title.sort': { order: 'asc', missing: '_last' } })
+        expect(docs.field('title').desc().clause()).toEqual({ 'title.sort': { order: 'desc', missing: '_first' } })
+    })
+})
+
+describe('EsCriterionTranslator', () => {
+    const docs = newsDocs()
+    const title = docs.field('title')
+    const tags = docs.field('tags')
+
+    it('EQ and IS NULL: a blank that counts the empty text', () => {
+        expect(
+            T.translate(
+                tags,
+                text((c) => c.isNull())
+            )
+        ).toEqual({
+            bool: {
+                should: [{ bool: { must_not: [{ exists: { field: 'tags' } }] } }, { term: { tags: '' } }],
+                minimum_should_match: 1
+            }
+        })
+        expect(
+            T.translate(
+                title,
+                text((c) => c.eq('A'))
+            )
+        ).toEqual({ term: { 'title.keyword': 'A' } })
+    })
+
+    it('NE leaves out the blank ones; IN with a null takes them; an empty IN matches none', () => {
+        expect(
+            T.translate(
+                title,
+                text((c) => c.ne('A'))
+            )
+        ).toEqual({
+            bool: { filter: [{ exists: { field: 'title.keyword' } }], must_not: [{ term: { 'title.keyword': 'A' } }] }
+        })
+        expect(
+            T.translate(
+                title,
+                text((c) => c.restore('IN', ['A', null]))
+            )
+        ).toEqual({
+            bool: {
+                should: [
+                    { term: { 'title.keyword': 'A' } },
+                    { bool: { must_not: [{ exists: { field: 'title.keyword' } }] } }
+                ],
+                minimum_should_match: 1
+            }
+        })
+        expect(
+            T.translate(
+                title,
+                text((c) => c.in([]))
+            )
+        ).toEqual({ match_none: {} })
+    })
+
+    it('ranges carry the date format; patterns become wildcards; words go to their subfield', () => {
+        const date = docs.field('date')
+        expect(
+            T.translate(
+                date,
+                text((c) => c.ge('2024-01-01 00:00:00'))
+            )
+        ).toEqual({
+            range: { date: { gte: '2024-01-01 00:00:00', format: 'yyyy-MM-dd HH:mm:ss' } }
+        })
+        expect(
+            T.translate(
+                title,
+                text((c) => c.ilike('a\\_b%'))
+            )
+        ).toEqual({
+            wildcard: { 'title.keyword': { value: 'a_b*', case_insensitive: true } }
+        })
+        expect(
+            T.translate(
+                title,
+                text((c) => c.like('*?'))
+            )
+        ).toEqual({
+            wildcard: { 'title.keyword': { value: '\\*\\?' } }
+        })
+        expect(
+            T.translate(
+                title,
+                text((c) => c.matchingWords('Farmácia São-Paulo'))
+            )
+        ).toEqual({
+            match: { 'title.words': { query: 'farmacia sao paulo', operator: 'and' } }
+        })
+    })
+
+    it('refuses what the field cannot answer', () => {
+        expect(() =>
+            T.translate(
+                tags,
+                text((c) => c.matchingWords('x'))
+            )
+        ).toThrow(InvalidRequestException)
+        expect(() =>
+            T.translate(
+                title,
+                text((c) => c.like('a\\'))
+            )
+        ).toThrow(InvalidRequestException)
+    })
+
+    it('joins: AND by default, OR when disjunctive; no condition is null', () => {
+        const views = docs.field('views')
+        expect(
+            T.translate(
+                views,
+                number((c) => {
+                    c.ge(1)
+                    c.le(9)
+                })
+            )
+        ).toEqual({
+            bool: { filter: [{ range: { 'stats.views': { gte: 1 } } }, { range: { 'stats.views': { lte: 9 } } }] }
+        })
+        expect(
+            T.translate(
+                views,
+                number((c) => {
+                    c.or().eq(1)
+                    c.eq(2)
+                })
+            )
+        ).toEqual({
+            bool: {
+                should: [{ term: { 'stats.views': 1 } }, { term: { 'stats.views': 2 } }],
+                minimum_should_match: 1
+            }
+        })
+        expect(
+            T.translate(
+                views,
+                number(() => null)
+            )
+        ).toBeNull()
+        expect(T.and([null, undefined])).toBeNull()
+        expect(T.or([{ term: { a: 1 } }, null])).toBeNull()
+    })
+})
+
+describe('toIndexMapping', () => {
+    it('declares the fields, their subfields and the analysis of the words and the sort', () => {
+        const { settings, mappings } = newsDocs().toIndexMapping()
+        expect(mappings).toEqual({
+            properties: {
+                kind: { type: 'keyword' },
+                id: { type: 'keyword' },
+                title: {
+                    type: 'text',
+                    fields: {
+                        keyword: { type: 'keyword' },
+                        words: { type: 'text', analyzer: 'wdc_words_index', search_analyzer: 'wdc_words_search' },
+                        sort: { type: 'keyword', normalizer: 'wdc_sort' }
+                    }
+                },
+                date: { type: 'date', format: 'yyyy-MM-dd HH:mm:ss' },
+                stats: { properties: { views: { type: 'integer' } } },
+                tags: { type: 'keyword' }
+            }
+        })
+        expect(Object.keys((settings as { analysis: object }).analysis)).toEqual([
+            'tokenizer',
+            'filter',
+            'analyzer',
+            'normalizer'
+        ])
+    })
+})
+
+describe('the executor over the client', () => {
+    it('resolves the index and sends the request cache', async () => {
+        const calls: unknown[] = []
+        const client = {
+            search(request: never) {
+                calls.push(request)
+                return Promise.resolve({ hits: { hits: [] } })
+            }
+        }
+        await elasticExecutor(client, { resolveIndex: (k) => `${k}-v3`, requestCache: true }).search({ index: 'news' })
+        expect(calls).toEqual([{ index: 'news-v3', request_cache: true }])
+    })
+
+    it("turns the client's errors into the domain's exceptions", () => {
+        const error = (statusCode: number, reason: string, headers = {}) => ({
+            name: 'ResponseError',
+            meta: { statusCode, headers, body: { error: { type: 'x', reason, root_cause: [{ reason }] } } }
+        })
+        expect(EsErrors.translate({ name: 'ConnectionError' })).toBeInstanceOf(OfflineException)
+        const busy = EsErrors.translate(error(429, 'rejected', { 'retry-after': '3' }))
+        expect(busy).toBeInstanceOf(TooManyRequestsException)
+        expect(EsErrors.translate(error(400, 'Result window is too large, from + size must be…'))).toBeInstanceOf(
+            ResultTooLargeException
+        )
+        const bad = EsErrors.translate(error(400, 'failed to parse date field'))
+        expect(bad).toBeInstanceOf(InvalidRequestException)
+        expect((bad as Error).message).toContain('failed to parse date field')
+        const other = error(500, 'boom')
+        expect(EsErrors.translate(other)).toBe(other)
+    })
+})

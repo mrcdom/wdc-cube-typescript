@@ -1,0 +1,29 @@
+{
+  "name": "wdc-persistence-conformance",
+  "version": "1.0.0-beta.0",
+  "private": true,
+  "description": "The conformance suites of the WDC persistence libraries: the store example (users, products, purchases) and the checks every backend's repositories must pass",
+  "author": "Marcelo Domingos <mrcdom@gmail.com>",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "scripts": {
+    "compile": "tsc -b",
+    "build": "tsc -b",
+    "typecheck": "tsc -b"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "dependencies": {
+    "wdc-persistence-domain": "workspace:^"
+  }
+}

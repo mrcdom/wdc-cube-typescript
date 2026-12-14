@@ -38,6 +38,11 @@ export interface EsSearchRequest {
     readonly request_cache?: boolean
     /** The aggregations (the values of a semi-join). */
     readonly aggs?: { readonly [name: string]: object }
+    /**
+     * A point in time to read from (a `stream`): the search then reads the index as it was when the point was opened,
+     * and is sent without the index (the point names it).
+     */
+    readonly pit?: { readonly id: string; readonly keep_alive: string }
 }
 
 /** One hit of a search response. */
@@ -63,6 +68,8 @@ export interface EsSearchResponse {
         readonly hits: readonly EsHit[]
     }
     readonly aggregations?: { readonly [name: string]: unknown }
+    /** The id of the point in time to send with the next search, when the search read from one. */
+    readonly pit_id?: string
 }
 
 /**
@@ -71,11 +78,20 @@ export interface EsSearchResponse {
  */
 export interface EsExecutor {
     search(request: EsSearchRequest): Promise<EsSearchResponse>
+    /** Opens a point in time over the index (the logical key, as in `search`), kept `keepAlive` between searches. */
+    openPointInTime?(index: string, keepAlive: string): Promise<string>
+    /** Closes a point in time `openPointInTime` opened. */
+    closePointInTime?(id: string): Promise<void>
 }
 
-/** What {@link elasticExecutor} needs of the official client: `search`, as `@elastic/elasticsearch` 8.x and 9.x have it. */
+/**
+ * What {@link elasticExecutor} needs of the official client: `search`, and for a `stream` the point in time, as
+ * `@elastic/elasticsearch` 8.x and 9.x have them.
+ */
 export interface EsSearchClient {
     search(request: never): Promise<unknown>
+    openPointInTime?(request: never): Promise<unknown>
+    closePointInTime?(request: never): Promise<unknown>
 }
 
 /** The options of {@link elasticExecutor}. */
@@ -93,19 +109,39 @@ export interface ElasticExecutorOptions {
 export function elasticExecutor(client: EsSearchClient, options: ElasticExecutorOptions = {}): EsExecutor {
     const resolve = options.resolveIndex ?? ((key: string) => key)
     const search = client.search.bind(client) as (request: object) => Promise<unknown>
-    return {
-        async search(request) {
-            const sent = {
-                ...request,
-                index: resolve(request.index),
-                ...(options.requestCache === undefined ? {} : { request_cache: options.requestCache })
-            }
-            try {
-                return (await search(sent)) as EsSearchResponse
-            } catch (error) {
-                throw EsErrors.translate(error)
-            }
+    const open = client.openPointInTime?.bind(client) as ((request: object) => Promise<{ id: string }>) | undefined
+    const close = client.closePointInTime?.bind(client) as ((request: object) => Promise<unknown>) | undefined
+    const translated = async <T>(call: () => Promise<T>): Promise<T> => {
+        try {
+            return await call()
+        } catch (error) {
+            throw EsErrors.translate(error)
         }
+    }
+    return {
+        search(request) {
+            // a search over a point in time names no index, and the shards do not cache it
+            const { index, pit, ...rest } = request
+            const sent =
+                pit === undefined
+                    ? {
+                          ...rest,
+                          index: resolve(index),
+                          ...(options.requestCache === undefined ? {} : { request_cache: options.requestCache })
+                      }
+                    : { ...rest, pit }
+            return translated(async () => (await search(sent)) as EsSearchResponse)
+        },
+        ...(open === undefined || close === undefined
+            ? {}
+            : {
+                  openPointInTime: (index: string, keepAlive: string) =>
+                      translated(async () => (await open({ index: resolve(index), keep_alive: keepAlive })).id),
+                  closePointInTime: (id: string) =>
+                      translated(async () => {
+                          await close({ id })
+                      })
+              })
     }
 }
 

@@ -28,6 +28,7 @@ export {
     type DocQueryOptions,
     type DocFetchOptions,
     type DocCursorOptions,
+    type DocStreamOptions,
     type DocValuesOptions,
     type DocValuesMemo,
     type StrOptions,

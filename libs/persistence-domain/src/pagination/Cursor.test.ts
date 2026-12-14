@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { InvalidRequestException, ResultTooLargeException } from '../exception/BusinessException.js'
-import { AbstractReadOnlyRepository } from '../repository/Repository.js'
+import { AbstractReadOnlyRepository, type StreamOptions } from '../repository/Repository.js'
+import { RowCap } from '../repository/RowCap.js'
 import { Cursor } from './Cursor.js'
 
 /** A repository of `size` rows, which records the slices it is asked for and can grow. */
@@ -110,12 +111,36 @@ describe('the default fetchAfter and stream', () => {
         expect(read).toEqual(['row0', 'row1', 'row2', 'row3', 'row4'])
     })
 
-    it('stream refuses a max that is not a positive integer, and a batch out of 1 to the cap', async () => {
+    it('stream refuses a max that is not a positive integer, and a batch out of 1 to the cap of a batch', async () => {
         const repo = new Rows(5)
-        for (const options of [{ max: 0 }, { max: 2.5 }, { max: 10, batch: 0 }, { max: 10, batch: 1001 }]) {
+        const refused: StreamOptions[] = [
+            { max: 0 },
+            { max: 2.5 },
+            { first: 0 },
+            { max: 10, batch: 0 },
+            { max: 10, batch: RowCap.MAX_BATCH + 1 },
+            { max: 10, first: 2 } as unknown as StreamOptions,
+            {} as StreamOptions
+        ]
+        for (const options of refused) {
             await expect(all(repo.stream(null, options)), JSON.stringify(options)).rejects.toThrow(
                 InvalidRequestException
             )
         }
+    })
+
+    it('stream with first reads only the first rows of the order, without a count', async () => {
+        const repo = new Rows(5)
+        expect(await all(repo.stream(null, { first: 3, batch: 2 }))).toEqual(['row0', 'row1', 'row2'])
+        expect(repo.asked).toEqual(['fetch 0+2', 'fetch 2+1'])
+        const fewer = new Rows(2)
+        expect(await all(fewer.stream(null, { first: 3 }))).toEqual(['row0', 'row1'])
+    })
+
+    it('the default stream reads a batch above the cap of a step in steps of the cap', async () => {
+        const repo = new Rows(2500)
+        const rows = await all(repo.stream(null, { max: 3000, batch: RowCap.MAX_BATCH }))
+        expect(rows).toHaveLength(2500)
+        expect(repo.asked).toEqual(['count', 'fetch 0+1000', 'fetch 1000+1000', 'fetch 2000+1000'])
     })
 })

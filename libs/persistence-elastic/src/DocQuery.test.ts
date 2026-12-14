@@ -20,7 +20,13 @@ import {
 
 import { DocMappingBuilder } from './DocQuery.js'
 import { EsCriterionTranslator as T } from './EsCriterionTranslator.js'
-import { EsErrors, elasticExecutor, type EsSearchRequest, type EsSearchResponse } from './EsExecutor.js'
+import {
+    EsErrors,
+    elasticExecutor,
+    type EsExecutor,
+    type EsSearchRequest,
+    type EsSearchResponse
+} from './EsExecutor.js'
 import { schoolDocs } from './test-fixtures/esSchools.js'
 
 // The shape of what the library sends, over an executor that records the requests. The meaning of the criteria
@@ -481,5 +487,127 @@ describe('relations: the shape of the request', () => {
         expect(rec.sent[0]).toMatchObject({ size: 0, aggs: { values: { terms: { field: 'code', size: 11 } } } })
         expect(() => SUBJECTS.values('code', null, { max: 0 })).toThrow(InvalidRequestException)
         expect(T.inValues(SUBJECTS.field('code'), [])).toEqual({ match_none: {} })
+    })
+})
+
+/** An index of `size` news over a point in time: it serves the steps in id order and records the points. */
+function pointInTime(size: number) {
+    const sent: EsSearchRequest[] = []
+    const opened: string[] = []
+    const closed: string[] = []
+    const docs = Array.from({ length: size }, (_, i) => ({ id: `n${String(i).padStart(3, '0')}` }))
+    let points = 0
+    const executor: EsExecutor = {
+        search(request) {
+            sent.push(request)
+            const after = request.search_after?.[0] as string | undefined
+            const rest = docs.filter((d) => after === undefined || d.id > after)
+            const hits = rest.slice(0, request.size).map((d) => ({ _source: d, sort: [d.id] }))
+            // the server may hand a new id for the point with each step
+            return Promise.resolve({
+                pit_id: `${request.pit!.id}+`,
+                hits: { total: { value: size, relation: 'eq' }, hits }
+            })
+        },
+        openPointInTime(index) {
+            const id = `pit-${index}-${++points}`
+            opened.push(id)
+            return Promise.resolve(id)
+        },
+        closePointInTime(id) {
+            closed.push(id)
+            return Promise.resolve()
+        }
+    }
+    return { sent, opened, closed, executor }
+}
+
+async function ids(items: AsyncIterable<News>): Promise<(string | undefined)[]> {
+    const out: (string | undefined)[] = []
+    for await (const item of items) out.push(item.id)
+    return out
+}
+
+describe('stream over a point in time', () => {
+    const PV = ProjectionValues.INSTANCE
+    const prj: News = { id: PV.str }
+
+    it('every step reads from the point, after the last hit; the total comes with the first; the point is closed', async () => {
+        const pit = pointInTime(5)
+        const docs = newsDocs(pit.executor)
+        expect(await ids(docs.stream(prj, null, { max: 5, batch: 2 }))).toEqual([
+            'n000',
+            'n001',
+            'n002',
+            'n003',
+            'n004'
+        ])
+        expect(pit.sent.map((r) => [r.size, r.search_after?.[0], r.track_total_hits, r.pit?.id])).toEqual([
+            [2, undefined, true, 'pit-news-1'],
+            [2, 'n001', undefined, 'pit-news-1+'],
+            [2, 'n003', undefined, 'pit-news-1++']
+        ])
+        expect(pit.sent[0]!.pit!.keep_alive).toBe('1m')
+        expect(pit.closed).toEqual(['pit-news-1+++'])
+    })
+
+    it('max: more documents than it refuse before any; first: only the first, with no total', async () => {
+        const pit = pointInTime(5)
+        const docs = newsDocs(pit.executor)
+        await expect(ids(docs.stream(prj, null, { max: 4 }))).rejects.toBeInstanceOf(ResultTooLargeException)
+        expect(pit.closed).toHaveLength(1)
+        pit.sent.length = 0
+        expect(await ids(docs.stream(prj, null, { first: 3, batch: 2 }))).toEqual(['n000', 'n001', 'n002'])
+        expect(pit.sent.map((r) => [r.size, r.track_total_hits])).toEqual([
+            [2, undefined],
+            [1, undefined]
+        ])
+        expect(pit.closed).toHaveLength(2)
+    })
+
+    it('a batch up to the cap of a batch, within the window; leaving the loop early closes the point', async () => {
+        const pit = pointInTime(20)
+        const docs = newsDocs(pit.executor)
+        const read: (string | undefined)[] = []
+        for await (const n of docs.stream(prj, null, { max: 20, batch: RowCap.MAX_BATCH })) {
+            read.push(n.id)
+            if (read.length === 2) break
+        }
+        expect(read).toEqual(['n000', 'n001'])
+        expect(pit.closed).toHaveLength(1)
+        expect(pit.sent[0]!.size).toBe(21)
+        await expect(ids(docs.stream(prj, null, { max: 5, batch: RowCap.MAX_BATCH + 1 }))).rejects.toBeInstanceOf(
+            InvalidRequestException
+        )
+        expect(await ids(docs.stream(prj, null, { max: 20 }))).toHaveLength(20)
+        const plain = newsDocs(recorder().executor)
+        await expect(ids(plain.stream(prj, null, { max: 5 }))).rejects.toThrow(/point in time/)
+    })
+
+    it('the executor over the client: a search over a point names no index and is not cached', async () => {
+        const calls: { [k: string]: unknown }[] = []
+        const client = {
+            search(request: never) {
+                calls.push({ search: request })
+                return Promise.resolve({ hits: { hits: [] } })
+            },
+            openPointInTime(request: never) {
+                calls.push({ open: request })
+                return Promise.resolve({ id: 'P' })
+            },
+            closePointInTime(request: never) {
+                calls.push({ close: request })
+                return Promise.resolve({})
+            }
+        }
+        const executor = elasticExecutor(client, { resolveIndex: (k) => `${k}-v2`, requestCache: true })
+        expect(await executor.openPointInTime!('news', '30s')).toBe('P')
+        await executor.search({ index: 'news', pit: { id: 'P', keep_alive: '30s' }, size: 1 })
+        await executor.closePointInTime!('P')
+        expect(calls).toEqual([
+            { open: { index: 'news-v2', keep_alive: '30s' } },
+            { search: { pit: { id: 'P', keep_alive: '30s' }, size: 1 } },
+            { close: { id: 'P' } }
+        ])
     })
 })

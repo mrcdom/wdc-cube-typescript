@@ -44,7 +44,9 @@ function counting(executor: EsExecutor): EsExecutor & { readonly sent: EsSearchR
         search(request) {
             sent.push(request)
             return executor.search(request)
-        }
+        },
+        openPointInTime: executor.openPointInTime?.bind(executor),
+        closePointInTime: executor.closePointInTime?.bind(executor)
     }
 }
 
@@ -285,5 +287,44 @@ describe.skipIf(!ES_URL)('relations — Elasticsearch (WDC_ES_URL)', () => {
                     .map((t) => ({ id: t.id }))
             )
         }
+    })
+
+    it('stream reads the parents with their children over a point in time: a school written meanwhile is not seen', async () => {
+        const { SCHOOLS } = docs
+        const prj: School = { id: PV.str, teachers: new ProjectionList({ id: PV.str }, {}).withLimit(4) }
+        const seen: School[] = []
+        executor.sent.length = 0
+        for await (const school of SCHOOLS.stream(prj, null, {
+            max: seed.schools.length,
+            batch: 7,
+            orderBy: [SCHOOLS.field('city').asc()]
+        })) {
+            if (seen.length === 0) {
+                // the point in time was opened before this document: no step of the reading sees it
+                await client.index({ index, id: 'late', document: { kind: 'school', id: 'late' }, refresh: true })
+            }
+            seen.push(school)
+        }
+        expect([...seen].sort(byId).map((s) => s.id)).toEqual(seed.schools.map((s) => s.id))
+        expect(executor.sent).toHaveLength(Math.ceil((seed.schools.length + 1) / 7))
+        expect(executor.sent.every((r) => r.pit !== undefined)).toBe(true)
+        for (const s of seen) {
+            expect(s.teachers).toEqual(
+                seed.teachers
+                    .filter((t) => t.school === s.id)
+                    .slice(0, 4)
+                    .map((t) => ({ id: t.id }))
+            )
+        }
+        expect(await SCHOOLS.fetchCount(null)).toBe(seed.schools.length + 1)
+        await client.delete({ index, id: 'late', refresh: true })
+        const first = []
+        for await (const s of SCHOOLS.stream({ id: PV.str }, null, { first: 3 })) first.push(s.id)
+        expect(first).toEqual(seed.schools.slice(0, 3).map((s) => s.id))
+        await expect(
+            (async () => {
+                for await (const s of SCHOOLS.stream({ id: PV.str }, null, { max: 5 })) seen.push(s)
+            })()
+        ).rejects.toBeInstanceOf(ResultTooLargeException)
     })
 })

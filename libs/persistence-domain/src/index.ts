@@ -61,7 +61,8 @@ export {
     Repository,
     AbstractReadOnlyRepository,
     AbstractRepository,
-    type StreamOptions
+    type StreamOptions,
+    type CheckedStream
 } from './repository/Repository.js'
 export {
     Measure,

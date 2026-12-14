@@ -1,6 +1,6 @@
 import { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ProjectionList, ProjectionValues } from 'wdc-persistence-domain'
+import { Group, ProjectionList, ProjectionValues } from 'wdc-persistence-domain'
 
 import { count, sql, type Field } from '../sql/Field.js'
 import { select, type SqlExecutor, type SqlRow } from '../sql/Statement.js'
@@ -370,6 +370,44 @@ describe('aggregates over a mapping', () => {
         await expect(CUSTOMERS.aggregate({ groupBy: { unit: 'unit' }, measures }, { executor })).rejects.toThrow(
             /not a scalar/
         )
+    })
+
+    it('a filtered measure counts only the rows of its group that meet its condition; FILTER (WHERE …)', async () => {
+        const rows = await CUSTOMERS.aggregate(
+            {
+                groupBy: { unitId: 'unitId' },
+                measures: {
+                    count: Measure.count(),
+                    rich: Measure.filtered(Measure.count(), (t) => t.BALANCE.gt('5')),
+                    richTotal: Measure.filtered(Measure.sum('balance', { kind: 'f64', scale: 1 }), (t) =>
+                        t.BALANCE.gt('5')
+                    ),
+                    none: Measure.filtered(Measure.sum('balance'), (t) => t.BALANCE.gt('1e12'))
+                }
+            },
+            { executor }
+        )
+        expect(rows).toEqual([
+            { unitId: 1, count: 2, rich: 1, richTotal: 10.1, none: null },
+            { unitId: 2, count: 1, rich: 1, richTotal: 1234567890.1, none: null },
+            { unitId: 99, count: 1, rich: 1, richTotal: 5.6, none: null },
+            { unitId: null, count: 1, rich: 0, richTotal: null, none: null }
+        ])
+    })
+
+    it('a time group keys by the first instant of its period; a zoned timestamp is refused', async () => {
+        const rows = await CUSTOMERS.aggregate(
+            { groupBy: { month: Group.month('since') }, measures: { count: Measure.count() } },
+            { executor }
+        )
+        expect(rows).toEqual([
+            { month: new Date('2024-01-01T00:00:00Z'), count: 2 },
+            { month: new Date('2024-02-01T00:00:00Z'), count: 2 },
+            { month: new Date('2024-03-01T00:00:00Z'), count: 1 }
+        ])
+        await expect(
+            CUSTOMERS.aggregate({ groupBy: { day: Group.day('name') }, measures: { n: Measure.count() } }, { executor })
+        ).rejects.toThrow(/neither/)
     })
 })
 

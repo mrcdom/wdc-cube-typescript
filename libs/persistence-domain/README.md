@@ -29,8 +29,11 @@ options)` reads the rows a step at a time, for an export on the server: with `{ 
   is refused with `InvalidRequestException`.
 - **Aggregates**: `AggregatingRepository.aggregate(criteria, spec)`, a capability a repository declares by implementing
   it, takes an `AggregateSpec` — group keys and `Measure`s (`count`, `countDistinct`, `sum`, `avg`, `min`, `max`) over
-  the bean's fields by name, an order and a `limit` (a top-N) — and answers one flat row per group. A backend answers
-  every spec alike, and may take more (`wdc-persistence-sql` also takes expressions of its tables).
+  the bean's fields by name, an order and a `limit` (a top-N) — and answers one flat row per group. A group key is a
+  field or a period of a date field (`Group.day`, `Group.month`, `Group.year`); `Measure.filtered(measure, criteria)`
+  computes a measure over the rows of the group that match criteria too, and `Aggregates.mapWhere` lets a backend turn
+  those criteria into its own condition. A backend answers every spec alike, and may take more
+  (`wdc-persistence-sql` also takes expressions of its tables).
 - **Transactions**: `TransactionService` (one method per propagation: `required`, `requiresNew`, `mandatory`,
   `supports`, `notSupported`, `never`, plus `afterCommit`), `TransactionContext` and `AfterCommitTasks`.
 - **Exceptions**: `BusinessException`, `InvalidRequestException`, `NotFoundException`,
@@ -138,6 +141,11 @@ refused.
 
 Added: the aggregate contract — `AggregatingRepository`, `AggregateSpec`, `Measure`, `AggregateOrder`, `AggregateRow`,
 `AggregateValue` — moved here from `wdc-persistence-sql`, with `limit`.
+
+Added: filtered measures (`Measure.filtered`, the `where` of a `Measure`), periods of a date field as group keys
+(`Group`, `TimeGroup`, `TimeUnit`, `GroupKey`) and `Aggregates.mapWhere`. Breaking: `Measure` and `AggregateSpec` take
+the type of a filtered measure's condition (`Measure<O, W>`, `AggregateSpec<G, M, W>`), and
+`AggregatingRepository<C>.aggregate` takes a spec whose filtered measures hold its criteria `C`.
 
 Added: `TextCriterion.matchingWords(text)` and the `WORDS` operator, with `Words` (`fold`, `split`, `matches`), the
 rule every backend follows: a word is a longest run of letters and digits once accents and case are folded, and each

@@ -51,3 +51,4 @@ export {
 
 // :: Criteria
 export { EsCriterionTranslator, type EsConverter } from './EsCriterionTranslator.js'
+export type { DocAggregateSpec, DocAggregateOptions } from './DocAggregate.js'

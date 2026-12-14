@@ -9,7 +9,9 @@
 import { describe, expect, it } from 'vitest'
 import {
     ComparableCriterion,
+    Group,
     InvalidRequestException,
+    Measure,
     OfflineException,
     ProjectionValues,
     ResultTooLargeException,
@@ -609,5 +611,99 @@ describe('stream over a point in time', () => {
             { search: { pit: { id: 'P', keep_alive: '30s' }, size: 1 } },
             { close: { id: 'P' } }
         ])
+    })
+})
+
+describe('aggregate: the requests', () => {
+    /** Serves a composite aggregation of `keys` in pages, and records the requests. */
+    function composite(keys: readonly { [name: string]: unknown }[]) {
+        const sent: EsSearchRequest[] = []
+        const executor: EsExecutor = {
+            search(request) {
+                sent.push(request)
+                const groups = (request.aggs as { groups?: { composite: { size: number; after?: object } } }).groups
+                if (groups === undefined) {
+                    return Promise.resolve({
+                        hits: { total: { value: 4, relation: 'eq' }, hits: [] },
+                        aggregations: {}
+                    })
+                }
+                const { size, after } = groups.composite
+                const from =
+                    after === undefined ? 0 : keys.findIndex((k) => JSON.stringify(k) === JSON.stringify(after)) + 1
+                const page = keys.slice(from, from + size)
+                const buckets = page.map((key) => ({ key, doc_count: 1, s0: { value: 2 }, n0: { value: 1 } }))
+                return Promise.resolve({
+                    hits: { hits: [] },
+                    aggregations: { groups: { buckets, ...(page.length > 0 ? { after_key: page.at(-1) } : {}) } }
+                })
+            }
+        }
+        return { sent, executor }
+    }
+
+    it('a sum asks the values it saw along; a filtered measure goes inside a filter; the keys missing too', async () => {
+        const { sent, executor } = composite([{ g0: 'a' }, { g0: null }])
+        const docs = newsDocs(executor)
+        const rows = await docs.aggregate({
+            groupBy: { title: 'title' },
+            measures: {
+                views: Measure.sum('views'),
+                hot: Measure.filtered(Measure.count(), { range: { views: { gte: 10 } } })
+            }
+        })
+        expect(sent[0]!.aggs).toEqual({
+            groups: {
+                composite: {
+                    size: 10000,
+                    sources: [{ g0: { terms: { field: 'title.keyword', missing_bucket: true } } }]
+                },
+                aggs: {
+                    s0: { sum: { field: 'stats.views' } },
+                    n0: { value_count: { field: 'stats.views' } },
+                    f1: { filter: { range: { views: { gte: 10 } } }, aggs: {} }
+                }
+            }
+        })
+        expect(sent[0]!.query).toEqual({ bool: { filter: [{ term: { kind: 'news' } }] } })
+        expect(rows).toEqual([
+            { title: 'a', views: 2, hot: 0 },
+            { title: null, views: 2, hot: 0 }
+        ])
+    })
+
+    it('the pages follow the after key to the end; a date groups by a histogram, in its format', async () => {
+        const keys = Array.from({ length: 5 }, (_, i) => ({ g0: `2024-0${i + 1}-01 00:00:00` }))
+        const { sent, executor } = composite(keys)
+        const rows = await newsDocs(executor).aggregate(
+            { groupBy: { month: Group.month('date') }, measures: { n: Measure.count() } },
+            { pageSize: 2 }
+        )
+        expect(rows.map((r) => r.month)).toEqual(keys.map((k) => k.g0))
+        expect(sent).toHaveLength(3)
+        const source = (sent[0]!.aggs as { groups: { composite: { sources: object[] } } }).groups.composite.sources[0]
+        expect(source).toEqual({
+            g0: {
+                date_histogram: {
+                    field: 'date',
+                    calendar_interval: 'month',
+                    format: 'yyyy-MM-dd HH:mm:ss',
+                    missing_bucket: true
+                }
+            }
+        })
+    })
+
+    it('refuses nothing to select, a name twice, an unknown field, and a limit that is not positive', async () => {
+        const docs = newsDocs(composite([]).executor)
+        await expect(docs.aggregate({})).rejects.toBeInstanceOf(InvalidRequestException)
+        await expect(
+            docs.aggregate({ groupBy: { n: 'title' }, measures: { n: Measure.count() } } as never)
+        ).rejects.toBeInstanceOf(InvalidRequestException)
+        await expect(docs.aggregate({ groupBy: { x: 'nothing' } })).rejects.toBeInstanceOf(InvalidRequestException)
+        await expect(docs.aggregate({ measures: { n: Measure.count() }, limit: 0 })).rejects.toBeInstanceOf(
+            InvalidRequestException
+        )
+        expect(await docs.aggregate({ measures: { n: Measure.count() } })).toEqual([{ n: 4 }])
     })
 })

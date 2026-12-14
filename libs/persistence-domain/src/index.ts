@@ -66,6 +66,11 @@ export {
 } from './repository/Repository.js'
 export {
     Measure,
+    Group,
+    Aggregates,
+    type TimeUnit,
+    type TimeGroup,
+    type GroupKey,
     type AggregateFunction,
     type MeasureOptions,
     type AggregateOrder,

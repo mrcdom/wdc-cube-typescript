@@ -117,6 +117,7 @@ export {
     type AggregateValue,
     type GroupKey,
     type MeasureExpression,
+    type MeasureCondition,
     type MeasureOptions
 } from './json/JsonAggregate.js'
 export { CriterionTranslator, type Converter } from './json/CriterionTranslator.js'

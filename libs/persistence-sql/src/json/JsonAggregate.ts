@@ -10,9 +10,10 @@ import {
     InvalidRequestException,
     type AggregateOrder,
     type Measure as DomainMeasure,
-    type MeasureOptions as DomainMeasureOptions
+    type MeasureOptions as DomainMeasureOptions,
+    type TimeGroup
 } from 'wdc-persistence-domain'
-import { inline, sql, type Condition, type Field } from '../sql/Field.js'
+import { inline, inlineText, sql, type Condition, type Field } from '../sql/Field.js'
 import type { WhereClause } from './JsonQuery.js'
 import type { QueryContext } from './QueryContext.js'
 import { JsonValueKinds, type JsonValueKind, type JsonValueKindName } from './JsonValueKind.js'
@@ -21,6 +22,9 @@ export type { AggregateFunction, AggregateOrder, AggregateRow, AggregateValue } 
 
 /** An expression of the mapping's table, for a group key or a measure over something that is not a field. */
 export type MeasureExpression<T> = (table: T, ctx: QueryContext) => Field<unknown>
+
+/** The condition of a filtered measure: a condition over the mapping's table (`FILTER (WHERE …)`). */
+export type MeasureCondition<T> = (table: T, ctx: QueryContext) => Condition | null | undefined
 
 /** How a measure answers: the domain's options (`scale`, `round(…, scale)`) and the kind it reads as. */
 export interface MeasureOptions extends DomainMeasureOptions {
@@ -34,7 +38,8 @@ export interface MeasureOptions extends DomainMeasureOptions {
  * `Measure` is one of these.
  */
 export interface Measure<T> extends DomainMeasure<
-    string | { bivariance(table: T, ctx: QueryContext): Field<unknown> }['bivariance']
+    string | { bivariance(table: T, ctx: QueryContext): Field<unknown> }['bivariance'],
+    { bivariance(table: T, ctx: QueryContext): Condition | null | undefined }['bivariance']
 > {
     /** The kind the value reads as. */
     readonly kind?: JsonValueKindName
@@ -68,6 +73,13 @@ export const Measure = {
     /** `max(x)`, read as the field reads. `null` over no row. */
     max<T = never>(over: string | NoInfer<MeasureExpression<T>>, options?: MeasureOptions): Measure<T> {
         return { fn: 'max', over, kind: options?.kind }
+    },
+    /**
+     * The measure over the rows of its group that also meet `where` — `FILTER (WHERE …)`, after the aggregate
+     * function; the groups are the same. A group none of whose rows meet it answers as over no row.
+     */
+    filtered<T>(measure: Measure<T>, where: NoInfer<MeasureCondition<T>>): Measure<T> {
+        return { ...measure, where }
     }
 } as const
 
@@ -76,7 +88,10 @@ export const Measure = {
  * plain JSON value), or either with the kind it reads as.
  */
 export type GroupKey<T> =
-    string | MeasureExpression<T> | { readonly over: string | MeasureExpression<T>; readonly kind?: JsonValueKindName }
+    | string
+    | MeasureExpression<T>
+    | { readonly over: string | MeasureExpression<T>; readonly kind?: JsonValueKindName }
+    | TimeGroup
 
 /**
  * What to aggregate over a mapping (`JsonQuery.aggregate`): the rows its conditions select, grouped by keys, with one
@@ -105,11 +120,36 @@ export interface AggregateSpec<B, T, G extends string, M extends string> {
     readonly limit?: number
 }
 
-/** @internal The SQL of a measure and how its value reads, given the field's own expression and kind. */
+/**
+ * @internal The key of a {@link TimeGroup}: the first instant of its period, read as the field reads — over a date
+ * (`addDate`, cast back to `date`: a date truncates to a timestamp) or a timestamp without a zone (`addLdt`). A
+ * timestamp with a zone (`addOdt`) is refused: its period would depend on the session's zone.
+ */
+export function timeGroupSql(group: TimeGroup, field: Field<unknown>, kind: JsonValueKind<unknown> | undefined) {
+    if (group.by !== 'day' && group.by !== 'month' && group.by !== 'year') {
+        throw new InvalidRequestException(`aggregate: no period ${String(group.by)}: day, month or year`)
+    }
+    const truncated = sql`date_trunc(${inlineText(group.by)}, ${field})`
+    if (kind === JsonValueKinds.date) {
+        return sql`CAST(${truncated} AS date)`
+    }
+    if (kind === JsonValueKinds.ldt) {
+        return truncated
+    }
+    throw new InvalidRequestException(
+        `aggregate: a ${group.by} groups a date or a timestamp without a zone, and ${group.field} is neither`
+    )
+}
+
+/**
+ * @internal The SQL of a measure and how its value reads, given the field's own expression and kind, and the
+ * condition of a filtered measure.
+ */
 export function measureSql(
     measure: Measure<unknown>,
     field: Field<unknown> | undefined,
-    fieldKind: JsonValueKind<unknown> | undefined
+    fieldKind: JsonValueKind<unknown> | undefined,
+    filter?: Condition | null
 ): { expr: Field<unknown>; kind: JsonValueKind<unknown> } {
     const need = (): Field<unknown> => {
         if (field === undefined)
@@ -127,18 +167,21 @@ export function measureSql(
         measure.scale === undefined
             ? expr
             : sql`round((${expr})::numeric, ${inline(String(Math.trunc(measure.scale)))})`
+    // `FILTER (WHERE …)` goes right after the aggregate function, inside any rounding
+    const filtered = (expr: Field<unknown>): Field<unknown> =>
+        filter == null ? expr : sql`${expr} FILTER (WHERE ${filter})`
     switch (measure.fn) {
         case 'count':
-            return { expr: sql`count(*)`, kind: JsonValueKinds.i64 }
+            return { expr: filtered(sql`count(*)`), kind: JsonValueKinds.i64 }
         case 'countDistinct':
-            return { expr: sql`count(DISTINCT ${need()})`, kind: JsonValueKinds.i64 }
+            return { expr: filtered(sql`count(DISTINCT ${need()})`), kind: JsonValueKinds.i64 }
         case 'sum':
-            return { expr: rounded(sql`sum(${need()})`), kind: numeric() }
+            return { expr: rounded(filtered(sql`sum(${need()})`)), kind: numeric() }
         case 'avg':
-            return { expr: rounded(sql`avg(${need()})`), kind: JsonValueKinds.f64 }
+            return { expr: rounded(filtered(sql`avg(${need()})`)), kind: JsonValueKinds.f64 }
         case 'min':
-            return { expr: sql`min(${need()})`, kind: own ?? JsonValueKinds.f64 }
+            return { expr: filtered(sql`min(${need()})`), kind: own ?? JsonValueKinds.f64 }
         case 'max':
-            return { expr: sql`max(${need()})`, kind: own ?? JsonValueKinds.f64 }
+            return { expr: filtered(sql`max(${need()})`), kind: own ?? JsonValueKinds.f64 }
     }
 }

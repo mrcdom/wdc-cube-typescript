@@ -308,17 +308,21 @@ trigram index takes 514 ms, and takes 12 MB against 41 MB.
 `JsonQuery.aggregate(spec, options)` groups the rows of a mapping and computes measures:
 
 - `groupBy`: the group keys by name — a scalar field of the mapping (read as the field reads), an expression of the
-  table (read as the plain JSON value), or `{ over, kind }`.
+  table (read as the plain JSON value), `{ over, kind }`, or a period of a date field: `Group.day`, `Group.month`,
+  `Group.year` (`date_trunc`; a `date` field stays a date, a `ldt` a date-time).
 - `measures`: `Measure.count()`, `countDistinct(over)`, `sum`, `avg`, `min`, `max(over, { kind, scale })` over a field by
   name or an expression. `sum` of a decimal field (or `kind: 'dec'`) keeps the exact text, `avg` is a number,
   `min`/`max` read as the field (a date stays a `Date`); `scale` rounds a `sum`/`avg` (`round(…, scale)`).
+  `Measure.filtered(measure, (t, ctx) => condition)` computes it over the rows of the group that match the condition
+  too (`FILTER (WHERE …)`).
 - `where` (the repository's translation of its criteria), `projection` (its filtered relations restrict the rows),
   `having` (over the expressions of the keys and measures), `orderBy` (by the keys ascending by default), `limit` (the
   first groups only: a top-N).
 
 The spec extends the domain's `AggregateSpec`, and `Measure` the domain's `Measure` (with `kind` and expressions): a
 repository that implements `AggregatingRepository` passes the domain's spec on with its conditions —
-`QUERY.aggregate({ ...spec, where: (t, q) => q.where(conditions(t, criteria)) })`. A name that is not a scalar field,
+`QUERY.aggregate({ ...Aggregates.mapWhere(spec, (c) => (t) => conditions(t, c)), where: (t, q) =>
+q.where(conditions(t, criteria)) })` — `mapWhere` turns the criteria of each filtered measure into a condition. A name that is not a scalar field,
 a name declared twice, an order by an unknown name or a `limit` that is not a positive integer is refused with
 `InvalidRequestException`.
 
@@ -481,6 +485,9 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: filtered measures (`Measure.filtered`, `MeasureCondition`) and periods of a date field as group keys
+(`Group.day`/`month`/`year`). Breaking: `Measure` takes the domain's type of its condition.
 
 Added: the `WORDS` operator (`matchingWords`), as `Field.matchesWords`, with `wordsDdl` and `wordsIndex` for the
 functions and the GIN index it uses.

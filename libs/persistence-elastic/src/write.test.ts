@@ -365,6 +365,43 @@ describe('writes: the requests', () => {
         await expect(docs.bulk(many)).rejects.toThrow(/up to 10000/)
     })
 
+    it('the index records the partition count of each partition field, nested ones by their whole path', async () => {
+        const live: { mapping: { [key: string]: unknown } | null } = { mapping: null }
+        const { executor, calls } = recorder()
+        const verifying: EsExecutor = { ...executor, getMapping: async () => live.mapping }
+        // prettier-ignore
+        const LINE = new DocElementBuilder<{ sku?: string }>()
+            .setBeanFactory(() => ({}))
+            .addStr('sku', 'sku', { partitions: { path: 'sku_part', count: 4 } })
+            .build()
+        // prettier-ignore
+        const docs = new DocMappingBuilder<{ id?: string; customer?: string; lines?: { sku?: string }[] }>()
+            .setIndex('sales')
+            .setBeanFactory(() => ({}))
+            .setExecutor(() => verifying)
+            .setId('id')
+            .addStr       ('id')
+            .addStr       ('customer', 'customer', { partitions: { path: 'customer_part', count: 16 } })
+            .addNestedList('lines', { QUERY: LINE, conditions: () => null })
+            .build()
+        const declared = { customer_part: 16, 'lines.sku_part': 4 }
+        expect(docs.toIndexMapping().mappings['_meta']).toEqual({ wdc: { partitions: declared } })
+        await docs.createIndex()
+        expect((calls[0]!.request as { mappings: { _meta: unknown } }).mappings._meta).toEqual({
+            wdc: { partitions: declared }
+        })
+        const properties = docs.toIndexMapping().mappings['properties']
+        live.mapping = { _meta: { wdc: { partitions: declared } }, properties }
+        expect(await docs.verifyIndexMapping()).toEqual([])
+        live.mapping = { _meta: { wdc: { partitions: { customer_part: 32 } } }, properties }
+        expect(await docs.verifyIndexMapping()).toEqual([
+            'customer_part: 32 partitions in the index, 16 declared',
+            'lines.sku_part: the index does not record its partitions (_meta.wdc.partitions), 4 declared'
+        ])
+        // a mapping with no partition field records none
+        expect(articleDocs('articles', executor).toIndexMapping().mappings['_meta']).toBeUndefined()
+    })
+
     it('createIndex: the application settings over the declared ones', async () => {
         const { executor, calls } = recorder()
         const docs = articleDocs('articles', executor)

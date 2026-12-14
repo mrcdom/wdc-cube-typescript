@@ -312,7 +312,11 @@ const rows = await SALES.aggregate(
   the partition of the value (a stable hash, or the `of` given — what an index loaded by others must use too). Its
   `countDistinct` is then read with the groups: a `cardinality` per partition, each exact below its precision
   (40 000 values), summed; a partition past it is refused (`ResultTooLargeException`), as more partitions in the
-  index than the mapping declares (`InvalidRequestException`).
+  index than the mapping declares (`InvalidRequestException`). The index records how many partitions each partition
+  field has, in its mapping (`_meta.wdc.partitions`, by the path of the field, `lines.sku_part` for one in a nested
+  list): `createIndex` writes it, and an index loaded by others must record it too, so that `verifyIndexMapping` can
+  tell one loaded with another count before a count comes out wrong. Only the count can be checked: the function of
+  the partition is not in the index.
 - **Approximate, when asked:** `{ approximate: true }` answers a top-N by a measure in one `terms` aggregation —
   faster over many groups, approximate across shards as Elasticsearch warns — for one key over a field, a `limit`, no
   `per`, and an order first by a `count`, `sum`, `avg`, `min` or `max`; the null group is read exactly, apart.
@@ -370,7 +374,8 @@ await ARTICLES.deleteById('a1', { expected: old }) // refused if it changed sinc
   settings (its analyzers, shards) and mappings merged over it; `false` when it exists already, untouched. A text
   field with `analyzer` is a `text` with that analyzer, compared by its `exact` subfield. `verifyIndexMapping()` lists,
   one line each, how the live index differs from the declaration: a field missing, of another type, analyzer,
-  normalizer, format or scale. What the index has and the mapping does not read is no difference.
+  normalizer, format or scale; and a partition field whose count the index records otherwise, or does not record
+  (`_meta.wdc.partitions`). What the index has and the mapping does not read is no difference.
 
 ## Errors
 
@@ -437,6 +442,9 @@ Versions: tested on Elasticsearch 9.0.8, 9.1.6, 9.2.0 and 9.5.7, with the 9.x cl
 
 Export: `stream` over a point in time, with `max` or `first`, steps up to 10 000 documents; the executor opens and
 closes points in time.
+
+Partitions in the index: `toIndexMapping` and `createIndex` record the count of each partition field in the mapping
+(`_meta.wdc.partitions`), and `verifyIndexMapping` tells an index that records another count, or none.
 
 Relations: nested lists, the children and the parent of a parent-child join, references to another index, the
 semi-join (`values`, `inValues`), the window of inner hits, and the index mapping of a join.

@@ -12,13 +12,14 @@
 import {
     AbstractReadOnlyRepository,
     Aggregates,
+    InvalidRequestException,
     ProjectionValues,
     RowCap,
     type AggregateSpec,
     type DistinctValuesOptions,
     type StreamOptions
 } from 'wdc-persistence-domain'
-import { type Catalog, type Product, ProductCriteria, type ProductReader } from 'wdc-persistence-conformance'
+import { type Product, ProductCriteria, type ProductWriter, type WritingCatalog } from 'wdc-persistence-conformance'
 
 import { DocMappingBuilder, type DocQuery } from '../DocQuery.js'
 import type { DocSort } from '../DocField.js'
@@ -27,7 +28,7 @@ import type { EsExecutor, EsQuery } from '../EsExecutor.js'
 
 /**
  * The products' mapping: the name and the description compared and ordered as keywords, each with a folded subfield for
- * the values searched by a text; the description searched by words.
+ * the values searched by a text; the description searched by words. Versioned: a write over a stale read is refused.
  */
 export function productDocs(index: string, executor: EsExecutor): DocQuery<Product> {
     // prettier-ignore
@@ -36,6 +37,7 @@ export function productDocs(index: string, executor: EsExecutor): DocQuery<Produ
         .setBeanFactory(() => ({}))
         .setExecutor(() => executor)
         .setId('id')
+        .setVersioned()
         .addI64('id')
         .addStr('name', 'name', { fold: 'name.fold' })
         .addF64('price')
@@ -74,10 +76,33 @@ function conditions(docs: DocQuery<Product>, c: ProductCriteria | null | undefin
     ])
 }
 
-/** The product repository over the documents. */
-export class EsProductRepository extends AbstractReadOnlyRepository<Product, ProductCriteria, number> {
-    constructor(readonly docs: DocQuery<Product>) {
+/**
+ * The product repository over the documents. It writes too, one document at a time, each seen by the next search
+ * (`refresh`); the key is the next one when absent.
+ */
+export class EsProductRepository
+    extends AbstractReadOnlyRepository<Product, ProductCriteria, number>
+    implements ProductWriter
+{
+    constructor(
+        readonly docs: DocQuery<Product>,
+        readonly nextId: () => number
+    ) {
         super()
+    }
+
+    insert(bean: Product): Promise<boolean> {
+        bean.id ??= this.nextId()
+        return this.docs.insert(bean, { refresh: 'wait_for' })
+    }
+
+    update(newBean: Product, oldBean?: Product | null, projection?: Product | null): Promise<boolean> {
+        return this.docs.update(newBean, oldBean, projection, { refresh: 'wait_for' })
+    }
+
+    delete(criteria: ProductCriteria): Promise<number> {
+        if (!criteria?.productId().isSet()) throw new InvalidRequestException('delete of Product without the key (id)')
+        return this.docs.deleteWhere(conditions(this.docs, criteria), { refresh: true })
     }
 
     newProjection(): Product {
@@ -153,16 +178,24 @@ export interface IndexingClient {
     bulk(request: { refresh: boolean; operations: unknown[] }): Promise<{ errors: boolean; items: unknown[] }>
 }
 
-/** An empty catalog on a fresh index: `add` indexes the products with the next ids, seen by the next search. */
-export async function createEsCatalog(client: IndexingClient, index: string, executor: EsExecutor): Promise<Catalog> {
+/**
+ * An empty catalog on a fresh index: `add` indexes the products with the next ids, seen by the next search; the
+ * repository writes too, versioned.
+ */
+export async function createEsCatalog(
+    client: IndexingClient,
+    index: string,
+    executor: EsExecutor
+): Promise<WritingCatalog> {
     const docs = productDocs(index, executor)
     const definition = docs.toIndexMapping()
     await client.indices.delete({ index, ignore_unavailable: true })
     await client.indices.create({ index, settings: definition.settings, mappings: definition.mappings })
     let next = 1
-    const products: ProductReader = new EsProductRepository(docs)
+    const products = new EsProductRepository(docs, () => next++)
     return {
         products,
+        versioned: true,
         async add(beans) {
             const ids = beans.map((b) => b.id ?? next++)
             const operations = beans.flatMap((b, i) => [

@@ -70,9 +70,9 @@ const found = await BOOKS.fetch(null, T.translate(BOOKS.field('title'), criteria
 
 ## Tests
 
-`pnpm test` runs the catalog suite of `wdc-persistence-conformance`, the checks the SQL and Elasticsearch
-repositories pass. Of its 32 checks, 22 give the same answers here, and 10 are refused with the feature they need:
-patterns, ranges over text, and aggregates. Three of those use a pattern only on the way to what they check (an OR
+`pnpm test` runs the catalog and writes suites of `wdc-persistence-conformance`, the checks the SQL and Elasticsearch
+repositories pass. The 7 checks of the writes suite all pass, versioned. Of the catalog's 39 checks, 25 give the
+same answers here, and 14 are refused with the feature they need: patterns, ranges over text, and aggregates. Three of those use a pattern only on the way to what they check (an OR
 across fields, `anyOf`, `fetchAndCount`). `orama.test.ts` checks the same without the pattern, together with the
 words, the order of every kind, cursors, dates, the semi-join, a stream, the writes and the refusals, over a synthetic
 index of books.

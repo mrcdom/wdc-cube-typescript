@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { catalogConformance } from 'wdc-persistence-conformance'
+import { catalogConformance, writesConformance } from 'wdc-persistence-conformance'
 import { UnsupportedOperationException } from 'wdc-persistence-domain'
 import type { EsBulkOperation } from 'wdc-persistence-elastic'
 
@@ -65,7 +65,7 @@ describe('catalog conformance — Orama', () => {
         }
         return createEsCatalog(client, 'products', executor)
     }
-    for (const check of catalogConformance(factory)) {
+    for (const check of [...catalogConformance(factory), ...writesConformance(factory)]) {
         const refused = REFUSED[check.name]
         if (refused === undefined) {
             it(check.name, () => check.run())

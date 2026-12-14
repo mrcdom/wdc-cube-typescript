@@ -477,9 +477,10 @@ static readonly QUERY = new JsonQueryBuilder<Purchase, EnPurchase>()
 `src/test-fixtures/conformance.test.ts` runs the conformance suites of
 [`wdc-persistence-conformance`](../persistence-conformance) (a private package of the workspace: the store's domain,
 its repository contracts and the checks) over SQL, with the transactions of `wdc-persistence-node` and of
-`wdc-persistence-pglite` — the integration test of SQL + persistence. Both suites run: the store's (writes,
-transactions, relations, aggregates) and the catalog's (the reading of the products, which
-[`wdc-persistence-elastic`](../persistence-elastic) passes too). The fixtures (`src/test-fixtures`) are test-only and are not compiled into `lib/`.
+`wdc-persistence-pglite` — the integration test of SQL + persistence. The three suites run: the store's (writes,
+transactions, relations, aggregates), the catalog's (the reading of the products, which
+[`wdc-persistence-elastic`](../persistence-elastic) passes too), and the writes suite (the writes of the products with
+no transaction, which Elasticsearch passes too; here each write is a transaction of its own, with no version). The fixtures (`src/test-fixtures`) are test-only and are not compiled into `lib/`.
 
 Every check of the suite runs here: the store's schema has what the checks need beyond the Java store (a product's
 `DETAILS JSONB` and `REPLACEMENTID BIGINT`, a loose reference with no foreign key), and the store implements
@@ -513,6 +514,8 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Tests: the writes suite of `wdc-persistence-conformance` runs over SQL, each write a transaction of its own.
 
 Added: group keys by ranges and by named conditions (a lateral `CASE`), `Measure.first`/`last` (an ordered
 `array_agg`), and `per`, a top-N per group (`row_number() OVER (PARTITION BY …)`). The order of an aggregate now ends

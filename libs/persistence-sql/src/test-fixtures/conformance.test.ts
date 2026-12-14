@@ -8,7 +8,14 @@ import { PgliteTransactionService } from 'wdc-persistence-pglite'
 
 import { DataGuard } from '../sql/DataGuard.js'
 import type { SqlExecutor } from '../sql/Statement.js'
-import { catalogConformance, storeConformance, type Catalog, type Store } from 'wdc-persistence-conformance'
+import {
+    catalogConformance,
+    storeConformance,
+    writesConformance,
+    type ProductWriter,
+    type Store,
+    type WritingCatalog
+} from 'wdc-persistence-conformance'
 import { CONFORMANCE_DDL, CONFORMANCE_RESET, createSqlStore } from './conformanceStore.js'
 import { PglitePool } from './PglitePool.js'
 
@@ -27,10 +34,23 @@ function storeOver(pool: PglitePool | PgConnectionPool) {
     return createSqlStore(executor, transactions)
 }
 
-/** The store's products as a catalog: storing them is a transaction of inserts. */
-function catalogOf(store: Store): Catalog {
+/**
+ * The store's products as a catalog: storing them is a transaction of inserts, and each write of the writes suite a
+ * transaction of its own. With no version column, a write over a stale read sends the fields that changed.
+ */
+function catalogOf(store: Store): WritingCatalog {
+    const repository = store.products
+    const products: ProductWriter = Object.assign(Object.create(repository) as ProductWriter, {
+        insert: (bean: Parameters<ProductWriter['insert']>[0]) =>
+            store.transactions.required(() => repository.insert(bean)),
+        update: (...args: Parameters<ProductWriter['update']>) =>
+            store.transactions.required(() => repository.update(...args)),
+        delete: (criteria: Parameters<ProductWriter['delete']>[0]) =>
+            store.transactions.required(() => repository.delete(criteria))
+    })
     return {
-        products: store.products,
+        products,
+        versioned: false,
         add: (beans) =>
             store.transactions.required(async () => {
                 const ids: number[] = []
@@ -46,7 +66,8 @@ function catalogOf(store: Store): Catalog {
 
 /** Both suites over a factory of empty stores: the store's, and the catalog's over its products. */
 function suites(factory: () => Promise<Store>) {
-    return [...storeConformance(factory), ...catalogConformance(async () => catalogOf(await factory()))]
+    const catalog = async () => catalogOf(await factory())
+    return [...storeConformance(factory), ...catalogConformance(catalog), ...writesConformance(catalog)]
 }
 
 /** A single PGlite session cannot hold a second transaction while the first is open (see PglitePool). */

@@ -409,8 +409,9 @@ clusters run in production. Clusters on Elasticsearch 8.x are not tested, and so
 ## Tests
 
 `pnpm test` runs the unit tests, which check the shape of each search over an executor that records them. With
-`WDC_ES_URL`, the catalog conformance suite runs too, on a real Elasticsearch: each check creates an index from
-`toIndexMapping()`, indexes the products, and asserts the same answers as SQL; and the relations suite, over a
+`WDC_ES_URL`, the catalog and writes conformance suites run too, on a real Elasticsearch: each check creates an index
+from `toIndexMapping()`, indexes the products, and asserts the same answers as SQL (the writes suite with a versioned
+mapping, so a write over a stale read is refused); and the relations suite, over a
 synthetic index of schools (the parents, with their rooms nested), teachers (the children) and subjects (another
 index, referenced and read by semi-join); and the aggregates suite, over a synthetic index of sales, whose groups,
 months, top-N, filtered measures and distinct counts are checked against the same computation in JavaScript; and the
@@ -442,6 +443,9 @@ Versions: tested on Elasticsearch 9.0.8, 9.1.6, 9.2.0 and 9.5.7, with the 9.x cl
 
 Export: `stream` over a point in time, with `max` or `first`, steps up to 10 000 documents; the executor opens and
 closes points in time.
+
+Conformance: the writes suite of `wdc-persistence-conformance` runs over Elasticsearch, with a versioned mapping; the
+repository of the catalog writes.
 
 Partitions in the index: `toIndexMapping` and `createIndex` record the count of each partition field in the mapping
 (`_meta.wdc.partitions`), and `verifyIndexMapping` tells an index that records another count, or none.

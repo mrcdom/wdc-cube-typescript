@@ -110,6 +110,9 @@ function clause<A>(field: DocField, predicate: Predicate<A>, converter: EsConver
     if (op === 'IS_NOT_NULL') {
         return present(field)
     }
+    if (field.kind === 'geo') {
+        throw new InvalidRequestException(`criterion: ${field.name} is a point, compared by nothing but its absence`)
+    }
 
     const values = predicate.values.map((v) => (converter === undefined || v == null ? v : converter(v)))
     if (!Operator.accepts(op, values.length)) {

@@ -621,12 +621,13 @@ describe('aggregate: the requests', () => {
         const executor: EsExecutor = {
             search(request) {
                 sent.push(request)
-                const groups = (request.aggs as { groups?: { composite: { size: number; after?: object } } }).groups
+                // every reading is a filter (here of no condition) holding the composite aggregation, or the measures
+                const e = (
+                    request.aggs as { e: { aggs?: { groups?: { composite: { size: number; after?: object } } } } }
+                ).e
+                const groups = e.aggs?.groups
                 if (groups === undefined) {
-                    return Promise.resolve({
-                        hits: { total: { value: 4, relation: 'eq' }, hits: [] },
-                        aggregations: {}
-                    })
+                    return Promise.resolve({ hits: { hits: [] }, aggregations: { e: { doc_count: 4 } } })
                 }
                 const { size, after } = groups.composite
                 const from =
@@ -635,7 +636,9 @@ describe('aggregate: the requests', () => {
                 const buckets = page.map((key) => ({ key, doc_count: 1, s0: { value: 2 }, n0: { value: 1 } }))
                 return Promise.resolve({
                     hits: { hits: [] },
-                    aggregations: { groups: { buckets, ...(page.length > 0 ? { after_key: page.at(-1) } : {}) } }
+                    aggregations: {
+                        e: { groups: { buckets, ...(page.length > 0 ? { after_key: page.at(-1) } : {}) } }
+                    }
                 })
             }
         }
@@ -653,15 +656,20 @@ describe('aggregate: the requests', () => {
             }
         })
         expect(sent[0]!.aggs).toEqual({
-            groups: {
-                composite: {
-                    size: 10000,
-                    sources: [{ g0: { terms: { field: 'title.keyword', missing_bucket: true } } }]
-                },
+            e: {
+                filter: { match_all: {} },
                 aggs: {
-                    s0: { sum: { field: 'stats.views' } },
-                    n0: { value_count: { field: 'stats.views' } },
-                    f1: { filter: { range: { views: { gte: 10 } } }, aggs: {} }
+                    groups: {
+                        composite: {
+                            size: 10000,
+                            sources: [{ g0: { terms: { field: 'title.keyword', missing_bucket: true } } }]
+                        },
+                        aggs: {
+                            s0: { sum: { field: 'stats.views' } },
+                            n0: { value_count: { field: 'stats.views' } },
+                            f1: { filter: { range: { views: { gte: 10 } } }, aggs: {} }
+                        }
+                    }
                 }
             }
         })
@@ -681,7 +689,8 @@ describe('aggregate: the requests', () => {
         )
         expect(rows.map((r) => r.month)).toEqual(keys.map((k) => k.g0))
         expect(sent).toHaveLength(3)
-        const source = (sent[0]!.aggs as { groups: { composite: { sources: object[] } } }).groups.composite.sources[0]
+        const source = (sent[0]!.aggs as { e: { aggs: { groups: { composite: { sources: object[] } } } } }).e.aggs
+            .groups.composite.sources[0]
         expect(source).toEqual({
             g0: {
                 date_histogram: {

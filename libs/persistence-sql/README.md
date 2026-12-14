@@ -309,15 +309,21 @@ trigram index takes 514 ms, and takes 12 MB against 41 MB.
 
 - `groupBy`: the group keys by name — a scalar field of the mapping (read as the field reads), an expression of the
   table (read as the plain JSON value), `{ over, kind }`, or a period of a date field: `Group.day`, `Group.month`,
-  `Group.year` (`date_trunc`; a `date` field stays a date, a `ldt` a date-time).
+  `Group.year` (`date_trunc`; a `date` field stays a date, a `ldt` a date-time); ranges of a value,
+  `Group.ranges(field, { name: { from, to } })`, and named conditions, `Group.cases({ name: (t, ctx) => condition })` —
+  a `CASE WHEN … THEN 'name'` computed once per row in a `LEFT JOIN LATERAL` beside the table (written twice, its
+  parameters would make two expressions the `GROUP BY` does not match), its groups ordered as declared. A map tile
+  (`Group.tile`) is refused with `UnsupportedOperationException`.
 - `measures`: `Measure.count()`, `countDistinct(over)`, `sum`, `avg`, `min`, `max(over, { kind, scale })` over a field by
   name or an expression. `sum` of a decimal field (or `kind: 'dec'`) keeps the exact text, `avg` is a number,
   `min`/`max` read as the field (a date stays a `Date`); `scale` rounds a `sum`/`avg` (`round(…, scale)`).
   `Measure.filtered(measure, (t, ctx) => condition)` computes it over the rows of the group that match the condition
-  too (`FILTER (WHERE …)`).
+  too (`FILTER (WHERE …)`). `Measure.first(over, by)` and `last` are the value of the row with the lowest (highest) `by`:
+  `(array_agg(over ORDER BY by) FILTER (WHERE by IS NOT NULL))[1]`.
 - `where` (the repository's translation of its criteria), `projection` (its filtered relations restrict the rows),
-  `having` (over the expressions of the keys and measures), `orderBy` (by the keys ascending by default), `limit` (the
-  first groups only: a top-N).
+  `having` (over the expressions of the keys and measures), `orderBy` (by the keys ascending by default; the keys it
+  does not name break its ties), `limit` (the first groups only: a top-N), and `per` (the `limit` counted inside each
+  value of these keys: `row_number() OVER (PARTITION BY …)` in the grouped query, cut in a query around it).
 
 The spec extends the domain's `AggregateSpec`, and `Measure` the domain's `Measure` (with `kind` and expressions): a
 repository that implements `AggregatingRepository` passes the domain's spec on with its conditions —
@@ -507,6 +513,10 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: group keys by ranges and by named conditions (a lateral `CASE`), `Measure.first`/`last` (an ordered
+`array_agg`), and `per`, a top-N per group (`row_number() OVER (PARTITION BY …)`). The order of an aggregate now ends
+with the group keys it does not name, so that ties come out alike on every backend.
 
 Added: `JsonQuery.distinctValues`, the domain's `distinctValues` over a scalar field: grouped counts, the blank
 counted apart, and the text of an autocomplete compared folded. `wordsDdl()` creates `wdc_fold(text)` as well.

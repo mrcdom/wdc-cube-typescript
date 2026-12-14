@@ -30,7 +30,12 @@ const REFUSED: { readonly [check: string]: RegExp } = {
     'paging: fetchAndCount brings the slice and the total of the same reading': /wildcard/,
     'aggregate: groups by a field, a missing value a group of its own; the default order': /aggregation/,
     'aggregate: ordered by a measure, a top-N; a group of every row, also over none': /aggregation/,
-    'aggregate: a filtered measure counts only the rows of its group that meet its criteria': /aggregation/
+    'aggregate: a filtered measure counts only the rows of its group that meet its criteria': /aggregation/,
+    'aggregate: groups by ranges of a value, in their declared order; outside every range, the null group':
+        /aggregation/,
+    'aggregate: groups by named criteria, the first a row meets; none met, the null group': /aggregation/,
+    'aggregate: first and last — the value of the row with the lowest and the highest of a field': /aggregation/,
+    'aggregate: per — the first groups of each value of an outer key, in the order asked for': /aggregation/
 }
 
 describe('catalog conformance — Orama', () => {

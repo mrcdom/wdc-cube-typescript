@@ -1,4 +1,5 @@
 import {
+    Group,
     InvalidRequestException,
     ProjectionValues,
     Repository,
@@ -20,6 +21,8 @@ import {
     type ProductGrouping,
     type ProductNote,
     type ProductSummary,
+    type ProductBand,
+    type DearProduct,
     type StockGrouping,
     type StockMove,
     type StockMoveCriteria,
@@ -39,7 +42,8 @@ import {
     toUtcLdt,
     update,
     type Column,
-    type SqlExecutor
+    type SqlExecutor,
+    type WhereClause
 } from 'wdc-persistence-sql'
 
 import {
@@ -437,6 +441,39 @@ export function createSqlRepositories(
             return rows.map((row) => ({ key: null, ...row })) as unknown as ProductSummary[]
         }
         // #endregion sql-summary
+        // #region sql-bands
+        async priceBands(criteria: ProductCriteria, top: number) {
+            const where: WhereClause<typeof PRODUCT> = (t, q, ctx) => q.where(productConditions(t, criteria, ctx))
+            // ranges of a value: a CASE per row, the bands in their declared order; a product in none, the null group
+            const band = Group.ranges('price', {
+                'under 20': { to: 20 },
+                '20 to 100': { from: 20, to: 100 },
+                '100 and up': { from: 100 }
+            })
+            const bands = await PRODUCT_QUERY.aggregate(
+                {
+                    groupBy: { kind: 'kind', band },
+                    // the value of the row with the lowest price: array_agg(name ORDER BY price)[1]
+                    measures: { products: Measure.count(), cheapest: Measure.first('name', 'price') },
+                    where
+                },
+                options
+            )
+            // a top-N inside each kind: row_number() OVER (PARTITION BY kind ORDER BY price DESC)
+            const dearest = await PRODUCT_QUERY.aggregate(
+                {
+                    groupBy: { kind: 'kind', name: 'name' },
+                    measures: { price: Measure.max('price') },
+                    orderBy: [{ by: 'kind' }, { by: 'price', desc: true }],
+                    limit: top,
+                    per: ['kind'],
+                    where
+                },
+                options
+            )
+            return { bands, dearest } as unknown as { bands: ProductBand[]; dearest: DearProduct[] }
+        }
+        // #endregion sql-bands
     }
     // #endregion sql-product-repository
 

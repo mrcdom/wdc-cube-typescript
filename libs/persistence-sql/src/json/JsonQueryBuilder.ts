@@ -16,6 +16,8 @@ import {
     DistinctValuesRule,
     InvalidRequestException,
     RowCap,
+    UnsupportedOperationException,
+    Aggregates,
     type BeanKeys,
     type Counted,
     type DistinctValue,
@@ -32,7 +34,9 @@ import {
     falseCondition,
     fieldOf,
     inline,
+    inlineText,
     not,
+    trueCondition,
     row,
     SortField,
     sql,
@@ -248,6 +252,29 @@ function primaryKeyOf(table: Table): readonly Field<unknown>[] {
  * Refuses an ordered collection where the dialect cannot order inside the aggregation, instead of returning it out of
  * the requested order: a wrongly ordered result passes for correct, and the error only shows up far from here.
  */
+/** `a, b, c`: nodes rendered one after another, as a list inside a template. */
+function commaList(nodes: readonly SqlNode[]): SqlNode {
+    return { render: (ctx) => nodes.map((n) => n.render(ctx)).join(', ') }
+}
+
+/** `CASE WHEN c1 THEN 'a' WHEN c2 THEN 'b' END`, and the position of the label for the order (`CASE … THEN 0 …`). */
+function caseSql(
+    labels: readonly string[],
+    when: readonly Condition[]
+): { expr: Field<unknown>; order: Field<unknown> } {
+    const branches = (value: (i: number) => SqlNode) =>
+        commaFree(labels.map((_, i) => sql`WHEN ${when[i]!} THEN ${value(i)}`))
+    return {
+        expr: sql`CASE ${branches((i) => inlineText(labels[i]!))} END`,
+        order: sql`CASE ${branches((i) => inline(String(i)))} END`
+    }
+}
+
+/** Nodes rendered one after another, separated by a space. */
+function commaFree(nodes: readonly SqlNode[]): SqlNode {
+    return { render: (ctx) => nodes.map((n) => n.render(ctx)).join(' ') }
+}
+
 function requireOrderedAggregation(dialect: JsonDialect, sort: readonly SortField[] | null | undefined): void {
     if (sort != null && sort.length > 0 && !dialect.supportsOrderedAggregation()) {
         throw new Error('the dialect cannot order inside the aggregation; order the collection on the application side')
@@ -1655,26 +1682,78 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
             }
             return { expr: over(table, ctx) }
         }
-        const groups = (Object.keys(spec.groupBy ?? {}) as G[]).map((name) => {
-            const key = (spec.groupBy as Record<string, GroupKey<T>>)[name]
-            if (typeof key === 'object' && 'by' in key) {
-                const scalar = scalarOf(key.field)
-                const expr = timeGroupSql(key, scalar.column(table, ctx), scalar.kind)
-                return { name: name as string, expr, kind: scalar.kind as JsonValueKind<unknown> }
+        // a range or case key is computed once per row, in a lateral subquery: written twice, its parameters would make
+        // two expressions, and the GROUP BY would not see the one of the SELECT
+        const keyAlias = 'agg_k' + ctx.nextUniqueInt()
+        const keyTable = { qualifier: keyAlias, render: () => quoteName(keyAlias) }
+        const keyFields: Selectable[] = []
+        const lateralKey = (cased: { expr: Field<unknown>; order: Field<unknown> }) => {
+            const i = keyFields.length / 2
+            keyFields.push(cased.expr.as(`k${i}`), cased.order.as(`o${i}`))
+            return { expr: new Column(keyTable, `k${i}`), order: new Column(keyTable, `o${i}`) }
+        }
+        const groups = (Object.keys(spec.groupBy ?? {}) as G[]).map(
+            (name): { name: string; expr: Field<unknown>; kind: JsonValueKind<unknown>; order?: Field<unknown> } => {
+                const key = (spec.groupBy as Record<string, GroupKey<T>>)[name]
+                if (Aggregates.isTime(key)) {
+                    const scalar = scalarOf(key.field)
+                    const expr = timeGroupSql(key, scalar.column(table, ctx), scalar.kind)
+                    return { name: name as string, expr, kind: scalar.kind as JsonValueKind<unknown> }
+                }
+                if (Aggregates.isTile(key)) {
+                    throw new UnsupportedOperationException('a group by map tile', 'SQL')
+                }
+                if (Aggregates.isRanges(key)) {
+                    // CASE WHEN col >= from AND col < to THEN 'name' … END; ordered by the position of the range
+                    const column = scalarOf(key.field as string).column(table, ctx)
+                    const ranges = Aggregates.ranges(key)
+                    const when = ranges.map((r) =>
+                        and(
+                            r.from === undefined ? undefined : column.ge(r.from as never),
+                            r.to === undefined ? undefined : column.lt(r.to as never)
+                        )
+                    )
+                    return {
+                        name: name as string,
+                        ...lateralKey(
+                            caseSql(
+                                ranges.map((r) => r.name),
+                                when
+                            )
+                        ),
+                        kind: JsonValueKinds.str as JsonValueKind<unknown>
+                    }
+                }
+                if (Aggregates.isCases(key)) {
+                    const labels = Object.keys(key.cases)
+                    if (labels.length === 0) {
+                        throw new InvalidRequestException('aggregate: a case group needs at least one case')
+                    }
+                    const when = labels.map((label) => key.cases[label]!(table, ctx) ?? trueCondition())
+                    return {
+                        name: name as string,
+                        ...lateralKey(caseSql(labels, when)),
+                        kind: JsonValueKinds.str as JsonValueKind<unknown>
+                    }
+                }
+                const explicit =
+                    typeof key === 'object'
+                        ? (key as { over: string | MeasureExpression<T>; kind?: JsonValueKindName })
+                        : undefined
+                const source = sourceOf(explicit?.over ?? (key as string | MeasureExpression<T>))
+                const kind =
+                    explicit?.kind !== undefined ? JsonValueKinds[explicit.kind] : (source.kind ?? JsonValueKinds.json)
+                return { name: name as string, expr: source.expr, kind: kind as JsonValueKind<unknown> }
             }
-            const explicit = typeof key === 'object' ? key : undefined
-            const source = sourceOf(explicit?.over ?? (key as string | MeasureExpression<T>))
-            const kind =
-                explicit?.kind !== undefined ? JsonValueKinds[explicit.kind] : (source.kind ?? JsonValueKinds.json)
-            return { name: name as string, expr: source.expr, kind: kind as JsonValueKind<unknown> }
-        })
+        )
         const measures = (Object.keys(spec.measures ?? {}) as M[]).map((name) => {
             const measure = (spec.measures as Record<string, Measure<T>>)[name]
             const source = measure.over === undefined ? undefined : sourceOf(measure.over)
             const filter = measure.where === undefined ? undefined : measure.where(table, ctx)
+            const by = measure.by === undefined ? undefined : sourceOf(measure.by).expr
             return {
                 name: name as string,
-                ...measureSql(measure as Measure<unknown>, source?.expr, source?.kind, filter)
+                ...measureSql(measure as Measure<unknown>, source?.expr, source?.kind, filter, by)
             }
         })
         if (groups.length === 0 && measures.length === 0) {
@@ -1688,41 +1767,80 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
             ctx.requireExactNumbers()
         }
 
+        const order: readonly AggregateOrder[] = spec.orderBy ?? groups.map((g) => ({ by: g.name }))
+        /** What a name orders by: a range or case group by the position of its value, the rest by the value. */
+        const orderExpr = (by: string): Field<unknown> => {
+            const x = all.find((y) => y.name === by)
+            if (x === undefined) {
+                throw new InvalidRequestException(
+                    `aggregate: cannot order by ${by}, which is neither a group key nor a measure`
+                )
+            }
+            const order = (x as { order?: Field<unknown> }).order
+            return order ?? x.expr
+        }
+        // the order asked for, then the group keys it does not name: a total order, as every backend answers
+        const total: readonly AggregateOrder[] = [
+            ...order,
+            ...groups.filter((g) => !order.some((o) => o.by === g.name)).map((g) => ({ by: g.name }))
+        ]
+        const sorts = total.map((o) => (o.desc === true ? orderExpr(o.by).desc() : orderExpr(o.by).asc()))
+        if (spec.limit !== undefined && (!Number.isInteger(spec.limit) || spec.limit < 1)) {
+            throw new InvalidRequestException(
+                `aggregate: the limit must be a positive integer, not ${String(spec.limit)}`
+            )
+        }
+        const per = Aggregates.per(spec as unknown as Parameters<typeof Aggregates.per>[0])
+
         const json = dialect.jsonObject(
             all.map((x) => jsonFieldEntry(x.name, x.expr, x.kind.type)),
             { aggregates: true }
         )
-        const query = ctx.attachJoins(select(dialect.jsonText(json).as('agg_json')).from(table), table)
+        // with `per`, the groups are numbered within the `per` keys — in the order asked for, then by the group keys,
+        // a total order — and cut outside the grouped query, which carries the values to order by
+        const ranked = total.map((_, i) => `agg_o${i}`)
+        const fields: Selectable[] = [dialect.jsonText(json).as('agg_json')]
+        if (per.length > 0) {
+            const within = sorts
+            fields.push(
+                sql`row_number() OVER (PARTITION BY ${commaList(per.map(orderExpr))} ORDER BY ${commaList(within)})`.as(
+                    'agg_n'
+                ),
+                ...total.map((o, i) => orderExpr(o.by).as(ranked[i]!))
+            )
+        }
+        const query = ctx.attachJoins(select(...fields).from(table), table)
+        if (keyFields.length > 0) {
+            query.leftJoinLateral(select(...keyFields), keyAlias)
+        }
         this.#filtered(ctx, spec.projection, spec.where ?? (() => undefined))(table, query, ctx)
         if (groups.length > 0) {
-            query.groupBy(...groups.map((g) => g.expr))
+            query.groupBy(...groups.flatMap((g) => (g.order === undefined ? [g.expr] : [g.expr, g.order])))
         }
         if (spec.having !== undefined) {
             const byName: Record<string, Field<unknown>> = {}
             for (const x of all) byName[x.name] = x.expr
             query.having(spec.having(byName as { readonly [K in G | M]: Field<unknown> }))
         }
-        const order: readonly AggregateOrder[] = spec.orderBy ?? groups.map((g) => ({ by: g.name }))
-        for (const o of order) {
-            const expr = all.find((x) => x.name === o.by)?.expr
-            if (expr === undefined) {
-                throw new InvalidRequestException(
-                    `aggregate: cannot order by ${o.by}, which is neither a group key nor a measure`
+        let statement: Select = query
+        if (per.length === 0) {
+            if (sorts.length > 0) query.orderBy(sorts)
+            if (spec.limit !== undefined) query.limit(spec.limit)
+        } else {
+            const derived = query.asTable('agg_r')
+            statement = select(new Column(derived, 'agg_json').as('agg_json'))
+                .from(derived)
+                .where(new Column<number>(derived, 'agg_n').le(spec.limit!))
+                .orderBy(
+                    total.map((o, i) => {
+                        const c = new Column(derived, ranked[i]!)
+                        return o.desc === true ? c.desc() : c.asc()
+                    })
                 )
-            }
-            query.orderBy(o.desc === true ? expr.desc() : expr.asc())
-        }
-        if (spec.limit !== undefined) {
-            if (!Number.isInteger(spec.limit) || spec.limit < 1) {
-                throw new InvalidRequestException(
-                    `aggregate: the limit must be a positive integer, not ${String(spec.limit)}`
-                )
-            }
-            query.limit(spec.limit)
         }
 
         ctx.checkJoins()
-        const rows = await query.fetch(options?.executor ?? this.#me.executor())
+        const rows = await statement.fetch(options?.executor ?? this.#me.executor())
         const parse = ctx.exactNumbers ? parseJsonText : (text: string) => JSON.parse(text) as JsonText
         return rows.map((r) => {
             const value = r['agg_json']

@@ -6,7 +6,27 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { DocSort, readValue, type Blank, type DocField, type DocKind } from './DocField.js'
+import { InvalidRequestException } from 'wdc-persistence-domain'
+
+import {
+    DocSort,
+    partitionOf,
+    readValue,
+    type Blank,
+    type DocField,
+    type DocKind,
+    type Partitions
+} from './DocField.js'
+
+/**
+ * The partitions of a field's values, as declared: `path`, the field of the document that holds the partition, and
+ * `count`, from 1 to 10 000; `of` is by default a stable hash of the value's text. See {@link Partitions}.
+ */
+export interface PartitionsOptions {
+    readonly path: string
+    readonly count: number
+    readonly of?: (value: unknown) => number
+}
 
 /** The options of a text field. */
 export interface StrOptions {
@@ -28,12 +48,16 @@ export interface StrOptions {
      * `exact` names its `keyword` subfield (with none, the text is searched by its analyzer and compared by nothing).
      */
     readonly analyzer?: string
+    /** The partitions of the values, for an exact distinct count (`Measure.countDistinct`); see {@link Partitions}. */
+    readonly partitions?: PartitionsOptions
 }
 
 /** The options of a field of another kind. */
 export interface FieldOptions {
     readonly exact?: string
     readonly sort?: string
+    /** The partitions of the values, for an exact distinct count (`Measure.countDistinct`); see {@link Partitions}. */
+    readonly partitions?: PartitionsOptions
 }
 
 /** A field as declared: the paths are those of the document (or of the element of a nested list). */
@@ -49,6 +73,7 @@ export interface FieldDecl {
     readonly format?: string
     readonly scale?: number
     readonly analyzer?: string
+    readonly partitions?: PartitionsOptions
 }
 
 /** The field of a declaration, with every path under `prefix` (the path of a nested list) when there is one. */
@@ -72,10 +97,20 @@ export function makeField(decl: FieldDecl, prefix?: string): DocField {
         format: decl.format,
         scale: decl.scale,
         analyzer: decl.analyzer,
+        partitions: partitionsOf(decl, under),
         asc: () => new DocSort(field, 'asc'),
         desc: () => new DocSort(field, 'desc')
     }
     return field
+}
+
+function partitionsOf(decl: FieldDecl, under: (path: string) => string): Partitions | undefined {
+    const p = decl.partitions
+    if (p === undefined) return undefined
+    if (!Number.isInteger(p.count) || p.count < 1 || p.count > 10000) {
+        throw new InvalidRequestException(`the partitions of ${decl.name} are from 1 to 10 000, not ${String(p.count)}`)
+    }
+    return { path: under(p.path), count: p.count, of: p.of ?? partitionOf(p.count) }
 }
 
 /** The value at a dotted path of an object: a key with the dots, or the inner objects. */
@@ -170,5 +205,9 @@ export abstract class DocFieldsBuilder<B> {
     /** An object, read as it is. */
     addJson(name: keyof B & string, path: string = name): this {
         return this.add({ name, kind: 'json', path })
+    }
+    /** A point (`geo_point`), read and written as `{ lat, lon }`: grouped by map tile (`Group.tile`), never compared. */
+    addGeoPoint(name: keyof B & string, path: string = name): this {
+        return this.add({ name, kind: 'geo', path })
     }
 }

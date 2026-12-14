@@ -1009,6 +1009,16 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         const target: AggregateTarget = {
             index: this.#spec.index,
             field: (name) => this.field(name as keyof B & string),
+            nested: (list, name) => {
+                const relation = this.#spec.relations.find((r) => r.type === 'nested' && r.name === list)
+                if (relation?.type !== 'nested') return undefined
+                const element = resolveTarget(relation.target).QUERY
+                try {
+                    return { path: relation.path, field: elementScope(element, relation.path).field(name as never) }
+                } catch {
+                    return undefined
+                }
+            },
             query: (where) => this.#query(where),
             executor: this.#executor(options)
         }
@@ -1121,7 +1131,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         const field = this.field(name)
         const checked = DistinctValuesRule.check(options)
         const what = `${this.#spec.index}.${name}`
-        if (field.kind === 'odt' || field.kind === 'json') {
+        if (field.kind === 'odt' || field.kind === 'json' || field.kind === 'geo') {
             throw new InvalidRequestException(`distinct values of ${what}, a field of kind ${field.kind}`)
         }
         if (checked.text === '') return { values: [], more: false }
@@ -1570,6 +1580,9 @@ function addFields(properties: Properties, fields: readonly DocField[]): void {
         }
         if (Object.keys(subfields).length > 0) own['fields'] = subfields
         at(properties, field.path)[leaf(field.path)] = own
+        if (field.partitions !== undefined) {
+            at(properties, field.partitions.path)[leaf(field.partitions.path)] = { type: 'integer' }
+        }
     }
 }
 

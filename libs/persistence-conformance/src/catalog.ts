@@ -8,6 +8,7 @@
 
 import {
     Criteria,
+    Group,
     InvalidRequestException,
     Measure,
     ProjectionValues,
@@ -429,6 +430,171 @@ export function catalogConformance(factory: CatalogFactory): ConformanceCheck[] 
                 { d: 'Dark roast 100%', n: 1, dear: 1, dearTotal: 10.5, dearPrices: 1 },
                 { d: null, n: 1, dear: 1, dearTotal: 7, dearPrices: 1 }
             ]
+        )
+    })
+
+    check(
+        'aggregate: groups by ranges of a value, in their declared order; outside every range, the null group',
+        async (s) => {
+            const all = new ProductCriteria()
+            const n = { n: Measure.count() }
+            assert.equal(
+                await s.products.aggregate(all, {
+                    groupBy: {
+                        band: Group.ranges('price', {
+                            cheap: { to: 5 },
+                            middle: { from: 5, to: 10 },
+                            dear: { from: 10 }
+                        })
+                    },
+                    measures: n
+                }),
+                [
+                    { band: 'cheap', n: 2 },
+                    { band: 'middle', n: 1 },
+                    { band: 'dear', n: 2 }
+                ]
+            )
+            // a bound is included at its start, left out at its end; the gaps are the null group
+            const gaps = {
+                groupBy: { band: Group.ranges('price', { dear: { from: 10.5 }, low: { to: 4.25 } }) },
+                measures: n
+            }
+            assert.equal(await s.products.aggregate(all, gaps), [
+                { band: 'dear', n: 2 },
+                { band: 'low', n: 1 },
+                { band: null, n: 2 }
+            ])
+            assert.equal(await s.products.aggregate(all, { ...gaps, orderBy: [{ by: 'band', desc: true }] }), [
+                { band: null, n: 2 },
+                { band: 'low', n: 1 },
+                { band: 'dear', n: 2 }
+            ])
+            await assert.rejects(
+                s.products.aggregate(all, {
+                    groupBy: { b: Group.ranges('price', { a: { to: 6 }, b: { from: 5 } }) },
+                    measures: n
+                }),
+                InvalidRequestException
+            )
+            await assert.rejects(
+                s.products.aggregate(all, {
+                    groupBy: { b: Group.ranges('price', { a: { from: 6, to: 6 } }) },
+                    measures: n
+                }),
+                InvalidRequestException
+            )
+        }
+    )
+
+    check('aggregate: groups by named criteria, the first a row meets; none met, the null group', async (s) => {
+        const all = new ProductCriteria()
+        const kinds = Group.cases({
+            dear: products((c) => c.price().gt(8)),
+            c: products((c) => c.name().startingWith('C')),
+            everything: new ProductCriteria()
+        })
+        assert.equal(
+            await s.products.aggregate(all, {
+                groupBy: { kind: kinds },
+                measures: { n: Measure.count(), total: Measure.sum('price') }
+            }),
+            [
+                { kind: 'dear', n: 2, total: 21 },
+                { kind: 'c', n: 1, total: 7 },
+                { kind: 'everything', n: 2, total: 7.25 }
+            ]
+        )
+        const some = Group.cases({
+            dear: products((c) => c.price().gt(8)),
+            c: products((c) => c.name().startingWith('C'))
+        })
+        assert.equal(
+            await s.products.aggregate(all, {
+                groupBy: { kind: some, d: 'description' },
+                measures: { n: Measure.count() }
+            }),
+            [
+                { kind: 'dear', d: 'Chocolate cake', n: 1 },
+                { kind: 'dear', d: 'Dark roast 100%', n: 1 },
+                { kind: 'c', d: null, n: 1 },
+                { kind: null, d: 'Green_leaf', n: 1 },
+                { kind: null, d: 'orange JUICE', n: 1 }
+            ]
+        )
+    })
+
+    check('aggregate: first and last — the value of the row with the lowest and the highest of a field', async (s) => {
+        const all = new ProductCriteria()
+        const measures = {
+            cheapest: Measure.first('name', 'price'),
+            lastByName: Measure.last('name', 'name'),
+            firstDescription: Measure.first('description', 'name'),
+            // the rows without a description aside
+            lastDescribed: Measure.last('name', 'description'),
+            dearCheapest: Measure.filtered(
+                Measure.first('name', 'price'),
+                products((c) => c.price().gt(5))
+            )
+        }
+        assert.equal(await s.products.aggregate(all, { measures }), [
+            {
+                cheapest: 'Juice',
+                lastByName: 'Tea',
+                firstDescription: 'Chocolate cake',
+                lastDescribed: 'Juice',
+                dearCheapest: 'Cocoa'
+            }
+        ])
+        assert.equal(
+            await s.products.aggregate(all, {
+                groupBy: { band: Group.ranges('price', { cheap: { to: 5 }, dear: { from: 5 } }) },
+                measures: { first: Measure.first('name', 'price'), price: Measure.first('price', 'price') }
+            }),
+            [
+                { band: 'cheap', first: 'Juice', price: 3 },
+                { band: 'dear', first: 'Cocoa', price: 7 }
+            ]
+        )
+        const none = products((c) => c.price().gt(100))
+        assert.equal(await s.products.aggregate(none, { measures: { first: Measure.first('name', 'price') } }), [
+            { first: null }
+        ])
+    })
+
+    check('aggregate: per — the first groups of each value of an outer key, in the order asked for', async (s) => {
+        const all = new ProductCriteria()
+        const spec = {
+            groupBy: { band: Group.ranges('price', { cheap: { to: 5 }, dear: { from: 5 } }), name: 'name' },
+            measures: { p: Measure.sum('price') },
+            orderBy: [{ by: 'band' }, { by: 'p', desc: true }]
+        } as const
+        // a tie on the order (Coffee and Cake, 10.5) is broken by the group keys
+        assert.equal(await s.products.aggregate(all, { ...spec, limit: 1, per: ['band'] }), [
+            { band: 'cheap', name: 'Tea', p: 4.25 },
+            { band: 'dear', name: 'Cake', p: 10.5 }
+        ])
+        assert.equal(await s.products.aggregate(all, { ...spec, limit: 2, per: ['band'] }), [
+            { band: 'cheap', name: 'Tea', p: 4.25 },
+            { band: 'cheap', name: 'Juice', p: 3 },
+            { band: 'dear', name: 'Cake', p: 10.5 },
+            { band: 'dear', name: 'Coffee', p: 10.5 }
+        ])
+        // by the measure first: the groups of every band, interleaved
+        assert.equal(
+            (await s.products.aggregate(all, { ...spec, orderBy: [{ by: 'p' }], limit: 1, per: ['band'] })).map(
+                (r) => r.name
+            ),
+            ['Juice', 'Cocoa']
+        )
+        await assert.rejects(s.products.aggregate(all, { ...spec, per: ['band'] }), InvalidRequestException)
+        await assert.rejects(
+            s.products.aggregate(all, { ...spec, limit: 1, per: ['p' as 'band'] }),
+            InvalidRequestException
+        )
+        await assert.rejects(
+            s.products.aggregate(all, { ...spec, limit: 1, per: ['band', 'name'] }),
+            InvalidRequestException
         )
     })
 

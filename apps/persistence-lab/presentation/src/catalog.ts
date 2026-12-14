@@ -429,7 +429,8 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'aggregates',
         title: 'Aggregates',
         icon: 'sigma',
-        summary: 'Group, count, sum, average, minimum and maximum — exact decimals included.',
+        summary:
+            'Group, count, sum, average, minimum and maximum, by ranges, a top-N per group — exact decimals included.',
         libraries: ['sql'],
         intro: [
             '`aggregate` takes the criteria’s conditions, a grouping and measures (`Measure.count`, `sum`, `avg`, ' +
@@ -450,6 +451,22 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                         options: ['KIND', 'CATEGORY', 'SITUATION', 'NONE']
                     },
                     { kind: 'select', name: 'kind', label: 'Only kind', initial: '', options: ['', ...PRODUCT_KINDS] }
+                ]
+            },
+            {
+                id: 'bands',
+                title: 'Price bands, and the dearest per kind',
+                lesson: [
+                    'Two aggregates. The first groups by kind and by **ranges** of the price (`Group.ranges`): each ' +
+                        'product counts in the band it falls in, the bands in their declared order. Its ' +
+                        "`Measure.first('name', 'price')` is the name of the cheapest product of each band.",
+                    'The second is a **top-N inside each group**: the `top` dearest products of each kind, with ' +
+                        "`limit` and `per: ['kind']` — SQL’s `row_number() OVER (PARTITION BY …)`, cut outside the " +
+                        'grouped query.'
+                ],
+                inputs: [
+                    { kind: 'select', name: 'kind', label: 'Only kind', initial: '', options: ['', ...PRODUCT_KINDS] },
+                    { kind: 'int', name: 'top', label: 'Dearest per kind', initial: 3, min: 1, max: 10 }
                 ]
             },
             {

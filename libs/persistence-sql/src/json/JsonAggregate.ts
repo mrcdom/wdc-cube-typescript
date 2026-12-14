@@ -11,6 +11,9 @@ import {
     type AggregateOrder,
     type Measure as DomainMeasure,
     type MeasureOptions as DomainMeasureOptions,
+    type CaseGroup,
+    type RangeGroup,
+    type TileGroup,
     type TimeGroup
 } from 'wdc-persistence-domain'
 import { inline, inlineText, sql, type Condition, type Field } from '../sql/Field.js'
@@ -78,6 +81,20 @@ export const Measure = {
      * The measure over the rows of its group that also meet `where` — `FILTER (WHERE …)`, after the aggregate
      * function; the groups are the same. A group none of whose rows meet it answers as over no row.
      */
+    first<T = never>(
+        over: string | NoInfer<MeasureExpression<T>>,
+        by: string | NoInfer<MeasureExpression<T>>,
+        options?: MeasureOptions
+    ): Measure<T> {
+        return { fn: 'first', over, by, kind: options?.kind }
+    },
+    last<T = never>(
+        over: string | NoInfer<MeasureExpression<T>>,
+        by: string | NoInfer<MeasureExpression<T>>,
+        options?: MeasureOptions
+    ): Measure<T> {
+        return { fn: 'last', over, by, kind: options?.kind }
+    },
     filtered<T>(measure: Measure<T>, where: NoInfer<MeasureCondition<T>>): Measure<T> {
         return { ...measure, where }
     }
@@ -92,6 +109,9 @@ export type GroupKey<T> =
     | MeasureExpression<T>
     | { readonly over: string | MeasureExpression<T>; readonly kind?: JsonValueKindName }
     | TimeGroup
+    | RangeGroup
+    | CaseGroup<{ bivariance(table: T, ctx: QueryContext): Condition | null | undefined }['bivariance']>
+    | TileGroup
 
 /**
  * What to aggregate over a mapping (`JsonQuery.aggregate`): the rows its conditions select, grouped by keys, with one
@@ -118,6 +138,7 @@ export interface AggregateSpec<B, T, G extends string, M extends string> {
     readonly orderBy?: readonly AggregateOrder<NoInfer<G | M>>[]
     /** The first groups only, in that order (`LIMIT`); none: every group. */
     readonly limit?: number
+    readonly per?: readonly NoInfer<G>[]
 }
 
 /**
@@ -149,7 +170,8 @@ export function measureSql(
     measure: Measure<unknown>,
     field: Field<unknown> | undefined,
     fieldKind: JsonValueKind<unknown> | undefined,
-    filter?: Condition | null
+    filter?: Condition | null,
+    by?: Field<unknown>
 ): { expr: Field<unknown>; kind: JsonValueKind<unknown> } {
     const need = (): Field<unknown> => {
         if (field === undefined)
@@ -183,5 +205,19 @@ export function measureSql(
             return { expr: filtered(sql`min(${need()})`), kind: own ?? JsonValueKinds.f64 }
         case 'max':
             return { expr: filtered(sql`max(${need()})`), kind: own ?? JsonValueKinds.f64 }
+        case 'first':
+        case 'last': {
+            if (by === undefined) {
+                throw new InvalidRequestException(`aggregate: ${measure.fn} needs a field to order by`)
+            }
+            // the value of the row with the lowest (highest) `by`; the rows without one aside
+            const direction = inline(measure.fn === 'first' ? 'ASC' : 'DESC')
+            const present = sql`${by} IS NOT NULL`
+            const where = filter == null ? present : sql`${present} AND (${filter})`
+            return {
+                expr: sql`(array_agg(${need()} ORDER BY ${by} ${direction}) FILTER (WHERE ${where}))[1]`,
+                kind: own ?? JsonValueKinds.f64
+            }
+        }
     }
 }

@@ -291,11 +291,31 @@ const rows = await SALES.aggregate(
 
 - **Groups:** a field by name (its `exact` field), or a period of a date field — `Group.day`, `Group.month`,
   `Group.year` — written in the field's `format`. A document without the field is the `null` group, as SQL's `GROUP
-  BY` makes it. No groups: one row, even over no documents.
-- **Measures:** `count`, `countDistinct`, `sum`, `avg`, `min`, `max`, and `Measure.filtered(measure, condition)`, a
-  measure over the documents of the group that match a query too (SQL's `FILTER (WHERE …)`). As in SQL, a `sum` over
-  no values is `null`, a count over none is 0; a `sum` of a `dec` field keeps its scale as text; `scale` rounds half
-  away from zero.
+  BY` makes it. No groups: one row, even over no documents. `Group.tile(field, zoom)` groups a point field
+  (`addGeoPoint`) by its web map tile, `zoom/x/y` (`geotile_grid`).
+- **Ranges and named conditions:** `Group.ranges` and `Group.cases` have no source in the `composite` aggregation, so
+  each of their groups is read apart: with its condition (a case's without those before it, so a document is in the
+  first it meets) and one reading more for the null group. Several such keys read every combination, up to 256.
+- **Measures:** `count`, `countDistinct`, `sum`, `avg`, `min`, `max`, `first`, `last`, and
+  `Measure.filtered(measure, condition)`, a measure over the documents of the group that match a query too (SQL's
+  `FILTER (WHERE …)`). As in SQL, a `sum` over no values is `null`, a count over none is 0; a `sum` of a `dec` field
+  keeps its scale as text; `scale` rounds half away from zero. `first(over, by)` is a `top_hits` of one document,
+  sorted by `by`, among those that have it, reading `over` from its doc values.
+- **A top-N per group:** `per: ['region']` with a `limit` keeps the first `limit` groups of each region, in the
+  order asked for — over every group read, so exact.
+- **Over the elements of a nested list:** a name `list.field` is a field of the elements of a nested list. The
+  aggregate then runs inside a `nested` aggregation, over the elements of the documents `where` selects — and the
+  conditions of `where` over that list (its `nested` clauses that the query requires, not those under an OR or a
+  NOT) are said again inside it, so only the elements that meet them count. Every field of one aggregate is of the
+  documents or of the elements of the same list; a case key is over the documents only.
+- **A distinct count by partitions:** a field declared with `partitions: { path, count }` keeps, beside its value,
+  the partition of the value (a stable hash, or the `of` given — what an index loaded by others must use too). Its
+  `countDistinct` is then read with the groups: a `cardinality` per partition, each exact below its precision
+  (40 000 values), summed; a partition past it is refused (`ResultTooLargeException`), as more partitions in the
+  index than the mapping declares (`InvalidRequestException`).
+- **Approximate, when asked:** `{ approximate: true }` answers a top-N by a measure in one `terms` aggregation —
+  faster over many groups, approximate across shards as Elasticsearch warns — for one key over a field, a `limit`, no
+  `per`, and an order first by a `count`, `sum`, `avg`, `min` or `max`; the null group is read exactly, apart.
 - **How it reads:** the groups come from a `composite` aggregation read to its end, page by page (`pageSize`, up to
   10 000 buckets and what `search.max_buckets` allows); the order and the `limit` are applied over every group. A
   `terms` aggregation ordered by a measure is approximate across shards; this is not, and the cost is one search per
@@ -307,7 +327,8 @@ const rows = await SALES.aggregate(
   `InvalidRequestException`.
 
 A repository that implements the domain's `AggregatingRepository` passes the spec on, with its criteria translated:
-`Aggregates.mapWhere(spec, (c) => conditions(DOCS, c))` turns the criteria of each filtered measure into a query.
+`Aggregates.mapWhere(spec, (c) => conditions(DOCS, c))` turns the criteria of each filtered measure and of each case
+key into a query.
 
 ## Writes
 
@@ -398,6 +419,11 @@ closes points in time.
 
 Relations: nested lists, the children and the parent of a parent-child join, references to another index, the
 semi-join (`values`, `inValues`), the window of inner hits, and the index mapping of a join.
+
+Aggregates: ranges and named conditions as group keys, a map tile (`Group.tile` over `addGeoPoint`), `first` and
+`last`, a top-N per group (`per`), the aggregate over the elements of a nested list (`list.field`, with the nested
+criteria said again inside), a distinct count by partitions (`partitions` of a field, written with the value), and
+`approximate` for a top-N in one `terms`. Every reading is now a `filter` aggregation holding the composite one.
 
 Aggregates: `aggregate` over a `composite` aggregation read to its end, with groups by field and by period
 (`Group.day`/`month`/`year`), the measures of the domain and filtered measures, the order and `limit` over every group,

@@ -134,10 +134,25 @@ function elements(list: NestedList, value: unknown): Doc[] | null {
         const doc: Doc = {}
         for (const field of fields) {
             const v = (item as Bean | null)?.[field.name]
-            if (v !== undefined) setAt(doc, field.path, writeValue(field, v))
+            if (v !== undefined) write(doc, field, v)
         }
         return doc
     })
+}
+
+/** A field's value into the document, and its partition beside it when the field has partitions. */
+function write(doc: Doc, field: DocField, value: unknown): void {
+    const written = writeValue(field, value)
+    setAt(doc, field.path, written)
+    if (field.partitions !== undefined) {
+        const p = written === null ? null : field.partitions.of(value)
+        if (p !== null && (!Number.isInteger(p) || p < 0 || p >= field.partitions.count)) {
+            throw new InvalidRequestException(
+                `the partition of ${field.name} is from 0 to ${field.partitions.count - 1}, not ${String(p)}`
+            )
+        }
+        setAt(doc, field.partitions.path, p)
+    }
 }
 
 /** The fields of a bean a mapping writes: its own fields, but the one that is the `_id`. */
@@ -151,7 +166,7 @@ export function documentOf(fields: readonly DocField[], lists: readonly NestedLi
     const doc: Doc = {}
     for (const field of written(fields)) {
         const value = b[field.name]
-        if (value !== undefined) setAt(doc, field.path, writeValue(field, value))
+        if (value !== undefined) write(doc, field, value)
     }
     for (const list of lists) {
         const value = b[list.name]
@@ -182,7 +197,7 @@ export function partialOf(
     let any = false
     for (const field of written(fields)) {
         if (field === id || !changed(field.name)) continue
-        setAt(doc, field.path, writeValue(field, n[field.name]))
+        write(doc, field, n[field.name])
         any = true
     }
     for (const list of lists) {

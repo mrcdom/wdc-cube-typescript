@@ -707,3 +707,77 @@ describe('aggregate: the requests', () => {
         expect(await docs.aggregate({ measures: { n: Measure.count() } })).toEqual([{ n: 4 }])
     })
 })
+
+describe('DocQuery — distinctValues', () => {
+    /** An executor that answers every search with these aggregations, and records the requests. */
+    function answering(aggregations: object) {
+        const sent: EsSearchRequest[] = []
+        const executor = {
+            search(request: EsSearchRequest): Promise<EsSearchResponse> {
+                sent.push(request)
+                return Promise.resolve({ hits: { total: { value: 0, relation: 'eq' }, hits: [] }, aggregations })
+            }
+        }
+        return { sent, docs: newsDocs(executor) }
+    }
+
+    it('a domain: the terms by key, one more than the candidates, and the missing ones as the blank', async () => {
+        const { sent, docs } = answering({
+            values: {
+                sum_other_doc_count: 0,
+                buckets: [
+                    { key: '', doc_count: 2 },
+                    { key: 'b', doc_count: 1 },
+                    { key: 'A', doc_count: 3 }
+                ]
+            },
+            blank: { doc_count: 1 }
+        })
+        const answer = await docs.distinctValues('tags', { term: { 'stats.views': 1 } }, { limit: 10 })
+        expect(sent[0]).toEqual({
+            index: 'news',
+            query: { bool: { filter: [{ term: { kind: 'news' } }, { term: { 'stats.views': 1 } }] } },
+            size: 0,
+            aggs: {
+                values: { terms: { field: 'tags', size: 300, order: { _key: 'asc' } } },
+                blank: { missing: { field: 'tags' } }
+            }
+        })
+        // a tag written '' counts as blank (absentOrEmpty), with the documents without one
+        expect(answer).toEqual({
+            values: [
+                { value: null, count: 3 },
+                { value: 'A', count: 3 },
+                { value: 'b', count: 1 }
+            ],
+            more: false
+        })
+    })
+
+    it('a text: those that start with it on the folded field, then those that have it, the first left out', async () => {
+        const { sent, docs } = answering({ values: { buckets: [] } })
+        await docs.distinctValues('title', null, { limit: 5, text: ' São*? ' })
+        expect(sent.map((r) => r.query)).toEqual([
+            { bool: { filter: [{ term: { kind: 'news' } }, { prefix: { 'title.sort': { value: 'sao*?' } } }] } },
+            {
+                bool: {
+                    filter: [{ term: { kind: 'news' } }, { wildcard: { 'title.sort': { value: '*sao\\*\\?*' } } }],
+                    must_not: [{ prefix: { 'title.sort': { value: 'sao*?' } } }]
+                }
+            }
+        ])
+        expect(sent[0]!.aggs).toEqual({
+            values: { terms: { field: 'title.keyword', size: 300, order: { _key: 'asc' } } }
+        })
+    })
+
+    it('refuses a text on a field with no folded subfield, or of another kind; a blank text asks nothing', async () => {
+        const { sent, docs } = answering({})
+        await expect(docs.distinctValues('id', null, { limit: 5, text: 'a' })).rejects.toThrow(InvalidRequestException)
+        await expect(docs.distinctValues('views', null, { limit: 5, text: '1' })).rejects.toThrow(
+            InvalidRequestException
+        )
+        expect(await docs.distinctValues('title', null, { limit: 5, text: '   ' })).toEqual({ values: [], more: false })
+        expect(sent).toEqual([])
+    })
+})

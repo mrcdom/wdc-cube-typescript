@@ -241,6 +241,29 @@ const found = await TEACHERS.fetch(prj, T.inValues(TEACHERS.field('subjectCode')
 `toIndexMapping()` of the parent of a join holds the fields of its children and the `join` field with its relations;
 a child's gives its parent's. A nested list maps to `{ "type": "nested" }` with the fields of its element.
 
+## Distinct values
+
+`distinctValues(name, where, options)` is the domain's `distinctValues`: the values of a field over the documents that
+match, with their counts, the blank first — what a filter panel offers. One search: a `terms` by key, of up to 300
+candidates or one more than the limit, and a `missing` for the blank; the values are then put in the domain's order
+(`DistinctValuesRule`), the same on SQL and Orama, not the bytes of the `terms`. A text field declared
+`blank: 'absentOrEmpty'` counts its `''` as blank.
+
+With a `text`, an autocomplete: the values that start with it (`prefix`), and, if they do not fill the list, those
+that have it elsewhere (`wildcard` `*text*`, the first left out) — two searches, since in a `terms` by bytes the first
+could fall beyond the candidates. Both read a keyword subfield that holds the value folded: a `sort` subfield, or a
+`fold` one when the order should read the value as it is.
+
+```ts
+.addStr('city', 'city', { fold: 'city.fold' })   // a subfield with the wdc_sort normalizer, for distinctValues
+
+await CITIES.distinctValues('city', conditions(Criteria.without(criteria, 'city')), { limit: 5, text: 'sao' })
+// { values: [{ value: 'São Paulo', count: 12 }, { value: 'São Carlos', count: 3 }, …], more: true }
+```
+
+A text on a field with no folded subfield, or of another kind, is refused with `InvalidRequestException`, and so is a
+JSON or date-time field.
+
 ## Aggregates
 
 `DocQuery.aggregate(spec, options)` takes the domain's `AggregateSpec` — group keys and measures over the bean's fields
@@ -379,6 +402,9 @@ semi-join (`values`, `inValues`), the window of inner hits, and the index mappin
 Aggregates: `aggregate` over a `composite` aggregation read to its end, with groups by field and by period
 (`Group.day`/`month`/`year`), the measures of the domain and filtered measures, the order and `limit` over every group,
 exact distinct counts, and the ceilings `maxGroups` and `maxDistinct` (`DocAggregateSpec`, `DocAggregateOptions`).
+
+Distinct values: `distinctValues`, the domain of a field and its autocomplete, and the `fold` option of a text field
+(a folded keyword subfield that the order does not read).
 
 Writes: `insert`, `save`, `update` of the changed fields, `deleteById`, `deleteWhere`, `bulk` (`BulkWriteException`),
 optimistic concurrency (`setVersioned`, `versionOf`, `ConcurrentUpdateException`), an id in `_id` alone, the

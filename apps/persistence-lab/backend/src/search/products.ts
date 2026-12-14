@@ -4,6 +4,7 @@ import {
     Measure,
     RowCap,
     type AggregateRow,
+    type DistinctValuesOptions,
     type QueryAmbient,
     type StreamOptions
 } from 'wdc-persistence-domain'
@@ -242,8 +243,8 @@ export class DocProductSearchRepository extends ProductSearchRepository {
         })
     }
 
-    valuesOf(facet: ProductFacet, criteria: ProductCriteria): Promise<unknown[]> {
-        return this.docs.values(facet, conditions(this.docs, criteria), { max: 1000 })
+    distinctValues(field: ProductFacet, criteria: ProductCriteria | null | undefined, options: DistinctValuesOptions) {
+        return this.docs.distinctValues(field, conditions(this.docs, criteria), options)
     }
 
     releasesByMonth(criteria: ProductCriteria): Promise<AggregateRow<string>[]> {

@@ -351,6 +351,11 @@ continues after the sort values of the last row (`search_after`), in an opaque c
 order. `stream` reads in steps of up to 10 000 over a point in time, a view of the index that does not change while
 the export runs, and closes it on every exit.
 
+**A filter panel reads the domain of each field.** `distinctValues` answers the values of a field with their
+counts, the blank first, or, with a text, those that have it (an autocomplete); `Criteria.without` leaves out the
+field's own filter and keeps the server's restrictions (`anyOf`). The engine reads the candidates, and the library
+orders them by its own rule, so PostgreSQL, Elasticsearch and Orama give the same list.
+
 **Aggregates answer in typed rows.** A composite aggregation reads the groups, with measures (filtered measures
 included) and month or day groups. The limits of the engine, 10 000 hits and 65 536 buckets, are checked before the
 request is sent.

@@ -15,6 +15,7 @@ import {
     ProjectionValues,
     RowCap,
     type AggregateSpec,
+    type DistinctValuesOptions,
     type StreamOptions
 } from 'wdc-persistence-domain'
 import { type Catalog, type Product, ProductCriteria, type ProductReader } from 'wdc-persistence-conformance'
@@ -24,7 +25,10 @@ import type { DocSort } from '../DocField.js'
 import { EsCriterionTranslator as T } from '../EsCriterionTranslator.js'
 import type { EsExecutor, EsQuery } from '../EsExecutor.js'
 
-/** The products' mapping: the name and the description compared as keywords; the description searched by words. */
+/**
+ * The products' mapping: the name and the description compared and ordered as keywords, each with a folded subfield for
+ * the values searched by a text; the description searched by words.
+ */
 export function productDocs(index: string, executor: EsExecutor): DocQuery<Product> {
     // prettier-ignore
     return new DocMappingBuilder<Product>()
@@ -33,9 +37,9 @@ export function productDocs(index: string, executor: EsExecutor): DocQuery<Produ
         .setExecutor(() => executor)
         .setId('id')
         .addI64('id')
-        .addStr('name')
+        .addStr('name', 'name', { fold: 'name.fold' })
         .addF64('price')
-        .addStr('description', 'description', { words: 'description.words' })
+        .addStr('description', 'description', { words: 'description.words', fold: 'description.fold' })
         .build()
 }
 
@@ -122,6 +126,10 @@ export class EsProductRepository extends AbstractReadOnlyRepository<Product, Pro
         // each filtered measure's criteria, as the repository's own: a filter of its own inside each group
         const measures = Aggregates.mapWhere(spec, (c) => conditions(this.docs, c) ?? { match_all: {} })
         return this.docs.aggregate({ ...measures, where: conditions(this.docs, criteria) })
+    }
+
+    distinctValues(field: string, criteria: ProductCriteria | null | undefined, options: DistinctValuesOptions) {
+        return this.docs.distinctValues(field as keyof Product, conditions(this.docs, criteria), options)
     }
 
     override stream(criteria: ProductCriteria, options: StreamOptions) {

@@ -342,6 +342,28 @@ const rows = await SALES.aggregate(
 
 For anything else, `Select` has `groupBy(...)` and `having(...)`.
 
+## Distinct values
+
+`JsonQuery.distinctValues(name, where, options)` is the domain's `distinctValues` for a scalar field of the mapping:
+the values of the rows the where clause selects, with their counts, the blank first — the options of a filter panel.
+With a `text`, the values that have it, accents and case aside — an autocomplete: those that start with it
+(`wdc_fold(col) LIKE 'sao%'`) and, if they do not fill the list, those that have it elsewhere, in a second
+statement. The text is taken literally (its `%` and `_` escaped). `wdc_fold` comes from `wordsDdl()`. The order is the
+domain's (`DistinctValuesRule`), the same on every backend, not the collation's.
+
+```ts
+distinctValues(field: string, criteria: ProductCriteria | null | undefined, options: DistinctValuesOptions) {
+  return PRODUCT.distinctValues(field as keyof Product, (t, q) => q.where(conditions(t, criteria)), options)
+}
+// await products.distinctValues('state', Criteria.without(criteria, 'state'), { limit: 30 })
+// { values: [{ value: null, count: 2 }, { value: 'RJ', count: 40 }, { value: 'SP', count: 75 }], more: false }
+```
+
+The values are read grouped (`GROUP BY col ORDER BY col LIMIT 301`): up to 300 candidates, or one more than the
+limit, then ordered by the domain's rule and cut. A field with more values than the candidates says so (`more`), and
+which ones come is then the collation's; the blank is counted apart. A text is refused on a field that is not text,
+and a JSON, binary or date-time field is refused.
+
 ## Writing owned lists
 
 `insertInto(t).values(items, (row, item, i) => row.set(…))` inserts many rows in one statement (a column a row leaves
@@ -485,6 +507,9 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: `JsonQuery.distinctValues`, the domain's `distinctValues` over a scalar field: grouped counts, the blank
+counted apart, and the text of an autocomplete compared folded. `wordsDdl()` creates `wdc_fold(text)` as well.
 
 Added: filtered measures (`Measure.filtered`, `MeasureCondition`) and periods of a date field as group keys
 (`Group.day`/`month`/`year`). Breaking: `Measure` takes the domain's type of its condition.

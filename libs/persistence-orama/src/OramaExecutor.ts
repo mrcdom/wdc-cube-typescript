@@ -27,7 +27,7 @@ import type {
 } from 'wdc-persistence-elastic'
 
 import { parseDate } from './dates.js'
-import { BACKEND, KEY, OramaIndex, textOf, valueAt, type IndexedField, type Stored } from './OramaIndex.js'
+import { BACKEND, KEY, OramaIndex, present, textOf, valueAt, type IndexedField, type Stored } from './OramaIndex.js'
 
 /** The options of {@link oramaExecutor}. */
 export interface OramaExecutorOptions {
@@ -128,6 +128,23 @@ class Translator {
         return and(conds)
     }
 
+    /**
+     * The documents whose folded value (a keyword subfield with the `wdc_sort` normalizer) passes the test: a prefix, or
+     * a `*text*` wildcard, over the values the documents hold, folded as the normalizer folds them.
+     */
+    #folded(path: string, kind: string, test: (folded: string) => boolean): Cond {
+        const field = this.#field(path)
+        if (field === undefined) return false
+        if (field.kind !== 'sort') throw unsupported(`${kind} on the ${field.kind} field ${path}`)
+        const ids: string[] = []
+        for (const [id, stored] of this.index.docs) {
+            const raw = valueAt(stored.source, field.source)
+            const values = Array.isArray(raw) ? raw : [raw]
+            if (values.some((v) => present(v) && test(Words.fold(textOf(v))))) ids.push(id)
+        }
+        return ids.length === 0 ? false : { [KEY]: { in: ids } }
+    }
+
     /** The documents whose words start with each word asked (`operator: and`) or with one of them (`or`). */
     async #words(path: string, body: unknown): Promise<Cond> {
         const field = this.#field(path)
@@ -193,8 +210,19 @@ class Translator {
                 const [path, params] = single(body, 'match')
                 return this.#words(path, params)
             }
+            case 'prefix': {
+                const [path, params] = single(body, 'prefix')
+                const asked = textOf(clauseValue(params, 'prefix'))
+                return this.#folded(path, 'prefix', (folded) => folded.startsWith(asked))
+            }
+            case 'wildcard': {
+                const [path, params] = single(body, 'wildcard')
+                const inner = containsPattern(textOf(clauseValue(params, 'wildcard')))
+                if (inner === undefined) throw unsupported('a wildcard other than *text*')
+                return this.#folded(path, 'wildcard', (folded) => folded.includes(inner))
+            }
             default:
-                // wildcard, prefix, regexp, fuzzy, nested, has_child, has_parent, geo…: no index of Orama answers them
+                // regexp, fuzzy, nested, has_child, has_parent, geo…: no index of Orama answers them
                 throw unsupported(kind)
         }
     }
@@ -358,6 +386,131 @@ function merge(
     return out
 }
 
+/** The value of a `prefix` or `wildcard` clause, refused case-insensitive (the folded subfield is the way). */
+function clauseValue(params: unknown, clause: string): unknown {
+    if (typeof params !== 'object' || params === null) return params
+    const p = params as Obj
+    if (p['case_insensitive'] === true) throw unsupported(`${clause} with case_insensitive`)
+    return p['value'] ?? p['wildcard']
+}
+
+/** The literal of a `*literal*` wildcard, its escapes undone; `undefined` for any other pattern. */
+function containsPattern(pattern: string): string | undefined {
+    if (pattern.length < 2 || !pattern.startsWith('*') || !pattern.endsWith('*')) return undefined
+    const body = pattern.slice(1, -1)
+    let out = ''
+    for (let i = 0; i < body.length; i++) {
+        const ch = body[i]!
+        if (ch === '\\') {
+            const next = body[i + 1]
+            if (next === undefined) return undefined
+            out += next
+            i++
+        } else if (ch === '*' || ch === '?') {
+            return undefined
+        } else {
+            out += ch
+        }
+    }
+    return out
+}
+
+/** An aggregation the executor computes: the values of a field (`terms`), or the documents without it (`missing`). */
+type AggregationPlan =
+    | {
+          readonly name: string
+          readonly kind: 'terms'
+          readonly field: IndexedField
+          readonly size: number
+          readonly byKey?: 'asc' | 'desc'
+      }
+    | { readonly name: string; readonly kind: 'missing'; readonly field: IndexedField | undefined }
+
+const TERMS_KINDS = new Set(['keyword', 'number', 'date', 'boolean'])
+
+function planAggregation(index: OramaIndex, name: string, agg: unknown): AggregationPlan {
+    const entries = Object.entries(agg as Obj)
+    const [kind, body] = entries[0] ?? []
+    if (entries.length !== 1) throw unsupported(`the aggregation ${name}, with sub-aggregations`)
+    const params = body as { field?: unknown; size?: unknown; order?: unknown }
+    if (kind === 'missing') return { name, kind, field: index.field(String(params.field)) }
+    if (kind !== 'terms') throw unsupported(`the ${kind} aggregation (${name})`)
+    const field = index.field(String(params.field))
+    if (field === undefined || !TERMS_KINDS.has(field.kind))
+        throw unsupported(`a terms aggregation over the ${field?.kind ?? 'unmapped'} field ${String(params.field)}`)
+    const order = params.order as { _key?: unknown } | undefined
+    if (order !== undefined && (Object.keys(order).length !== 1 || (order._key !== 'asc' && order._key !== 'desc')))
+        throw unsupported('a terms order other than by _key')
+    return {
+        name,
+        kind,
+        field,
+        size: typeof params.size === 'number' ? params.size : 10,
+        ...(order === undefined ? {} : { byKey: order._key as 'asc' | 'desc' })
+    }
+}
+
+type BucketOut = { key: string | number; key_as_string?: string; doc_count: number }
+
+/** A value as a bucket's key, as Elasticsearch gives it for the field's kind. */
+function bucketKey(field: IndexedField, value: unknown): Omit<BucketOut, 'doc_count'> {
+    switch (field.kind) {
+        case 'number':
+            return { key: Number(value) }
+        case 'boolean': {
+            const yes = value === true || value === 'true'
+            return { key: yes ? 1 : 0, key_as_string: String(yes) }
+        }
+        case 'date':
+            return { key: textOf(value), key_as_string: textOf(value) }
+        default:
+            return { key: textOf(value) }
+    }
+}
+
+function compareKeys(a: string | number, b: string | number): number {
+    if (typeof a === 'number' && typeof b === 'number') return a - b
+    const x = String(a)
+    const y = String(b)
+    return x === y ? 0 : x < y ? -1 : 1
+}
+
+/** An aggregation over the documents that matched, as Elasticsearch answers it. */
+function aggregate(index: OramaIndex, plan: AggregationPlan, matched: readonly string[]): object {
+    if (plan.kind === 'missing') {
+        const field = plan.field
+        const count = matched.filter(
+            (id) => field === undefined || !present(valueAt(index.docs.get(id)!.source, field.source))
+        ).length
+        return { doc_count: count }
+    }
+    const counts = new Map<string, BucketOut>()
+    for (const id of matched) {
+        const raw = valueAt(index.docs.get(id)!.source, plan.field.source)
+        const seen = new Set<string>()
+        for (const value of Array.isArray(raw) ? raw : [raw]) {
+            if (!present(value)) continue
+            const key = bucketKey(plan.field, value)
+            const name = String(key.key)
+            if (seen.has(name)) continue
+            seen.add(name)
+            const bucket = counts.get(name)
+            if (bucket === undefined) counts.set(name, { ...key, doc_count: 1 })
+            else bucket.doc_count++
+        }
+    }
+    const sorted = [...counts.values()].sort((a, b) =>
+        plan.byKey === undefined
+            ? b.doc_count - a.doc_count || compareKeys(a.key, b.key)
+            : plan.byKey === 'asc'
+              ? compareKeys(a.key, b.key)
+              : compareKeys(b.key, a.key)
+    )
+    const kept = sorted.slice(0, plan.size)
+    const other = sorted.slice(plan.size).reduce((sum, b) => sum + b.doc_count, 0)
+    return { doc_count_error_upper_bound: 0, sum_other_doc_count: other, buckets: kept }
+}
+
 // :: The executor
 
 /**
@@ -410,33 +563,16 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
         const order = new Order(index, request.sort)
         const from = request.from ?? 0
         const size = request.size ?? 10
-        const aggs = Object.entries(request.aggs ?? {})
-        const facets: { [prop: string]: { limit: number } } = {}
-        for (const [aggName, agg] of aggs) {
-            const terms = (agg as { terms?: { field?: string; size?: number } }).terms
-            const kind = Object.keys(agg)[0]
-            if (terms === undefined || Object.keys(agg).length !== 1)
-                throw unsupported(`the ${kind} aggregation (${aggName})`)
-            const field = index.field(String(terms.field))
-            if (field?.kind !== 'keyword')
-                throw unsupported(`a terms aggregation over the ${field?.kind ?? 'unmapped'} field ${terms.field}`)
-            facets[field.prop!] = { limit: terms.size ?? 10 }
-        }
-        const answer = (hits: EsHit[], total: number, buckets: { [prop: string]: { [value: string]: number } }) => {
-            const aggregations = Object.fromEntries(
-                aggs.map(([aggName, agg]) => {
-                    const field = index.field(String((agg as { terms: { field: string } }).terms.field))!
-                    const values = Object.entries(buckets[field.prop!] ?? {})
-                    return [aggName, { buckets: values.map(([key, doc_count]) => ({ key, doc_count })) }]
-                })
-            )
+        const aggs = Object.entries(request.aggs ?? {}).map(([aggName, agg]) => planAggregation(index, aggName, agg))
+        const answer = (hits: EsHit[], total: number, matched: readonly string[]) => {
+            const aggregations = Object.fromEntries(aggs.map((plan) => [plan.name, aggregate(index, plan, matched)]))
             return {
                 hits: { total: { value: total, relation: 'eq' }, hits },
                 ...(aggs.length === 0 ? {} : { aggregations }),
                 ...(request.pit === undefined ? {} : { pit_id: request.pit.id })
             }
         }
-        if (cond === false) return answer([], 0, {})
+        if (cond === false) return answer([], 0, [])
         const after = request.search_after
         const all = Math.max(index.docs.size, 1)
         const found = await oramaSearch(await index.database(), {
@@ -449,8 +585,7 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
                   }),
             // a cursor is found among all the documents in the order; a slice is Orama's
             limit: after === undefined ? size : all,
-            offset: after === undefined ? from : 0,
-            ...(aggs.length === 0 ? {} : { facets: facets as never })
+            offset: after === undefined ? from : 0
         })
         let ordered = found.hits.map((h) => h.id)
         if (after !== undefined) {
@@ -468,12 +603,18 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
                 ...(request.seq_no_primary_term === true ? { _seq_no: stored.seqNo, _primary_term: PRIMARY_TERM } : {})
             }
         })
-        const buckets = Object.fromEntries(
-            Object.entries((found.facets ?? {}) as { [prop: string]: { values: { [value: string]: number } } }).map(
-                ([prop, facet]) => [prop, facet.values]
-            )
-        )
-        return answer(hits, found.count, buckets)
+        // the aggregations read every document that matched, not the slice
+        const matched =
+            aggs.length === 0
+                ? []
+                : (
+                      await oramaSearch(await index.database(), {
+                          ...(cond === true ? {} : { where: cond as never }),
+                          limit: all,
+                          offset: 0
+                      })
+                  ).hits.map((h) => h.id)
+        return answer(hits, found.count, matched)
     }
 
     async function writeWhole(request: {

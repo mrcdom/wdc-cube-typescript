@@ -11,7 +11,7 @@ import type { Select, SqlExecutor } from '../sql/Statement.js'
 import type { Table } from '../sql/Table.js'
 import type { AggregateRow, AggregateSpec } from './JsonAggregate.js'
 import type { JsonText } from './JsonText.js'
-import type { Counted, QueryAmbient, Slice } from 'wdc-persistence-domain'
+import type { Counted, DistinctValues, DistinctValuesOptions, QueryAmbient, Slice } from 'wdc-persistence-domain'
 
 import type { QueryContext } from './QueryContext.js'
 
@@ -240,4 +240,16 @@ export interface JsonQuery<B, T extends Table> {
         spec: AggregateSpec<B, T, G, M>,
         options?: QueryOptions
     ): Promise<AggregateRow<G | M>[]>
+
+    /**
+     * The domain of a field over the rows the where clause selects: its values with their counts, the blank first, for
+     * a filter panel; or, with a `text`, the values that have it, accents and case aside, for an autocomplete — the
+     * exact one, then those that start with it, then the rest. The order is the domain's (`DistinctValuesRule`), not
+     * the collation's. A text needs `wdc_fold`, from `wordsDdl()`.
+     */
+    distinctValues(
+        name: keyof B & string,
+        whereClause: WhereClause<T>,
+        options: DistinctValuesOptions & QueryOptions
+    ): Promise<DistinctValues>
 }

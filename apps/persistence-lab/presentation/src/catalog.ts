@@ -718,10 +718,24 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                 id: 'facets',
                 title: 'A filter panel',
                 lesson: [
-                    '`values`: the distinct values of a field among the documents the other filters keep — the kinds, ' +
-                        'the categories and the tags a panel still offers. One search per field.'
+                    '`distinctValues`: the values of a field among the documents the filters keep, with their counts ' +
+                        'and the blank first — the kinds, the categories and the tags a panel still offers, in the ' +
+                        'order of the library (accents and case aside), not the bytes of the engine.',
+                    'Each field leaves out its own filter, with `Criteria.without`: choose a kind, and the kind field ' +
+                        'still offers every kind. A text makes it an autocomplete: the exact one, then those that ' +
+                        'start with it, then those that have it.'
                 ],
-                inputs: [{ kind: 'text', name: 'words', label: 'Words in the name', initial: '' }]
+                inputs: [
+                    { kind: 'text', name: 'words', label: 'Words in the name', initial: '' },
+                    {
+                        kind: 'select',
+                        name: 'kind',
+                        label: 'Kind',
+                        initial: 'GOOD',
+                        options: ['(any)', 'GOOD', 'SERVICE', 'DIGITAL']
+                    },
+                    { kind: 'text', name: 'category', label: 'Category typed', initial: 'ki' }
+                ]
             },
             {
                 id: 'export',

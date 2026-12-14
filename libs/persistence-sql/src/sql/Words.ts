@@ -23,6 +23,8 @@ function identifier(name: string): string {
  * - `wdc_words(text) → tsvector`: the words of a text, by the library's rule (`Words` of `wdc-persistence-domain`):
  *   accents and case removed by `unaccent` and `lower`, then cut at anything that is not a letter or a digit.
  * - `wdc_words_query(text) → tsquery`: the same words, each one as a prefix, all required (`farm:* & sao:*`).
+ * - `wdc_fold(text) → text`: the text without accents and in lower case, as `Words.fold`: what `distinctValues`
+ *   compares a text with.
  *
  * The functions are created in the first schema of the `search_path`, and the translation calls them unqualified, so
  * the session finds them through the same path. Inside, every name is qualified: since PostgreSQL 17 an index build
@@ -45,6 +47,9 @@ CREATE OR REPLACE FUNCTION wdc_words_query(t text) RETURNS tsquery
     AS $$ SELECT to_tsquery('simple'::regconfig, coalesce(string_agg(w || ':*', ' & '), ''))
           FROM regexp_split_to_table(btrim(${fold('t')}), ' ') AS w
           WHERE w <> '' $$;
+CREATE OR REPLACE FUNCTION wdc_fold(t text) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT
+    AS $$ SELECT lower(${ext}.unaccent('${ext}.unaccent'::regdictionary, t)) $$;
 `
 }
 

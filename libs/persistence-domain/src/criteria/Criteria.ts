@@ -6,7 +6,7 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import type { Criterion } from './Criterion.js'
+import { Criterion } from './Criterion.js'
 
 /**
  * Contract shared by every `XxxCriteria`: exposes the filterable fields as a list.
@@ -44,4 +44,57 @@ export interface Criteria {
      * columns, is a criteria field of its own, translated by the repository.
      */
     anyOf(): readonly Criteria[]
+}
+
+type Method = (...args: unknown[]) => unknown
+type CriterionClass = new (owner: unknown, name: string) => Criterion<unknown, unknown>
+
+/** Helpers over any `XxxCriteria`. */
+export const Criteria = {
+    /**
+     * The criteria as it would be without the named fields: a view of it in which those fields filter nothing, the
+     * rest as it is. The criteria itself does not change.
+     *
+     * It is the slice of a filter panel's field: the values a filter offers are those of the rows the **other**
+     * filters leave, or the field would only offer the values already chosen. Hand it to `distinctValues`:
+     *
+     * ```ts
+     * repository.distinctValues('state', Criteria.without(criteria, 'state'), { limit: 100 })
+     * ```
+     *
+     * A name is that of the criterion ({@link Criterion.name}); every request on the field goes, `ne` and `notIn`
+     * included. **The alternative groups ({@link Criteria.anyOf}) are kept whole**: they are the server's
+     * restrictions, such as the rows a role reaches, and dropping a field from them would offer values outside them.
+     *
+     * The view works with any criteria class: its methods run on the criteria itself, and a method that returns one of
+     * the named criterions returns an empty one in its place.
+     */
+    without<C extends Criteria>(criteria: C, ...names: readonly string[]): C {
+        if (names.length === 0) return criteria
+        const left = new Set(names)
+        const blanks = new Map<string, Criterion<unknown, unknown>>()
+        const blankOf = (criterion: Criterion<unknown, unknown>): Criterion<unknown, unknown> => {
+            let blank = blanks.get(criterion.name())
+            if (blank === undefined) {
+                blank = new (criterion.constructor as CriterionClass)(view, criterion.name())
+                blanks.set(criterion.name(), blank)
+            }
+            return blank
+        }
+        const view: C = new Proxy(criteria, {
+            get(target, key) {
+                const value: unknown = Reflect.get(target, key, target)
+                if (typeof value !== 'function') return value
+                if (key === 'criterions') {
+                    return () => target.criterions().filter((c) => !left.has(c.name()))
+                }
+                return (...args: unknown[]) => {
+                    const result = Reflect.apply(value as Method, target, args)
+                    if (result instanceof Criterion && left.has(result.name())) return blankOf(result)
+                    return result === target ? view : result
+                }
+            }
+        })
+        return view
+    }
 }

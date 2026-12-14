@@ -41,6 +41,8 @@ export interface DocField {
     readonly words?: string
     /** The field the order reads: the exact one, or a subfield with a normalizer (case and accents aside). */
     readonly sort: string
+    /** The keyword subfield that holds the value folded (no accents, no case), if any: a folded `sort`, or `fold`. */
+    readonly fold?: string
     readonly blank: Blank
     /** The format of a `date` field, for its ranges (`yyyy-MM-dd HH:mm:ss`). */
     readonly format?: string

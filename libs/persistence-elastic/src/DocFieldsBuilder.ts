@@ -16,6 +16,11 @@ export interface StrOptions {
     readonly words?: string
     /** The field the order reads: the exact one by default; a subfield with the `wdc_sort` normalizer orders case and accents aside. */
     readonly sort?: string
+    /**
+     * A subfield that holds the value folded (the `wdc_sort` normalizer: no accents, no case), for `distinctValues` by
+     * a text — when the order should read the value as it is. A folded `sort` serves already.
+     */
+    readonly fold?: string
     /** Whether `''` counts as blank; `'absent'` by default. */
     readonly blank?: Blank
     /**
@@ -39,6 +44,7 @@ export interface FieldDecl {
     readonly exact?: string
     readonly words?: string
     readonly sort?: string
+    readonly fold?: string
     readonly blank?: Blank
     readonly format?: string
     readonly scale?: number
@@ -56,6 +62,12 @@ export function makeField(decl: FieldDecl, prefix?: string): DocField {
         exact,
         words: decl.words === undefined ? undefined : under(decl.words),
         sort: decl.sort === undefined ? exact : under(decl.sort),
+        fold:
+            decl.fold !== undefined
+                ? under(decl.fold)
+                : decl.sort !== undefined && (decl.kind === 'str' || decl.kind === 'strList')
+                  ? under(decl.sort)
+                  : undefined,
         blank: decl.blank ?? 'absent',
         format: decl.format,
         scale: decl.scale,

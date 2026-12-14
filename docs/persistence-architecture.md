@@ -430,5 +430,6 @@ would send them to a server.
   [`wdc-persistence-elastic`](../libs/persistence-elastic/README.md) and
   [`wdc-persistence-orama`](../libs/persistence-orama/README.md): the reference of each package.
 - `libs/persistence-conformance`: a complete store (users, products, purchases and their items) and the conformance
-  suites every implementation passes — the store's, for a backend that writes with transactions, and the catalog's,
-  the reading of the products, which SQL and Elasticsearch both pass.
+  suites every implementation passes — the store's, for a backend that writes with transactions; the catalog's, the
+  reading of the products; and the writes suite, the writes of the products with no transaction. SQL and
+  Elasticsearch both pass the last two.

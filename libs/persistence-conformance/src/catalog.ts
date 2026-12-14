@@ -81,8 +81,8 @@ function products(build: (c: ProductCriteria) => unknown): ProductCriteria {
 
 /**
  * The catalog suite: the reading of the products — projection, operators, ordering, slices, cursors — that every
- * backend must answer alike, a database or a search engine. A backend that also writes runs the store suite
- * ({@link storeConformance}) besides.
+ * backend must answer alike, a database or a search engine. A backend that also writes runs the writes suite
+ * (`writesConformance`) besides, and one that writes with transactions the store suite ({@link storeConformance}).
  *
  * ```ts
  * for (const check of catalogConformance(() => createCatalog())) it(check.name, () => check.run())

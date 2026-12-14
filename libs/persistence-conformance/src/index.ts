@@ -22,3 +22,4 @@ export {
     type CatalogSeed,
     type ProductReader
 } from './catalog.js'
+export { writesConformance, type ProductWriter, type WritingCatalog, type WritingCatalogFactory } from './writes.js'

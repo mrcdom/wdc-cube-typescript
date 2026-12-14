@@ -3,7 +3,7 @@
  * `wdc-persistence-lab-presentation/chapter`, and so on.
  */
 
-export { registerServices, LabService, type RunAnswer } from './services'
+export { registerServices, LabService, type LabPort, type RunAnswer } from './services'
 export { CHAPTERS, LIBRARIES, chapterById, type ChapterSpec, type InputSpec, type ScenarioSpec } from './catalog'
 export { AlertScope, RootScope, NavItemScope } from './modules/root.scope'
 export { RootPresenter } from './modules/root.presenter'

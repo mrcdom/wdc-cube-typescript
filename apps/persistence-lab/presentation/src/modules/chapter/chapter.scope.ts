@@ -35,6 +35,8 @@ export class InputScope extends Scope {
 export class StatementScope extends Scope {
     /** Its place in the run, from 1. */
     @observe() number = 0
+    /** A request to the search index (`search products`, `bulk`…), its body as JSON in `sql`; none for SQL. */
+    @observe() command?: string
     @observe() sql = ''
     @observe() params = ''
     @observe() rows = 0
@@ -47,6 +49,8 @@ export class StatementScope extends Scope {
 /** What the run of the scenario did. */
 @Observable
 export class RunScope extends Scope {
+    /** Where it ran: `SQL · PGlite · search · Orama`. */
+    @observe() backend = ''
     @observe() ok = true
     @observe() errorType?: string
     @observe() errorMessage?: string
@@ -84,6 +88,8 @@ export class ChapterScope extends Scope {
 
     @observe() running = false
     @observe() error?: string
+    /** Why the open scenario does not run here: it needs an engine the lab is not on. */
+    @observe() unavailable?: string
     /** The last answer; absent before the first. */
     @observe() run?: RunScope
     @observe() source: SourceScope[] = []

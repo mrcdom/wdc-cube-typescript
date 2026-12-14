@@ -8,6 +8,7 @@ import { bindScope } from 'wdc-cube-solid'
 import { LabService, registerServices } from 'wdc-persistence-lab-presentation'
 import { RootPresenter } from 'wdc-persistence-lab-presentation/root'
 
+import { HttpPort } from './http-port'
 import { RootView } from './modules'
 import { registerAllViews } from './modules/ViewCatalog'
 
@@ -38,8 +39,13 @@ function App() {
 }
 
 async function boot() {
-    // The back end — PGlite, the repositories, the scenarios — runs in a worker of its own.
-    LabService.INSTANCE.connect(new Worker(new URL('./lab.worker.ts', import.meta.url), { type: 'module' }))
+    if (import.meta.env.VITE_LAB_BACKEND === 'http') {
+        // The Docker mode: the dev server runs the back end, over PostgreSQL and Elasticsearch.
+        LabService.INSTANCE.connect(new HttpPort('lab'))
+    } else {
+        // The back end — PGlite, Orama, the repositories, the scenarios — runs in a worker of its own.
+        LabService.INSTANCE.connect(new Worker(new URL('./lab.worker.ts', import.meta.url), { type: 'module' }))
+    }
 
     registerServices()
     registerAllViews()

@@ -61,7 +61,11 @@ export function ChapterView(props: ViewProps<ChapterScope>): JSX.Element {
                 </div>
 
                 <div class={Css.actions}>
-                    <button class={Css.run} disabled={props.scope.running} onClick={() => props.scope.onRun()}>
+                    <button
+                        class={Css.run}
+                        disabled={props.scope.running || props.scope.unavailable !== undefined}
+                        onClick={() => props.scope.onRun()}
+                    >
                         <Glyph name="play" size={14} />
                         {props.scope.running ? 'Running…' : 'Run'}
                     </button>
@@ -75,6 +79,14 @@ export function ChapterView(props: ViewProps<ChapterScope>): JSX.Element {
                     </span>
                 </div>
             </section>
+
+            <Show when={props.scope.unavailable}>
+                {(text) => (
+                    <p class={Css.unavailable}>
+                        <Rich text={text()} inline />
+                    </p>
+                )}
+            </Show>
 
             <Show when={props.scope.error}>
                 <p class={Css.failure}>{props.scope.error}</p>
@@ -172,7 +184,7 @@ function RunCard(props: { scope: RunScope }): JSX.Element {
     return (
         <article class={Css.runCard}>
             <header class={Css.runHead}>
-                <span class={Css.backend}>SQL · PGlite</span>
+                <span class={Css.backend}>{props.scope.backend}</span>
                 <Show
                     when={props.scope.ok}
                     fallback={<span class={[Css.status, Css.statusError]}>{props.scope.errorType}</span>}
@@ -180,7 +192,7 @@ function RunCard(props: { scope: RunScope }): JSX.Element {
                     <span class={[Css.status, Css.statusOk]}>answered</span>
                 </Show>
                 <span class={Css.figures}>
-                    {props.scope.statements.length} statement{props.scope.statements.length === 1 ? '' : 's'} ·{' '}
+                    {props.scope.statements.length} request{props.scope.statements.length === 1 ? '' : 's'} ·{' '}
                     {props.scope.ms} ms
                 </span>
             </header>
@@ -220,7 +232,11 @@ function Statement(props: { scope: StatementScope }): JSX.Element {
     return (
         <li class={{ [Css.statement]: true, [Css.control]: props.scope.control }}>
             <div class={Css.statementHead}>
-                <span>statement {props.scope.number}</span>
+                <span>
+                    {props.scope.command === undefined
+                        ? `statement ${props.scope.number}`
+                        : `${props.scope.number} · ${props.scope.command}`}
+                </span>
                 <Show when={!props.scope.control}>
                     <span>
                         {props.scope.rows} row{props.scope.rows === 1 ? '' : 's'}
@@ -228,7 +244,11 @@ function Statement(props: { scope: StatementScope }): JSX.Element {
                 </Show>
                 <span>{props.scope.ms} ms</span>
             </div>
-            <pre class={Css.code}>{props.scope.control ? props.scope.sql : formatSql(props.scope.sql)}</pre>
+            <pre class={Css.code}>
+                {props.scope.control || props.scope.command !== undefined
+                    ? props.scope.sql
+                    : formatSql(props.scope.sql)}
+            </pre>
             <Show when={props.scope.params}>
                 <div class={Css.params}>
                     <span>params</span> <code>{props.scope.params}</code>

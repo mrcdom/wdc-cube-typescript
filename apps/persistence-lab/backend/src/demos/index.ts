@@ -1,5 +1,6 @@
 import type { Chapter } from '../lab.js'
 import { aggregates, ambient, criteria, fields, joins, paging, projections, relations } from './reading.js'
+import { search } from './search.js'
 import { sqlModel } from './sql.js'
 import { transactions } from './transactions.js'
 import { writes } from './writes.js'
@@ -16,5 +17,6 @@ export const CHAPTERS: Readonly<Record<string, Chapter>> = {
     aggregates,
     writes,
     transactions,
+    search,
     sql: sqlModel
 }

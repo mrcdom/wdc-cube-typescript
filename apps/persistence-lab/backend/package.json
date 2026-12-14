@@ -2,7 +2,7 @@
   "name": "wdc-persistence-lab-backend",
   "version": "1.0.0",
   "private": true,
-  "description": "The lab's back end, run by the page in a Web Worker: the schema and its data, the repositories over SQL (PGlite) and over memory, the transactions, and the scenarios the pages run.",
+  "description": "The lab's back end: the schema and its data, the repositories over SQL and over the search index, the transactions, and the scenarios the pages run — in the page's Web Worker (PGlite and Orama), or on a Node server (PostgreSQL and Elasticsearch).",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -20,7 +20,9 @@
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",
     "wdc-persistence-domain": "workspace:*",
+    "wdc-persistence-elastic": "workspace:*",
     "wdc-persistence-lab-model": "workspace:*",
+    "wdc-persistence-orama": "workspace:*",
     "wdc-persistence-pglite": "workspace:*",
     "wdc-persistence-sql": "workspace:*"
   }

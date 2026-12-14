@@ -25,6 +25,9 @@ export class OverviewScope extends Scope {
     @observe() error?: string
     @observe() database = ''
     @observe() version = ''
+    /** `Orama` beside PGlite, `Elasticsearch` in the Docker mode. */
+    @observe() searchEngine = ''
+    @observe() searchVersion = ''
     @observe() tables: TableRowScope[] = []
     @observe() chapters: ChapterCardScope[] = []
 

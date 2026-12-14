@@ -9,16 +9,18 @@ import type { Chapter, ScenarioContext } from '../lab.js'
 
 const A = 9001
 const B = 9002
+/** Written by requiresNew inside a transaction, where a pool lends it a second session. */
+const C = 9003
 
 async function present({ repos }: ScenarioContext): Promise<number[]> {
     const criteria = new TagCriteria()
-    criteria.tagId().in([A, B])
+    criteria.tagId().in([A, B, C])
     const found = await repos.tags.fetch(criteria.withProjection({ id: 0 }))
     return found.map((tag) => tag.id!).sort((a, b) => a - b)
 }
 
 async function removeScratch({ repos }: ScenarioContext): Promise<void> {
-    for (const id of [A, B]) {
+    for (const id of [A, B, C]) {
         const criteria = new TagCriteria()
         criteria.tagId().eq(id)
         await repos.transactions.required(() => repos.tags.delete(criteria))
@@ -106,14 +108,17 @@ export const transactions: Chapter = {
         cleanup: removeScratch,
         // #region demo-tx-requires-new
         async run(ctx) {
-            // requiresNew opens a transaction of its own. Beside an open one it would need a second session, and
-            // PGlite has one: wdc-persistence-pglite refuses it there instead of waiting forever. The outer
-            // transaction is not doomed by the refusal, and commits.
+            // requiresNew opens a transaction of its own. Beside an open one it needs a second session: a pool lends
+            // one (wdc-persistence-node), and the inner transaction commits on its own, before the outer one. PGlite
+            // has one session: wdc-persistence-pglite refuses it there instead of waiting forever, and the outer
+            // transaction is not doomed by the refusal.
             const { repos, narrate } = ctx
+            narrate(`the database has ${ctx.db.sessions === 'one' ? 'one session' : 'a pool of sessions'}`)
             await repos.transactions.required(async (tx) => {
                 await repos.tags.insert({ id: A, name: 'scratch-a' })
                 try {
-                    await repos.transactions.requiresNew(() => repos.tags.insert({ id: B, name: 'scratch-b' }))
+                    await repos.transactions.requiresNew(() => repos.tags.insert({ id: C, name: 'scratch-c' }))
+                    narrate('inside a transaction — the inner one committed on a second session')
                 } catch (error) {
                     narrate(`inside a transaction — ${(error as Error).constructor.name}: ${(error as Error).message}`)
                 }

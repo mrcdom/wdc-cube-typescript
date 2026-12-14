@@ -34,6 +34,7 @@ export class LabService implements ServiceLike {
     private __initialized = false
     private __port: LabPort | undefined
     private __next = 1
+    private __engines: Promise<DatabaseInfo> | undefined
     private readonly __pending = new Map<number, { resolve(body: string): void; reject(error: Error): void }>()
 
     public get name(): string {
@@ -67,6 +68,15 @@ export class LabService implements ServiceLike {
 
     public async fetchInfo(): Promise<DatabaseInfo> {
         return JSON.parse(await this.call('info')) as DatabaseInfo
+    }
+
+    /** The databases the back end runs on, asked once: the engines do not change while the page is open. */
+    public engines(): Promise<DatabaseInfo> {
+        this.__engines ??= this.fetchInfo().catch((caught: unknown) => {
+            this.__engines = undefined
+            throw caught
+        })
+        return this.__engines
     }
 
     public async reset(): Promise<void> {

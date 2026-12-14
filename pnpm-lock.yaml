@@ -390,9 +390,15 @@ importers:
       wdc-persistence-domain:
         specifier: workspace:*
         version: link:../../../libs/persistence-domain
+      wdc-persistence-elastic:
+        specifier: workspace:*
+        version: link:../../../libs/persistence-elastic
       wdc-persistence-lab-model:
         specifier: workspace:*
         version: link:../model
+      wdc-persistence-orama:
+        specifier: workspace:*
+        version: link:../../../libs/persistence-orama
       wdc-persistence-pglite:
         specifier: workspace:*
         version: link:../../../libs/persistence-pglite
@@ -460,6 +466,43 @@ importers:
       wdc-cube-test:
         specifier: workspace:*
         version: link:../../../libs/cube-test
+      wdc-persistence-lab-server:
+        specifier: workspace:*
+        version: link:../server
+
+  apps/persistence-lab/server:
+    dependencies:
+      '@elastic/elasticsearch':
+        specifier: ^9.6.1
+        version: 9.6.1
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      wdc-persistence-domain:
+        specifier: workspace:*
+        version: link:../../../libs/persistence-domain
+      wdc-persistence-elastic:
+        specifier: workspace:*
+        version: link:../../../libs/persistence-elastic
+      wdc-persistence-lab-backend:
+        specifier: workspace:*
+        version: link:../backend
+      wdc-persistence-lab-model:
+        specifier: workspace:*
+        version: link:../model
+      wdc-persistence-node:
+        specifier: workspace:*
+        version: link:../../../libs/persistence-node
+      wdc-persistence-sql:
+        specifier: workspace:*
+        version: link:../../../libs/persistence-sql
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
 
   libs/cube:
     dependencies:

@@ -228,6 +228,21 @@ describe('Orama: writing', () => {
         expect(await DOCS.verifyIndexMapping()).toEqual([])
     })
 
+    it('every document written again is still found by its numbers (Orama loses them if removed and inserted)', async () => {
+        const many = oramaExecutor()
+        const docs = bookDocs(many)
+        await docs.createIndex()
+        const books = Array.from({ length: 120 }, (_, i) => ({ id: `n${i}`, year: 1900 + i, price: i }))
+        await docs.bulk(books.map((b) => ({ save: b })))
+        await docs.bulk(books.map((b) => ({ save: { ...b, title: 'again' } })))
+        await docs.update({ id: 'n7', price: 700 })
+        expect(await docs.fetchCount(T.inValues(docs.field('year'), [1902]))).toBe(1)
+        expect(await docs.fetchCount({ range: { year: { gte: 1900, lte: 2019 } } })).toBe(120)
+        expect((await docs.fetchById('n7'))!.price).toBe(700)
+        expect(await docs.deleteById('n3')).toBe(true)
+        expect(await docs.fetchCount({ range: { price: { gte: 0 } } })).toBe(119)
+    })
+
     it('the documents of the index are capped; a bulk tells which failed', async () => {
         await DOCS.insert({ id: 'b6' })
         await expect(DOCS.insert({ id: 'b7' })).rejects.toThrow(InvalidRequestException)

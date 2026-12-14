@@ -11,13 +11,27 @@ export function OverviewView(props: ViewProps<OverviewScope>): JSX.Element {
         <div class={Css.page}>
             <section class={Css.hero}>
                 <h1>The persistence libraries, running</h1>
-                <p>
-                    Every page of this lab runs real queries, here in your browser: a Web Worker holds a PostgreSQL
-                    compiled to WebAssembly ({props.scope.database || 'PGlite'}). A scenario is written once, against
-                    the repository contracts, and runs on <code>wdc-persistence-sql</code>, with transactions from{' '}
-                    <code>wdc-persistence-pglite</code>. The page shows the answer, the statements the database
-                    received, and the code that ran.
-                </p>
+                <Show
+                    when={props.scope.database !== 'PostgreSQL'}
+                    fallback={
+                        <p>
+                            Every page of this lab runs real queries, on the servers of the Docker mode: PostgreSQL (
+                            {props.scope.version}) with transactions from <code>wdc-persistence-node</code>, and
+                            Elasticsearch ({props.scope.searchVersion}) read by <code>wdc-persistence-elastic</code>. A
+                            scenario is written once, against the repository contracts. The page shows the answer, the
+                            statements and requests the servers received, and the code that ran.
+                        </p>
+                    }
+                >
+                    <p>
+                        Every page of this lab runs real queries, here in your browser: a Web Worker holds a PostgreSQL
+                        compiled to WebAssembly ({props.scope.database || 'PGlite'}) and an Orama search index beside
+                        it. A scenario is written once, against the repository contracts, and runs on{' '}
+                        <code>wdc-persistence-sql</code>, with transactions from <code>wdc-persistence-pglite</code>,
+                        and on <code>wdc-persistence-elastic</code> over <code>wdc-persistence-orama</code>. The page
+                        shows the answer, the statements and requests the index received, and the code that ran.
+                    </p>
+                </Show>
                 <p class={Css.muted}>
                     The tables are not a system: each column is there because it shows a feature. Writes are rolled back
                     at the end of their scenario, so the seed is always what you read.
@@ -37,7 +51,7 @@ export function OverviewView(props: ViewProps<OverviewScope>): JSX.Element {
                 <table class={Css.tables}>
                     <thead>
                         <tr>
-                            <th>Table</th>
+                            <th>Table or index</th>
                             <th class={Css.number}>Rows</th>
                             <th>What it is there to show</th>
                         </tr>

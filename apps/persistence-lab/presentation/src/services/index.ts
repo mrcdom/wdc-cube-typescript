@@ -6,4 +6,4 @@ export function registerServices() {
     SingletonServices.add(LabService.INSTANCE)
 }
 
-export { LabService, type RunAnswer } from './LabService'
+export { LabService, type LabPort, type RunAnswer } from './LabService'

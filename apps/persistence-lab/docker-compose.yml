@@ -1,0 +1,33 @@
+# The servers of the lab's Docker mode: `pnpm start:lab:docker` starts them, waits for them, and serves the lab on
+# them. Nothing is kept: the data lives in the containers, and the lab loads its seed again at every start.
+#
+# Colima: `colima start --memory 4` is enough. Elasticsearch needs `vm.max_map_count` of at least 262144 on the host
+# (on Colima: `colima ssh -- sudo sysctl -w vm.max_map_count=262144`).
+name: wdc-persistence-lab
+
+services:
+  postgres:
+    image: postgres:19
+    environment:
+      POSTGRES_PASSWORD: lab
+    ports:
+      - '55433:5432'
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'postgres']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: 'false'
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+    ports:
+      - '59201:9200'
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fs http://localhost:9200/_cluster/health?wait_for_status=yellow || exit 1']
+      interval: 5s
+      timeout: 10s
+      retries: 40

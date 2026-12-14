@@ -1,10 +1,16 @@
 import { PGlite } from '@electric-sql/pglite'
-import type { QueryAmbient } from 'wdc-persistence-domain'
-import type { LabRepositories, DatabaseInfo, TableInfo } from 'wdc-persistence-lab-model'
+import { unaccent } from '@electric-sql/pglite/contrib/unaccent'
+import type { QueryAmbient, TransactionService } from 'wdc-persistence-domain'
+import type { DocQuery, EsExecutor } from 'wdc-persistence-elastic'
+import type { DatabaseInfo, LabRepositories, SearchEngine, TableInfo } from 'wdc-persistence-lab-model'
+import { oramaExecutor } from 'wdc-persistence-orama'
 import { PgliteTransactionService, type PgliteResult, type PgliteSession } from 'wdc-persistence-pglite'
-import { DataGuard, insertInto, type SqlExecutor } from 'wdc-persistence-sql'
+import { DataGuard, insertInto, wordsDdl, type SqlExecutor } from 'wdc-persistence-sql'
 
 import { Recorder } from './recorder.js'
+import { indexProducts } from './search/indexer.js'
+import { DocProductSearchRepository, PRODUCT_INDEX, documentMapping, type ProductDocument } from './search/products.js'
+import { recordingExecutor } from './search/recording.js'
 import {
     CATEGORY,
     LAB_DDL,
@@ -78,53 +84,113 @@ function firstValue(row: unknown): unknown {
 export interface LabDatabase {
     info(): Promise<DatabaseInfo>
     reset(): Promise<void>
-    /** The repositories of one request: its ambient values, over SQL. */
+    /** The repositories of one request: its ambient values, over SQL and over the search index. */
     repositories(ambient: QueryAmbient): LabRepositories
     /** Statements outside the repositories (the SQL chapter): the same recorded, guarded path. */
     readonly executor: SqlExecutor
+    /** The search index's writer: every field of the document (`search/products.ts`). */
+    readonly documents: DocQuery<ProductDocument>
+    /** Whether `requiresNew` can run beside an open transaction: PGlite has one session, a pool has many. */
+    readonly sessions: 'one' | 'many'
     close(): Promise<void>
 }
 
-/** Opens a PGlite (its data in memory, gone with the page), creates the lab's tables and loads the seed. */
+/** What a database of the lab is made of: SQL, its transactions, and the search index. */
+export interface LabParts {
+    readonly database: string
+    readonly version: string
+    readonly sessions: 'one' | 'many'
+    /** The guarded, recorded executor of the repositories. */
+    readonly executor: SqlExecutor
+    readonly transactions: TransactionService
+    /** Runs a script of several statements, unrecorded: the schema. */
+    exec(script: string): Promise<void>
+    readonly search: { readonly engine: SearchEngine; readonly version: string; readonly executor: EsExecutor }
+    close(): Promise<void>
+}
+
+/** Opens a PGlite (its data in memory, gone with the page) and an Orama index beside it, and loads the seed. */
 export async function openLabDatabase(): Promise<LabDatabase> {
-    const db = await PGlite.create()
+    // unaccent: the word search of SQL folds the accents with it (wordsDdl)
+    const db = await PGlite.create({ extensions: { unaccent } })
     // #region executor
     const transactions = new PgliteTransactionService(new RecordingSession(db))
     const executor: SqlExecutor = DataGuard.wrap(transactions.executor)
     // #endregion executor
-    useExecutor(executor)
 
     const { rows } = await db.query<{ version: string }>('SELECT version() AS version')
-    const version = rows[0]!.version.split(',')[0]!.trim()
+    return createLabDatabase({
+        database: 'PGlite',
+        version: rows[0]!.version.split(',')[0]!.trim(),
+        sessions: 'one',
+        executor,
+        transactions,
+        exec: async (script) => {
+            await db.exec(script)
+        },
+        // #region orama-executor
+        search: { engine: 'Orama', version: '3', executor: recordingExecutor(oramaExecutor()) },
+        // #endregion orama-executor
+        close: () => db.close()
+    })
+}
+
+/** The lab's database over its parts: the tables and the seed, the index written from them, the repositories. */
+export async function createLabDatabase(parts: LabParts): Promise<LabDatabase> {
+    const { executor, transactions } = parts
+    useExecutor(executor)
+    const search = () => parts.search.executor
+    const documents = documentMapping(search)
 
     async function reset(): Promise<void> {
         const data = generateLabData()
-        await db.exec(LAB_DROP)
-        await db.exec(LAB_DDL)
+        await parts.exec(LAB_DROP)
+        // the functions of matchingWords, and the tables
+        await parts.exec(wordsDdl())
+        await parts.exec(LAB_DDL)
         await insertSeed(executor, data)
-        await db.exec(`
+        await parts.exec(`
             SELECT setval('sq_category', (SELECT max(id) FROM category));
             SELECT setval('sq_tag', (SELECT max(id) FROM tag));
             SELECT setval('sq_product', (SELECT max(id) FROM product));
             SELECT setval('sq_stock_move', (SELECT max(id) FROM stock_move));
         `)
+        // the index is a copy of the rows: emptied and written again from them
+        await documents.createIndex()
+        await documents.deleteWhere(null, { refresh: true })
+        await indexProducts(executor, documents)
     }
 
     await reset()
 
     return {
         executor,
+        documents,
+        sessions: parts.sessions,
         async info() {
             const tables: TableInfo[] = []
             for (const name of LAB_TABLES) {
                 const { rows } = await executor.query(`SELECT count(*) AS n FROM ${name}`, [])
                 tables.push({ name, rows: Number(rows[0]!.n) })
             }
-            return { database: 'PGlite', version, tables }
+            const docs = await documents.fetchCount(null)
+            return {
+                database: parts.database,
+                version: parts.version,
+                tables,
+                search: {
+                    engine: parts.search.engine,
+                    version: parts.search.version,
+                    indexes: [{ name: PRODUCT_INDEX, rows: docs }]
+                }
+            }
         },
         reset,
-        repositories: (ambient) => createSqlRepositories(executor, transactions, ambient),
-        close: () => db.close()
+        repositories: (ambient) => ({
+            ...createSqlRepositories(executor, transactions, ambient),
+            search: new DocProductSearchRepository(parts.search.engine, search, ambient)
+        }),
+        close: () => parts.close()
     }
 }
 

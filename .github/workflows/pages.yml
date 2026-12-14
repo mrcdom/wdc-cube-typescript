@@ -2,8 +2,8 @@
 # the persistence lab under `persistence-lab/`.
 #
 # Both are static. They route on the hash, so no server rewrites are needed. The
-# showcase's API is a service worker, and the lab's database is PGlite in a Web
-# Worker, so there is no server at all. That is what makes a link to a filtered
+# showcase's API is a service worker, and the lab's database is PGlite, with an
+# Orama search index, in a Web Worker, so there is no server at all. That is what makes a link to a filtered
 # board, or to a scenario with its inputs, something anyone can open.
 name: Pages
 

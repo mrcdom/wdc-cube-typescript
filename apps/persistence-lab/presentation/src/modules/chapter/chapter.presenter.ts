@@ -35,6 +35,8 @@ export class ChapterPresenter extends CubePresenter<RootPresenter, ChapterScope>
     private readonly lastRun = Scope.property<string | undefined>(this.scope, undefined)
     /** Which request is still allowed to speak. Never put back by a failed flip. */
     private pending = 0
+    /** Where the runs go, as the run card names it: the same for every run of the page. */
+    private backend = ''
 
     public constructor(app: RootPresenter) {
         super(app, new ChapterScope())
@@ -96,6 +98,19 @@ export class ChapterPresenter extends CubePresenter<RootPresenter, ChapterScope>
             this.at(target)
             return
         }
+
+        const engines = await service.engines().catch(() => undefined)
+        this.backend = engines ? `SQL · ${engines.database} · search · ${engines.search.engine}` : ''
+        if (scenario.requires && engines && engines.search.engine !== scenario.requires) {
+            // Not sent: the engine would refuse it. The page says where it runs instead.
+            this.scope.unavailable =
+                `This scenario needs ${scenario.requires}; the lab runs on ${engines.search.engine} here. ` +
+                'Start it in the Docker mode (`pnpm start:lab:docker`) to run it.'
+            this.lastRun(signature)
+            this.at(target)
+            return
+        }
+        this.scope.unavailable = undefined
 
         const params = this.paramsOf(scenario, target)
         if (!params) {
@@ -215,6 +230,7 @@ export class ChapterPresenter extends CubePresenter<RootPresenter, ChapterScope>
 
     private buildRun(run: ScenarioRun): RunScope {
         const scope = new RunScope()
+        scope.backend = this.backend
         scope.ok = run.ok
         scope.errorType = run.error?.type
         scope.errorMessage = run.error?.message
@@ -230,12 +246,15 @@ export class ChapterPresenter extends CubePresenter<RootPresenter, ChapterScope>
         const scope = new StatementScope()
         scope.identity = index
         scope.number = index + 1
+        scope.command = statement.command
         scope.sql = statement.sql
         scope.params = statement.params.length === 0 ? '' : JSON.stringify(statement.params)
         scope.rows = statement.rows ?? 0
         scope.ms = Math.round(statement.ms * 10) / 10
         scope.error = statement.error
-        scope.control = /^(BEGIN|COMMIT|ROLLBACK|SET|SAVEPOINT|RELEASE)\b/i.test(statement.sql.trim())
+        scope.control =
+            statement.command === undefined &&
+            /^(BEGIN|COMMIT|ROLLBACK|SET|SAVEPOINT|RELEASE)\b/i.test(statement.sql.trim())
         scope.update = this.update
         return scope
     }

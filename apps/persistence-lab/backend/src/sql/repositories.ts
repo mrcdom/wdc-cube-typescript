@@ -100,7 +100,7 @@ export function createSqlRepositories(
     executor: SqlExecutor,
     transactions: TransactionService,
     ambient: QueryAmbient
-): LabRepositories {
+): Omit<LabRepositories, 'search'> {
     const options = { ambient, executor }
     /** For a statement built by hand (a delete): the same context a query's callbacks receive. */
     const context = () => new QueryContext(undefined, ambient)

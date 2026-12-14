@@ -21,8 +21,13 @@ export type LabReply =
     | { readonly id: number; readonly ok: true; readonly body: string }
     | { readonly id: number; readonly ok: false; readonly message: string }
 
-/** One statement the database received, in the order it was sent. */
+/**
+ * One statement the database received, in the order it was sent — or, when `command` is set, one request the search
+ * index received (`search products`, `bulk`…), its body as JSON text in `sql`.
+ */
 export interface StatementRecord {
+    /** The search request's method and index; absent for SQL. */
+    command?: string
     sql: string
     params: unknown[]
     /** Rows returned or affected. */
@@ -72,10 +77,19 @@ export interface TableInfo {
 }
 
 export interface DatabaseInfo {
-    /** `PGlite`: PostgreSQL in WebAssembly, one session, in the page's worker. */
+    /** `PGlite`: PostgreSQL in WebAssembly, one session, in the page's worker; or `PostgreSQL`, in the Docker mode. */
     database: string
     version: string
     tables: TableInfo[]
+    /** The search index: Orama beside PGlite, or Elasticsearch in the Docker mode. */
+    search: SearchInfo
+}
+
+/** The search engine, and how many documents each index holds. */
+export interface SearchInfo {
+    engine: 'Orama' | 'Elasticsearch'
+    version: string
+    indexes: TableInfo[]
 }
 
 /** A piece of the back end's own source code, shown next to what it produced. */

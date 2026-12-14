@@ -46,6 +46,9 @@ const found = await BOOKS.fetch(null, T.translate(BOOKS.field('title'), criteria
   reading refuses the next step with `ConcurrentUpdateException`, rather than answering from a changed index.
 - **Writes:** `insert`, `save`, `update` (the partial document merged as Elasticsearch merges it), the deletes and
   `bulk`, with versions for optimistic concurrency. Every write is seen by the next search, so there is no refresh.
+  A document is never removed from Orama: Orama 3.1 loses documents from its index of numbers when removals and
+  insertions alternate. An overwrite or a delete marks the index stale instead, and the next search builds it again
+  from the documents. New documents go straight in.
   `createIndex` builds the index from the definition `toIndexMapping()` gives.
 - **The size:** Orama holds every index in memory, about 7 MB for a thousand short documents. An index takes up to
   `maxDocuments` (5 000 by default); a write past it is refused.

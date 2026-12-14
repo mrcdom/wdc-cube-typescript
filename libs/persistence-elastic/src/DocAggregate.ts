@@ -147,9 +147,9 @@ export async function runAggregate<G extends string, M extends string>(
         scopes.add(scope)
         return field
     }
-    const groups = groupsOf(spec, resolve)
+    const declared = groupsOf(spec, resolve)
     const plans = plansOf(spec, resolve)
-    if (groups.length === 0 && plans.length === 0) {
+    if (declared.length === 0 && plans.length === 0) {
         throw new InvalidRequestException('aggregate: nothing to select')
     }
     if (scopes.size > 1) {
@@ -158,11 +158,19 @@ export async function runAggregate<G extends string, M extends string>(
         )
     }
     const scope: Scope = [...scopes][0]
-    if (scope !== undefined && groups.some((g) => g.labels !== undefined && g.field === undefined)) {
-        throw new InvalidRequestException(
-            'aggregate: a case key is over the documents, not over the elements of a list'
-        )
-    }
+    // over a nested list, a case key's conditions are over its elements: read inside the list, unwrapped
+    const groups =
+        scope === undefined
+            ? declared
+            : declared.map((g) =>
+                  g.labels === undefined || g.field !== undefined
+                      ? g
+                      : {
+                            ...g,
+                            conditions: g.conditions!.map((c) => overElements(c, scope, g.name)),
+                            none: overElements(g.none!, scope, g.name)
+                        }
+              )
     const names = [...groups.map((g) => g.name), ...plans.map((p) => p.name)]
     if (new Set(names).size !== names.length) {
         throw new InvalidRequestException('aggregate: a name is declared twice')
@@ -237,6 +245,8 @@ export async function runAggregate<G extends string, M extends string>(
         return result as AggregateRow<G | M>
     })
 }
+
+type Obj = { [key: string]: unknown }
 
 /** @internal What every reading of one aggregate shares. */
 interface Reading {
@@ -540,6 +550,46 @@ export function elementConditions(query: EsQuery, path: string): EsQuery[] {
     if (q.bool === undefined) return []
     const list = (c: EsQuery | EsQuery[] | undefined) => (c === undefined ? [] : Array.isArray(c) ? c : [c])
     return [...list(q.bool.filter), ...list(q.bool.must)].flatMap((c) => elementConditions(c, path))
+}
+
+/**
+ * A case's condition read inside the nested list at `path`: its `nested` clauses on that path unwrapped, since inside
+ * the list a clause is over the element. Every field it names must be the element's (`path.field`).
+ *
+ * @throws InvalidRequestException if it names a field of the document, or another list
+ */
+export function overElements(query: EsQuery, path: string, name: string): EsQuery {
+    const refuse = (what: string): never => {
+        throw new InvalidRequestException(
+            `aggregate: the case key ${name}, over the elements of ${path}, takes conditions over them, not ${what}`
+        )
+    }
+    const walk = (q: EsQuery): EsQuery => {
+        const [kind, body] = Object.entries(q as Obj)[0] ?? []
+        if (kind === undefined || kind === 'match_all' || kind === 'match_none') return q
+        if (kind === 'nested') {
+            const n = body as { path?: string; query?: EsQuery }
+            if (n.path !== path || n.query === undefined) return refuse(`another list (${String(n.path)})`)
+            return walk(n.query)
+        }
+        if (kind === 'bool') {
+            const out: Obj = {}
+            for (const [clause, value] of Object.entries(body as Obj)) {
+                out[clause] =
+                    clause === 'filter' || clause === 'must' || clause === 'should' || clause === 'must_not'
+                        ? Array.isArray(value)
+                            ? (value as EsQuery[]).map(walk)
+                            : walk(value as EsQuery)
+                        : value
+            }
+            return { bool: out }
+        }
+        const fields = kind === 'exists' ? [String((body as { field?: unknown }).field)] : Object.keys(body as Obj)
+        if (kind === 'ids') return refuse('the ids of the documents')
+        for (const f of fields) if (!f.startsWith(`${path}.`)) refuse(`the field ${f}`)
+        return q
+    }
+    return walk(query)
 }
 
 function all(conditions: readonly EsQuery[]): EsQuery {

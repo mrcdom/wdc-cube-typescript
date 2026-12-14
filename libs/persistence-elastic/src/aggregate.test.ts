@@ -350,6 +350,35 @@ describe.skipIf(!ES_URL)('aggregate — Elasticsearch only: nested, tiles, parti
         ).rejects.toBeInstanceOf(InvalidRequestException)
     })
 
+    it('by case over the elements of a nested list: each element in the first case it meets', async () => {
+        const size = Group.cases({
+            big: ORDERS.nested('items').where({ range: { 'items.qty': { gte: 3 } } }),
+            one: { term: { 'items.qty': 1 } }
+        })
+        const items = orders.flatMap((o) => o.items)
+        const sum = (list: typeof items) => ({ n: list.length, qty: list.reduce((a, i) => a + i.qty, 0) })
+        const big = items.filter((i) => i.qty >= 3)
+        const one = items.filter((i) => i.qty === 1)
+        const rest = items.filter((i) => i.qty !== 1 && i.qty < 3)
+        expect(
+            await ORDERS.aggregate({
+                groupBy: { size },
+                measures: { n: Measure.count(), qty: Measure.sum('items.qty') }
+            })
+        ).toEqual([
+            { size: 'big', ...sum(big) },
+            { size: 'one', ...sum(one) },
+            ...(rest.length > 0 ? [{ size: null, ...sum(rest) }] : [])
+        ])
+        // a case over the document is refused: inside the list, it would match nothing
+        await expect(
+            ORDERS.aggregate({
+                groupBy: { size: Group.cases({ north: { term: { region: 'north' } } }), sku: 'items.sku' },
+                measures: { n: Measure.count() }
+            })
+        ).rejects.toThrow(/over the elements of items/)
+    })
+
     it('by map tile: the zoom/x/y of each point, the documents without one the null group', async () => {
         const rows = await ORDERS.aggregate({
             groupBy: { tile: Group.tile('point', 5) },

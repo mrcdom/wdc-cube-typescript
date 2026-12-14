@@ -197,8 +197,7 @@ export interface JsonQuery<B, T extends Table> {
     /**
      * Executes and returns the beans.
      *
-     * Each row's JSON is read with the native `JSON.parse` unless the projection holds a decimal field (`addDec`, a
-     * value list or measure of decimals): then with {@link parseJsonText}, which keeps each number's exact text.
+     * Each row's JSON is read with the native `JSON.parse`; a decimal comes in it as its exact text.
      */
     fetch(prjBean: B | null | undefined, whereClause: WhereClause<T>, options?: FetchOptions<T>): Promise<B[]>
 

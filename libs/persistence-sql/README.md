@@ -169,9 +169,8 @@ left. Measured on PostgreSQL 19, walking 300 000 rows of a 500 000-row table in 
 single `OR` of the branches, which reads the index from its start; 1 s with the union). An order no index answers reads the
 table at each step either way.
 
-Each row is parsed with the native `JSON.parse` unless the projection holds a decimal (`addDec`, a value list or a
-measure of decimals): then with `parseJsonText`, which keeps each number's exact text and is two to three times
-slower. Readers accept both forms (`JsonText` now includes `number`).
+Each row is parsed with the native `JSON.parse`. A decimal (`addDec`, a value list or a measure of decimals) comes
+as its exact text, a JSON string the statement writes with `::text`, so no digit is lost on the way.
 
 ### Ambient values
 
@@ -436,7 +435,11 @@ An object is a row whose column aliases are its keys, and `to_json` converts the
 
 - **No practical limit on fields:** a row may have 1664 columns, where `json_build_object` stops at 50.
 - **JSON values all the way up:** relations and collections (`json_agg`) stay values of type `json`, and only the
-  column the application reads is text, so the decimals keep their exact digits.
+  column the application reads is text.
+- **Decimals as text:** a decimal goes into the row as `(t.price)::text`, a JSON string of its digits, so every row is
+  read by the native `JSON.parse`. Measured on 10 000 rows with a child list each (2.3 MB): the statement costs 1 to
+  2 ms more and the text 3% more, and reading falls from 18 to 6 ms, 20% less in all on PostgreSQL 19 and 13% less on
+  PGlite than numbers read by an exact parser.
 - **The fastest form measured** on PostgreSQL 19: 7% to 21% faster to build than joining the texts of each value,
   and ahead of `json_build_object`, `JSON_OBJECT` and the binary `jsonb` forms.
 - **Two cases keep the per-value form:** a key longer than 63 bytes, which PostgreSQL would cut as an alias, and the
@@ -519,6 +522,10 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Changed: a decimal comes in the row's JSON as its exact text, a JSON string (`(t.price)::text`), and every row is read
+by the native `JSON.parse`: 20% less time to read a large projection with decimals on PostgreSQL 19, 13% on PGlite.
+Breaking for a custom `JsonDialect`: `JsonFieldType` gains `'DECIMAL'`, which it writes as its text.
 
 Fixed: `parseJsonText` answers as `JSON.parse` does beyond numbers: a `"__proto__"` key is kept as an own property (it
 was lost, and the object's prototype changed), and a leading zero (`01`) or a raw control character in a string is

@@ -246,11 +246,12 @@ Each object is a row whose column aliases are its keys, converted whole by `to_j
 ```
 
 - **Any number of fields:** a row may have 1664 columns.
-- **Exact values:** `to_json` writes a `numeric` with its stored digits, dates and instants in ISO form. Binary values
-  are converted with `encode(…, 'base64')` before they go into the row.
+- **Exact values:** a `numeric` goes into the row as its text (`(t.price)::text`), a JSON string with its stored
+  digits, so the row is read by the native `JSON.parse` with no digit lost. Dates and instants are in ISO form. Binary
+  values are converted with `encode(…, 'base64')` before they go into the row.
 - **Nesting:** objects, collections (`json_agg`) and value lists stay values of type `json` inside the statement. A
   relation goes into its parent as JSON. Only the column the application reads is turned into text (`::text`), so the
-  driver hands the library the text, and the library parses the decimals exactly.
+  driver hands the library the text.
 - **Bound values:** each value is rendered where it stands, in the same pass as the rest of the statement.
 - **Speed:** `to_json` of a row looks up the type of each column once and writes the object in one pass. The
   measurements are below.

@@ -468,7 +468,6 @@ export class JsonQueryBuilder<B, T extends Table> {
         this.#scalars.set(fn, { column, kind, setter: setter as Setter<B, unknown> })
         this.#fieldPrjList.push((sink, ctx, bean, table) => {
             if (getter(bean) != null) {
-                if (kind.exact) ctx.requireExactNumbers()
                 sink.fields.push(jsonFieldEntry(fn, column(table, ctx), kind.type))
             }
         })
@@ -596,8 +595,8 @@ export class JsonQueryBuilder<B, T extends Table> {
     }
 
     /**
-     * Decimal field (DECIMAL / NUMERIC), as its exact text (`'12.50'`). A projection that holds one is parsed keeping
-     * every number's text, which costs about twice the native `JSON.parse` the other projections use.
+     * Decimal field (DECIMAL / NUMERIC), as its exact text (`'12.50'`): the statement writes it as text, so the row
+     * is still read by the native `JSON.parse`.
      */
     addDec(fn: BeanKeys<B, string>, column: ColumnOf<T, number | string>): this
     addDec(fn: string, getter: Getter<B, string>, setter: Setter<B, string>, column: ColumnOf<T, number | string>): this
@@ -681,7 +680,6 @@ export class JsonQueryBuilder<B, T extends Table> {
         this.#fieldPresence.set(fn, (bean) => nonEmpty(getter(bean)))
         this.#fieldPrjList.push((sink, ctx, bean, table) => {
             if (nonEmpty(getter(bean)) == null) return
-            if (kind.exact) ctx.requireExactNumbers()
             const tbChild = spec.table.as(ctx.alias('v'))
             const value = spec.value(tbChild, ctx)
             const order = spec.orderBy?.(tbChild, ctx)
@@ -1416,15 +1414,11 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
     /** The beans of the rows of a root select, in their order. */
     #beansOf(ctx: QueryContext, rows: readonly SqlRow[]): B[] {
         const column = this.#me.tableName() + '_json'
-        // The native parser, unless some field needs the exact text of a number (a decimal): about twice as fast
-        const parse: (text: string) => JsonText = ctx.exactNumbers
-            ? parseJsonText
-            : (text) => JSON.parse(text) as JsonText
         const beans: B[] = []
         for (const r of rows) {
             const value = r[column]
             if (value == null) continue
-            const json = typeof value === 'string' ? parse(value) : (value as JsonText)
+            const json = typeof value === 'string' ? (JSON.parse(value) as JsonText) : (value as JsonText)
             const bean = this.fromJson(json)
             if (bean === null) {
                 throw new SyntaxError('JSON parse error: not an object')
@@ -1784,9 +1778,6 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         if (new Set(all.map((x) => x.name)).size !== all.length) {
             throw new InvalidRequestException('aggregate: a name is declared twice')
         }
-        if (all.some((x) => x.kind.exact)) {
-            ctx.requireExactNumbers()
-        }
 
         const order: readonly AggregateOrder[] = spec.orderBy ?? groups.map((g) => ({ by: g.name }))
         /** What a name orders by: a range or case group by the position of its value, the rest by the value. */
@@ -1862,10 +1853,9 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
 
         ctx.checkJoins()
         const rows = await statement.fetch(options?.executor ?? this.#me.executor())
-        const parse = ctx.exactNumbers ? parseJsonText : (text: string) => JSON.parse(text) as JsonText
         return rows.map((r) => {
             const value = r['agg_json']
-            const json = typeof value === 'string' ? parse(value) : (value as JsonText)
+            const json = typeof value === 'string' ? (JSON.parse(value) as JsonText) : (value as JsonText)
             const values = isJsonObject(json) ? json : {}
             const result: Record<string, AggregateValue> = {}
             for (const { name, kind } of all) {

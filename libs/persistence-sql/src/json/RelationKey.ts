@@ -53,7 +53,7 @@ export class RelationKey<T extends Table> {
 
     /** Decimal field of the child key, stored in this column. */
     addDec(fn: string, column: ColumnOf<T, string | number>): this {
-        return this.#add(fn, column, 'NUMBER')
+        return this.#add(fn, column, 'DECIMAL')
     }
 
     /** String field of the child key, stored in this column. */

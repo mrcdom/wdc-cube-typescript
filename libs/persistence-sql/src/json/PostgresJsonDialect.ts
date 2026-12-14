@@ -39,7 +39,8 @@ function keyLiteral(key: string): string {
 /** The value of an entry as a column of the row that `to_json` converts. */
 function columnOf(value: string, type: JsonFieldType): string {
     // encode() breaks lines every 76 chars (RFC 2045); the reader skips them
-    return type === 'BINARY' ? `encode(${value}, 'base64')` : value
+    if (type === 'BINARY') return `encode(${value}, 'base64')`
+    return type === 'DECIMAL' ? `(${value})::text` : value
 }
 
 /** The value of an entry as a JSON value of the database. */
@@ -47,6 +48,8 @@ function valueOf(value: string, type: JsonFieldType): string {
     switch (type) {
         case 'BINARY':
             return `to_json(encode(${value}, 'base64'))`
+        case 'DECIMAL':
+            return `to_json((${value})::text)`
         case 'RAW_JSON':
             return value
         default:

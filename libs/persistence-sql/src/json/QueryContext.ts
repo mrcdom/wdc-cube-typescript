@@ -43,7 +43,6 @@ export class QueryContext {
     readonly #dialect: JsonDialect
     readonly #ambient: QueryAmbient | undefined
     #uniqueInt = 0
-    #exactNumbers = false
     /** The joins asked for, per join and per qualifier of the row's table: the joined table. */
     readonly #joined = new Map<JsonJoin<never, TableLike>, Map<string, TableLike>>()
     /** The select that reads each table (by qualifier), once it is known: the joins asked for it go to its `FROM`. */
@@ -84,19 +83,6 @@ export class QueryContext {
     /** Whether the query was asked with ambient values. */
     hasAmbient(): boolean {
         return this.#ambient !== undefined
-    }
-
-    /**
-     * Marks that the statement reads a number that must keep its exact text (a decimal, `addDec`): the rows are then
-     * parsed keeping every number's text, instead of the native `JSON.parse`.
-     */
-    requireExactNumbers(): void {
-        this.#exactNumbers = true
-    }
-
-    /** Whether some field of the statement needs the exact text of its numbers. */
-    get exactNumbers(): boolean {
-        return this.#exactNumbers
     }
 
     // :: Joins on demand

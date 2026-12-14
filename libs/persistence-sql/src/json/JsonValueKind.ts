@@ -18,7 +18,7 @@ export interface JsonValueKind<V> {
     readonly type: JsonFieldType
     /** The value, or `undefined` when the JSON holds something else. */
     readonly read: (value: JsonText) => V | undefined
-    /** Whether the value needs the exact text of its number (a decimal): the rows are then parsed keeping it. */
+    /** Whether the value is a decimal, whose exact text matters: a measure over it keeps it a decimal. */
     readonly exact: boolean
 }
 
@@ -48,8 +48,15 @@ export const JsonValueKinds = {
     f64: kind<number>('NUMBER', jsonNumber),
     /** DECIMAL / NUMERIC, as its exact text (`'12.50'`). */
     dec: kind<string>(
-        'NUMBER',
-        (v) => (v instanceof JsonNumber ? v.text : typeof v === 'number' ? String(v) : undefined),
+        'DECIMAL',
+        (v) =>
+            typeof v === 'string'
+                ? v
+                : v instanceof JsonNumber
+                  ? v.text
+                  : typeof v === 'number'
+                    ? String(v)
+                    : undefined,
         true
     ),
     /** VARCHAR / TEXT. */

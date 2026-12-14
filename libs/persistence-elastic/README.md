@@ -1,11 +1,11 @@
 # wdc-persistence-elastic
 
 Repositories of the WDC persistence framework over [Elasticsearch](https://www.elastic.co/elasticsearch) 9. The
-typed criteria and projections of [`wdc-persistence-domain`](../persistence-domain) become one search, and the hits
+typed criteria and projections of [`wdc-persistence-domain`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-domain) become one search, and the hits
 are read back as beans. The limits of the engine are checked before a search is sent, and its errors become the
 domain's exceptions.
 
-The repositories have the same contract as those of [`wdc-persistence-sql`](../persistence-sql), and answer alike: the
+The repositories have the same contract as those of [`wdc-persistence-sql`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-sql), and answer alike: the
 catalog conformance suite (the reading of products: operators, word search, ordering, slices, cursors) runs over both
 and gets the same answers.
 
@@ -32,10 +32,20 @@ and gets the same answers.
   document at a time, with optimistic concurrency when the mapping asks for it (`setVersioned`); `createIndex` and
   `verifyIndexMapping` for the index the fields declare (see [Writes](#writes)).
 
-The executor is the only part that talks to the engine. [`wdc-persistence-orama`](../persistence-orama) is another
+The executor is the only part that talks to the engine. [`wdc-persistence-orama`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-orama) is another
 executor, which answers the same `DocQuery` from Orama in the browser and refuses by name what Orama cannot do.
 
-For how the persistence packages fit together, see [the persistence architecture](../../docs/persistence-architecture.md).
+For how the persistence packages fit together, see [the persistence architecture](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-architecture.md).
+
+## Install
+
+```sh
+npm install wdc-persistence-elastic wdc-persistence-domain @elastic/elasticsearch
+```
+
+`wdc-persistence-domain` is a peer dependency: the application installs it once, and every persistence library uses
+that copy. `@elastic/elasticsearch` (8.19 or later) is an optional peer, needed by `elasticExecutor`; an executor of
+another engine, such as [`wdc-persistence-orama`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-orama), does without it. Node 20.19 or later.
 
 ## Usage
 

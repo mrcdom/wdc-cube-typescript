@@ -1,6 +1,6 @@
 # wdc-persistence-orama
 
-An executor of [`wdc-persistence-elastic`](../persistence-elastic) over [Orama](https://orama.com), a search engine
+An executor of [`wdc-persistence-elastic`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-elastic) over [Orama](https://orama.com), a search engine
 that runs in the browser. The mappings, criteria, projections, cursors and writes of a `DocQuery` work as they do over
 Elasticsearch, answered from Orama indices held in memory: a page with no server can search the way the application
 searches Elasticsearch.
@@ -27,6 +27,16 @@ await BOOKS.createIndex()
 await BOOKS.bulk(books.map((b) => ({ insert: b })))
 const found = await BOOKS.fetch(null, T.translate(BOOKS.field('title'), criteria.title()), { limit: 20 })
 ```
+
+## Install
+
+```sh
+npm install wdc-persistence-orama wdc-persistence-elastic wdc-persistence-domain
+```
+
+`wdc-persistence-elastic` and `wdc-persistence-domain` are peer dependencies: the application installs them once, and
+the mappings it declares with the first are the ones this executor reads. `@orama/orama` comes with the package. It
+runs in a modern browser and on Node 20.19 or later.
 
 ## What Orama answers
 
@@ -76,6 +86,13 @@ same answers here, and 14 are refused with the feature they need: patterns, rang
 across fields, `anyOf`, `fetchAndCount`). `orama.test.ts` checks the same without the pattern, together with the
 words, the order of every kind, cursors, dates, the semi-join, a stream, the writes and the refusals, over a synthetic
 index of books.
+
+## Changelog
+
+### Unreleased
+
+Breaking: `wdc-persistence-domain` and `wdc-persistence-elastic` are peer dependencies, not dependencies: the
+application installs them, and this executor reads the mappings of that one copy.
 
 ## License
 

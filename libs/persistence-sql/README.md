@@ -1,7 +1,7 @@
 # wdc-persistence-sql
 
 The SQL implementation of the WDC persistence framework, ported from the Java module `br.com.wdc.framework.jooq`
-without jOOQ. It builds on [`wdc-persistence-domain`](../persistence-domain) (criteria, projections, repositories).
+without jOOQ. It builds on [`wdc-persistence-domain`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-domain) (criteria, projections, repositories).
 
 - **A small typed SQL model.** A `Table` subclass per table with a typed `Column` per column, aliasable
   (`EN_PRODUCT.as('p')`). Conditions (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `between`, `in`, `isNull`, `like`,
@@ -52,8 +52,18 @@ it.
 
 To see it run, open the [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/): every page runs a real query on PostgreSQL in the browser and shows the statements this library sent, with the repository code behind them. [The slice and the total at once](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=paging&ch-run=fetchAndCount) is a good first stop.
 
-For how the packages fit together, see [the persistence architecture](../../docs/persistence-architecture.md); to
-build an application step by step, [the usage guide](../../docs/persistence-guide.md).
+For how the packages fit together, see [the persistence architecture](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-architecture.md); to
+build an application step by step, [the usage guide](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-guide.md).
+
+## Install
+
+```sh
+npm install wdc-persistence-sql wdc-persistence-domain
+```
+
+`wdc-persistence-domain` is a peer dependency: the application installs it once, and every persistence library uses
+that copy. Statements run through an executor: [`wdc-persistence-node`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-node) on a server, over
+`pg`, or [`wdc-persistence-pglite`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-pglite) in the browser. Node 20.19 or later.
 
 ## Usage
 
@@ -329,6 +339,10 @@ trigram index takes 514 ms, and takes 12 MB against 41 MB.
   does not name break its ties), `limit` (the first groups only: a top-N), and `per` (the `limit` counted inside each
   value of these keys: `row_number() OVER (PARTITION BY …)` in the grouped query, cut in a query around it).
 
+Two packages export a `Measure`. In a repository over SQL, import the one of `wdc-persistence-sql`: it is the
+domain's with `kind` and expressions of the table. An editor's automatic import may pick the other, which compiles and
+lacks those options.
+
 The spec extends the domain's `AggregateSpec`, and `Measure` the domain's `Measure` (with `kind` and expressions): a
 repository that implements `AggregatingRepository` passes the domain's spec on with its conditions —
 `QUERY.aggregate({ ...Aggregates.mapWhere(spec, (c) => (t) => conditions(t, c)), where: (t, q) =>
@@ -446,7 +460,7 @@ An object is a row whose column aliases are its keys, and `to_json` converts the
   row of an aggregate, where `count(*)` inside the row would count one row.
 
 The requirements, the alternatives, the measurements and why each alternative lost are in
-[How the JSON is built, and why](../../docs/persistence-architecture.md#how-the-json-is-built-and-why).
+[How the JSON is built, and why](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-architecture.md#how-the-json-is-built-and-why).
 
 ## Declaring a mapping
 
@@ -483,11 +497,11 @@ static readonly QUERY = new JsonQueryBuilder<Purchase, EnPurchase>()
 ## Conformance
 
 `src/test-fixtures/conformance.test.ts` runs the conformance suites of
-[`wdc-persistence-conformance`](../persistence-conformance) (a private package of the workspace: the store's domain,
+[`wdc-persistence-conformance`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-conformance) (a private package of the workspace: the store's domain,
 its repository contracts and the checks) over SQL, with the transactions of `wdc-persistence-node` and of
 `wdc-persistence-pglite` — the integration test of SQL + persistence. The three suites run: the store's (writes,
 transactions, relations, aggregates), the catalog's (the reading of the products, which
-[`wdc-persistence-elastic`](../persistence-elastic) passes too), and the writes suite (the writes of the products with
+[`wdc-persistence-elastic`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-elastic) passes too), and the writes suite (the writes of the products with
 no transaction, which Elasticsearch passes too; here each write is a transaction of its own, with no version). The fixtures (`src/test-fixtures`) are test-only and are not compiled into `lib/`.
 
 Every check of the suite runs here: the store's schema has what the checks need beyond the Java store (a product's
@@ -496,7 +510,7 @@ Every check of the suite runs here: the store's schema has what the checks need 
 (`aggregate`).
 
 - **PGlite** runs always (`pnpm test`), twice: with `wdc-persistence-node`'s transactions over a pool that lends the
-  one session, and with [`wdc-persistence-pglite`](../persistence-pglite)'s, the service the browser uses. PGlite is a
+  one session, and with [`wdc-persistence-pglite`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-pglite)'s, the service the browser uses. PGlite is a
   single session, so the checks that need a second transaction while one is open (`requiresNew`, and `afterCommit`
   across one) are skipped there.
 - **A real PostgreSQL** runs when `WDC_PG_URL` is set; the suite works in a schema of its own and drops it. With Docker:

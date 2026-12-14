@@ -364,6 +364,49 @@ export function catalogConformance(factory: CatalogFactory): ConformanceCheck[] 
         await assert.rejects(s.products.distinctValues('price', null, { limit: 5, text: '1' }), InvalidRequestException)
     })
 
+    check(
+        'distinct values: labelled by another field — in the order of the labels, a text looked for in them',
+        async (s) => {
+            const labelled = async (field: string, label: string, options: { limit: number; text?: string }) => {
+                const answer = await s.products.distinctValues(field, null, { ...options, label })
+                return { values: answer.values.map((v) => [v.value, v.label, v.count]), more: answer.more }
+            }
+            // a value with two labels comes once for each; one with none after the labelled ones
+            assert.equal(await labelled('price', 'description', { limit: 10 }), {
+                values: [
+                    [10.5, 'Chocolate cake', 1],
+                    [10.5, 'Dark roast 100%', 1],
+                    [4.25, 'Green_leaf', 1],
+                    [3, 'orange JUICE', 1],
+                    [7, null, 1]
+                ],
+                more: false
+            })
+            assert.equal(await labelled('price', 'description', { limit: 2 }), {
+                values: [
+                    [10.5, 'Chocolate cake', 1],
+                    [10.5, 'Dark roast 100%', 1]
+                ],
+                more: true
+            })
+            // the blank first, its label null
+            assert.equal((await labelled('description', 'name', { limit: 2 })).values, [
+                [null, null, 1],
+                ['Chocolate cake', 'Cake', 1]
+            ])
+            // a text is looked for in the label, even when the value is not a text
+            assert.equal((await labelled('price', 'description', { limit: 10, text: 'c' })).values, [
+                [10.5, 'Chocolate cake', 1],
+                [3, 'orange JUICE', 1]
+            ])
+            assert.equal((await labelled('price', 'description', { limit: 10, text: 'ROAST' })).values, [
+                [10.5, 'Dark roast 100%', 1]
+            ])
+            await assert.rejects(labelled('name', 'name', { limit: 5 }), InvalidRequestException)
+            await assert.rejects(labelled('name', 'price', { limit: 5 }), InvalidRequestException)
+        }
+    )
+
     // :: aggregates — the same answers on every backend
 
     check('aggregate: groups by a field, a missing value a group of its own; the default order', async (s) => {

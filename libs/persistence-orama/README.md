@@ -52,8 +52,9 @@ runs in a modern browser and on Node 20.19 or later.
 - **Slices and cursors:** `from`/`size`, the exact total, and `search_after` (the cursor of `fetchAfter`), found
   among the documents in the order.
 - **The semi-join and distinct values:** a `terms` aggregation over a keyword, a number, a date or a boolean (by count,
-  or by key), and a `missing` one, which `DocQuery.values` and `DocQuery.distinctValues` send. The executor counts them
-  itself over the documents that matched, each document once per value, with `sum_other_doc_count` past the size.
+  or by key), and a `missing` one, which `DocQuery.values` and `DocQuery.distinctValues` send, each with at most one
+  `terms` below it (the values of each label). The executor counts them itself over the documents that matched, each
+  document once per value, with `sum_other_doc_count` past the size.
 - **The text of an autocomplete:** a `prefix` and a `*text*` `wildcard` over a field with the `wdc_sort` normalizer (a
   `sort` or `fold` subfield), compared with the value folded as the normalizer folds it.
 - **Streams:** a point in time is an id over the index. Orama keeps no snapshot, so a write to the index during the
@@ -81,7 +82,7 @@ runs in a modern browser and on Node 20.19 or later.
 ## Tests
 
 `pnpm test` runs the catalog and writes suites of `wdc-persistence-conformance`, the checks the SQL and Elasticsearch
-repositories pass. The 7 checks of the writes suite all pass, versioned. Of the catalog's 39 checks, 25 give the
+repositories pass. The 7 checks of the writes suite all pass, versioned. Of the catalog's 40 checks, 26 give the
 same answers here, and 14 are refused with the feature they need: patterns, ranges over text, and aggregates. Three of those use a pattern only on the way to what they check (an OR
 across fields, `anyOf`, `fetchAndCount`). `orama.test.ts` checks the same without the pattern, together with the
 words, the order of every kind, cursors, dates, the semi-join, a stream, the writes and the refusals, over a synthetic
@@ -90,6 +91,8 @@ index of books.
 ## Changelog
 
 ### Unreleased
+
+Added: one `terms` below a `terms` or a `missing`, for `distinctValues` with a `label`.
 
 Breaking: `wdc-persistence-domain` and `wdc-persistence-elastic` are peer dependencies, not dependencies: the
 application installs them, and this executor reads the mappings of that one copy.

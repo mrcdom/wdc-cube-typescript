@@ -423,17 +423,29 @@ type AggregationPlan =
           readonly field: IndexedField
           readonly size: number
           readonly byKey?: 'asc' | 'desc'
+          readonly sub?: AggregationPlan
       }
-    | { readonly name: string; readonly kind: 'missing'; readonly field: IndexedField | undefined }
+    | {
+          readonly name: string
+          readonly kind: 'missing'
+          readonly field: IndexedField | undefined
+          readonly sub?: AggregationPlan
+      }
 
 const TERMS_KINDS = new Set(['keyword', 'number', 'date', 'boolean'])
 
-function planAggregation(index: OramaIndex, name: string, agg: unknown): AggregationPlan {
-    const entries = Object.entries(agg as Obj)
+function planAggregation(index: OramaIndex, name: string, agg: unknown, nested = false): AggregationPlan {
+    // one terms below a terms or a missing: the values of each label of `distinctValues`
+    const { aggs, ...rest } = agg as Obj & { aggs?: Obj }
+    const entries = Object.entries(rest)
     const [kind, body] = entries[0] ?? []
-    if (entries.length !== 1) throw unsupported(`the aggregation ${name}, with sub-aggregations`)
+    const subs = aggs === undefined ? [] : Object.entries(aggs)
+    if (entries.length !== 1 || subs.length > 1 || (subs.length === 1 && nested))
+        throw unsupported(`the aggregation ${name}, with sub-aggregations`)
+    const sub = subs.length === 1 ? planAggregation(index, subs[0]![0], subs[0]![1], true) : undefined
+    if (sub !== undefined && sub.kind !== 'terms') throw unsupported(`the aggregation ${name}, with sub-aggregations`)
     const params = body as { field?: unknown; size?: unknown; order?: unknown }
-    if (kind === 'missing') return { name, kind, field: index.field(String(params.field)) }
+    if (kind === 'missing') return { name, kind, field: index.field(String(params.field)), ...(sub ? { sub } : {}) }
     if (kind !== 'terms') throw unsupported(`the ${kind} aggregation (${name})`)
     const field = index.field(String(params.field))
     if (field === undefined || !TERMS_KINDS.has(field.kind))
@@ -446,7 +458,8 @@ function planAggregation(index: OramaIndex, name: string, agg: unknown): Aggrega
         kind,
         field,
         size: typeof params.size === 'number' ? params.size : 10,
-        ...(order === undefined ? {} : { byKey: order._key as 'asc' | 'desc' })
+        ...(order === undefined ? {} : { byKey: order._key as 'asc' | 'desc' }),
+        ...(sub ? { sub } : {})
     }
 }
 
@@ -479,12 +492,16 @@ function compareKeys(a: string | number, b: string | number): number {
 function aggregate(index: OramaIndex, plan: AggregationPlan, matched: readonly string[]): object {
     if (plan.kind === 'missing') {
         const field = plan.field
-        const count = matched.filter(
+        const without = matched.filter(
             (id) => field === undefined || !present(valueAt(index.docs.get(id)!.source, field.source))
-        ).length
-        return { doc_count: count }
+        )
+        return {
+            doc_count: without.length,
+            ...(plan.sub ? { [plan.sub.name]: aggregate(index, plan.sub, without) } : {})
+        }
     }
     const counts = new Map<string, BucketOut>()
+    const members = new Map<string, string[]>()
     for (const id of matched) {
         const raw = valueAt(index.docs.get(id)!.source, plan.field.source)
         const seen = new Set<string>()
@@ -497,6 +514,11 @@ function aggregate(index: OramaIndex, plan: AggregationPlan, matched: readonly s
             const bucket = counts.get(name)
             if (bucket === undefined) counts.set(name, { ...key, doc_count: 1 })
             else bucket.doc_count++
+            if (plan.sub) {
+                const ids = members.get(name)
+                if (ids === undefined) members.set(name, [id])
+                else ids.push(id)
+            }
         }
     }
     const sorted = [...counts.values()].sort((a, b) =>
@@ -506,7 +528,12 @@ function aggregate(index: OramaIndex, plan: AggregationPlan, matched: readonly s
               ? compareKeys(a.key, b.key)
               : compareKeys(b.key, a.key)
     )
-    const kept = sorted.slice(0, plan.size)
+    const sub = plan.sub
+    const kept = sorted
+        .slice(0, plan.size)
+        .map((b) =>
+            sub === undefined ? b : { ...b, [sub.name]: aggregate(index, sub, members.get(String(b.key)) ?? []) }
+        )
     const other = sorted.slice(plan.size).reduce((sum, b) => sum + b.doc_count, 0)
     return { doc_count_error_upper_bound: 0, sum_other_doc_count: other, buckets: kept }
 }

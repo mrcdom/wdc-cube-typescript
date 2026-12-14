@@ -153,6 +153,10 @@ async function panel(products: DistinctValuesRepository<ProductCriteria>) {
   return { names, typed } // { values: [{ value: 'Café', count: 3 }, …], more: false }
 }
 
+// A code labelled by its name: in the order of the names, a text looked for in the name
+// await cities.distinctValues('code', null, { limit: 5, label: 'name', text: 'sao' })
+// { values: [{ value: '3550308', label: 'São Paulo - SP', count: 12 }, …], more: true }
+
 // Projection: fetch only id and name
 const PV = ProjectionValues.INSTANCE
 const projection: Product = { id: PV.i64, name: PV.str }
@@ -169,6 +173,10 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 ## Changelog
 
 ### Unreleased
+
+Added: `DistinctValuesOptions.label`, another text field that labels each value — a code and its name. The values
+come in the order of their labels, a `text` is looked for in the label, and each `DistinctValue` carries its `label`
+(`null` for a value without one, which comes after the labelled ones). `DistinctValuesRule.answer` takes `labelled`.
 
 Changed: a cursor encodes with the platform's `btoa`/`atob` instead of a codec of its own; the text is the same.
 

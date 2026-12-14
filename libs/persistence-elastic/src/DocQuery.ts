@@ -300,6 +300,8 @@ const DEFAULT_WINDOW = 10000
 const DEFAULT_INNER_WINDOW = 100
 /** `search.max_buckets` (65 536), less the bucket that tells the values would be cut. */
 const MAX_VALUES = 65535
+/** How many values a label may have in `distinctValues`: more than one is rare (a name shared by two codes). */
+const LABEL_VALUES = 10
 
 /**
  * Declares how one kind of document is searched and read: its index, the field that holds its id, a discriminator
@@ -1136,9 +1138,17 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         if (field.kind === 'odt' || field.kind === 'json' || field.kind === 'geo') {
             throw new InvalidRequestException(`distinct values of ${what}, a field of kind ${field.kind}`)
         }
+        const label = options.label === undefined ? undefined : this.field(options.label as keyof B & string)
+        if (label !== undefined && (label.kind !== 'str' || options.label === name)) {
+            throw new InvalidRequestException(
+                `distinct values of ${what} labelled by ${options.label}, which is not another text field of the mapping`
+            )
+        }
         if (checked.text === '') return { values: [], more: false }
         const text = field.kind === 'str' || field.kind === 'strList'
-        if (checked.text !== undefined && (!text || field.fold === undefined)) {
+        // a text is looked for in the label, when there is one
+        const searched = label ?? field
+        if (checked.text !== undefined && ((label === undefined && !text) || searched.fold === undefined)) {
             throw new InvalidRequestException(
                 `distinct values of ${what} by a text need a text field with a folded subfield (a sort subfield, or fold)`
             )
@@ -1158,37 +1168,73 @@ class BuiltDocQuery<B> implements DocQuery<B> {
                         ? MATCH_ALL
                         : { bool: { filter, ...(out === undefined ? {} : { must_not: [out] }) } },
                 size: 0,
-                aggs: {
-                    values: { terms: { field: field.exact, size, order: { _key: 'asc' } } },
-                    ...(blank ? { blank: { missing: { field: field.exact } } } : {})
-                }
+                aggs:
+                    label === undefined
+                        ? {
+                              values: { terms: { field: field.exact, size, order: { _key: 'asc' } } },
+                              ...(blank ? { blank: { missing: { field: field.exact } } } : {})
+                          }
+                        : {
+                              // by the label, each with its values; the values without a label apart
+                              labels: {
+                                  terms: { field: label.exact, size, order: { _key: 'asc' } },
+                                  aggs: { values: { terms: { field: field.exact, size: LABEL_VALUES } } }
+                              },
+                              unlabelled: {
+                                  missing: { field: label.exact },
+                                  aggs: { values: { terms: { field: field.exact, size, order: { _key: 'asc' } } } }
+                              },
+                              ...(blank ? { blank: { missing: { field: field.exact } } } : {})
+                          }
             })
-            const terms = response.aggregations?.['values'] as
-                { buckets?: readonly (Bucket & { doc_count: number })[]; sum_other_doc_count?: number } | undefined
+            type Terms = { buckets?: readonly (Bucket & { doc_count: number })[]; sum_other_doc_count?: number }
             const values: DistinctValue[] = []
+            let more = false
             let blankCount = blank
                 ? ((response.aggregations?.['blank'] as { doc_count?: number } | undefined)?.doc_count ?? 0)
                 : 0
-            for (const b of terms?.buckets ?? []) {
-                const value = distinctValueOf(field, b)
-                if (blankEmpty && value === '') blankCount += b.doc_count
-                else values.push({ value, count: b.doc_count })
+            const take = (terms: Terms | undefined, labelled?: string | null) => {
+                more ||= (terms?.sum_other_doc_count ?? 0) > 0
+                for (const b of terms?.buckets ?? []) {
+                    const value = distinctValueOf(field, b)
+                    if (blankEmpty && value === '') blankCount += b.doc_count
+                    else
+                        values.push({
+                            value,
+                            count: b.doc_count,
+                            ...(labelled === undefined ? {} : { label: labelled })
+                        })
+                }
             }
-            if (blank && blankCount > 0) values.unshift({ value: null, count: blankCount })
-            return { values, more: (terms?.sum_other_doc_count ?? 0) > 0 }
+            if (label === undefined) {
+                take(response.aggregations?.['values'] as Terms | undefined)
+            } else {
+                const labels = response.aggregations?.['labels'] as
+                    (Terms & { buckets?: readonly (Bucket & { doc_count: number; values?: Terms })[] }) | undefined
+                more ||= (labels?.sum_other_doc_count ?? 0) > 0
+                for (const b of labels?.buckets ?? []) take(b.values, String(distinctValueOf(label, b)))
+                take((response.aggregations?.['unlabelled'] as { values?: Terms } | undefined)?.values, null)
+            }
+            if (blank && blankCount > 0) {
+                values.unshift({ value: null, count: blankCount, ...(label === undefined ? {} : { label: null }) })
+            }
+            return { values, more }
         }
+        const labelled = label !== undefined
         if (checked.text === undefined) {
             const all = await read(undefined, undefined, checked.blank)
-            return DistinctValuesRule.answer(all.values, checked, all.more)
+            return DistinctValuesRule.answer(all.values, checked, all.more, labelled)
         }
         // the values that start with the text read the start of the terms; those that have it elsewhere, if the first
         // do not fill the list, are read apart, or the first could fall beyond the candidates of a terms by bytes
-        const folded = field.fold!
+        const folded = searched.fold!
         const starts: EsQuery = { prefix: { [folded]: { value: checked.text } } }
         const first = await read(starts)
-        if (first.values.length > checked.limit) return DistinctValuesRule.answer(first.values, checked, true)
+        if (first.values.length > checked.limit) {
+            return DistinctValuesRule.answer(first.values, checked, true, labelled)
+        }
         const rest = await read({ wildcard: { [folded]: { value: `*${wildcardText(checked.text)}*` } } }, starts)
-        return DistinctValuesRule.answer([...first.values, ...rest.values], checked, first.more || rest.more)
+        return DistinctValuesRule.answer([...first.values, ...rest.values], checked, first.more || rest.more, labelled)
     }
 
     // :: Writes

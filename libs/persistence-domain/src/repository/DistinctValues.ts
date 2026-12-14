@@ -14,6 +14,11 @@ import { RowCap } from './RowCap.js'
 export interface DistinctValue {
     readonly value: string | number | boolean | null
     readonly count: number
+    /**
+     * The value's label, when {@link DistinctValuesOptions.label} names the field that holds it: `null` for the rows
+     * with a value and no label, and for the blank.
+     */
+    readonly label?: string | null
 }
 
 /** How {@link DistinctValuesRepository.distinctValues} reads. */
@@ -31,6 +36,12 @@ export interface DistinctValuesOptions {
      * with `text`.
      */
     readonly blank?: boolean
+    /**
+     * Another field of the bean, a text, that labels each value: a code and its name (`'3550308'`, `'São Paulo - SP'`).
+     * The values then come in the order of their labels, and a {@link text} is looked for in the label. A value with two
+     * labels comes once for each; one with none comes after the labelled ones.
+     */
+    readonly label?: string
 }
 
 /** The values of a field, in the order of {@link DistinctValuesOptions}. */
@@ -88,6 +99,9 @@ export const DistinctValuesRule = {
      * @throws InvalidRequestException if the limit is out of range, or the blank is asked for with a text
      */
     check(options: DistinctValuesOptions): { limit: number; text: string | undefined; blank: boolean } {
+        if (options.label !== undefined && options.label.length === 0) {
+            throw new InvalidRequestException('distinct values take the name of a label field, not an empty one')
+        }
         const limit = options.limit
         if (!Number.isInteger(limit) || limit < 1 || limit > RowCap.MAX_ROWS) {
             throw new InvalidRequestException(
@@ -112,25 +126,36 @@ export const DistinctValuesRule = {
      * its folded text.
      *
      * @param more whether the backend left values out of the candidates
+     * @param labelled whether the candidates carry labels ({@link DistinctValuesOptions.label}): they order, and a text
+     *   is looked for in them
      */
     answer(
         candidates: readonly DistinctValue[],
         checked: { limit: number; text: string | undefined },
-        more: boolean
+        more: boolean,
+        labelled = false
     ): DistinctValues {
         if (checked.text === '') return { values: [], more: false }
+        // by the label, when there is one: a value with none after the labelled ones; then by the value
+        const compare = (a: DistinctValue, b: DistinctValue): number => {
+            if (labelled && a.label !== b.label) {
+                if (a.label == null) return 1
+                if (b.label == null) return -1
+                const byLabel = compareValues(a.label, b.label)
+                if (byLabel !== 0) return byLabel
+            }
+            return compareValues(a.value, b.value)
+        }
         let values: DistinctValue[]
         if (checked.text === undefined) {
-            values = [...candidates].sort((a, b) =>
-                a.value === null ? -1 : b.value === null ? 1 : compareValues(a.value, b.value)
-            )
+            values = [...candidates].sort((a, b) => (a.value === null ? -1 : b.value === null ? 1 : compare(a, b)))
         } else {
             const asked = checked.text
             values = candidates
-                .filter((v) => v.value !== null)
-                .map((v) => ({ v, rank: rankOf(Words.fold(String(v.value)), asked) }))
+                .filter((v) => v.value !== null && (!labelled || v.label != null))
+                .map((v) => ({ v, rank: rankOf(Words.fold(String(labelled ? v.label : v.value)), asked) }))
                 .filter((r) => r.rank < 3)
-                .sort((a, b) => a.rank - b.rank || compareValues(a.v.value, b.v.value))
+                .sort((a, b) => a.rank - b.rank || compare(a.v, b.v))
                 .map((r) => r.v)
         }
         return { values: values.slice(0, checked.limit), more: more || values.length > checked.limit }

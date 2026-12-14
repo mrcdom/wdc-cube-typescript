@@ -274,6 +274,15 @@ await CITIES.distinctValues('city', conditions(Criteria.without(criteria, 'city'
 A text on a field with no folded subfield, or of another kind, is refused with `InvalidRequestException`, and so is a
 JSON or date-time field.
 
+With `label`, another text field labels each value — a code and its name. The search is then a `terms` by the label,
+in its order, with the values of each label below it (up to 10), and a `missing` on the label for the values without
+one; a `text` is looked for in the label's folded subfield, so the value may be a number or a code.
+
+```ts
+await CITIES.distinctValues('code', null, { limit: 5, label: 'name', text: 'sao' })
+// { values: [{ value: '3550308', label: 'São Paulo - SP', count: 12 }, …], more: true }
+```
+
 ## Aggregates
 
 `DocQuery.aggregate(spec, options)` takes the domain's `AggregateSpec` — group keys and measures over the bean's fields
@@ -444,6 +453,9 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: `distinctValues` with a `label`: a `terms` by the label with the values below it, and the values without a
+label apart.
 
 Breaking: `wdc-persistence-domain` is a peer dependency, not a dependency: the application installs it, and every
 library uses that one copy.

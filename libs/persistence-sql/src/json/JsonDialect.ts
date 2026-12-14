@@ -10,8 +10,13 @@ import type { Field, SortField } from '../sql/Field.js'
 
 /** Logical type of a field in the JSON mapping. */
 export type JsonFieldType =
-    /** BIGINT, INT, DOUBLE, DECIMAL — unquoted in the JSON. */
+    /** BIGINT, INT, DOUBLE — unquoted in the JSON. */
     | 'NUMBER'
+    /**
+     * DECIMAL, NUMERIC — its exact text as a JSON string (`"12.50"`), so the row is read by the native `JSON.parse`
+     * with no digit lost.
+     */
+    | 'DECIMAL'
     /** VARCHAR, CHAR, enum — quoted and escaped in the JSON. */
     | 'STRING'
     /** BOOLEAN — true/false in the JSON. */

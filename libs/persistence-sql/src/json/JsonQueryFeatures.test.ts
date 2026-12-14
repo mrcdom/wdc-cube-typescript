@@ -91,7 +91,7 @@ describe('JSON fields, decimals and value lists', () => {
         expect(all.map((c) => c.phoneNumbers?.length)).toEqual([2, 1, 3, 0, 0])
     })
 
-    it('parses with JSON.parse when no field needs exact numbers, keeping the text otherwise', async () => {
+    it('reads every row with JSON.parse, a decimal coming as its exact text', async () => {
         const parse = vi.spyOn(JSON, 'parse')
         try {
             const rowsParsed = () => parse.mock.calls.filter(([text]) => String(text).startsWith('{"id"')).length
@@ -99,7 +99,7 @@ describe('JSON fields, decimals and value lists', () => {
             expect(rowsParsed()).toBe(5)
             parse.mockClear()
             const exact = await customers({ id: PV.i64, balance: '0' })
-            expect(rowsParsed()).toBe(0)
+            expect(rowsParsed()).toBe(5)
             expect(exact[2].balance).toBe('1234567890.12')
         } finally {
             parse.mockRestore()

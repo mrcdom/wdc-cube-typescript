@@ -65,6 +65,18 @@ export class ResultTooLargeException extends InvalidRequestException {
     }
 }
 
+/**
+ * A write over data that changed since it was read: another write came between the reading and this one, and this one
+ * would undo it. Nothing was written; the caller reads again and decides (409 over REST). Raised by a backend with
+ * optimistic concurrency — the version read with the data is sent with the write.
+ */
+export class ConcurrentUpdateException extends BusinessException {
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options)
+        this.name = 'ConcurrentUpdateException'
+    }
+}
+
 /** What was asked for does not exist (404 over REST). */
 export class NotFoundException extends BusinessException {
     constructor(message: string, options?: ErrorOptions) {

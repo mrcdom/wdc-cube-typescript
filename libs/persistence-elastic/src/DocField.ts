@@ -6,6 +6,8 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
+import { InvalidRequestException } from 'wdc-persistence-domain'
+
 import type { EsSortClause } from './EsExecutor.js'
 
 /**
@@ -44,6 +46,8 @@ export interface DocField {
     readonly format?: string
     /** The decimal places of a `dec` field (`scaled_float`'s scaling factor is 10 to that). */
     readonly scale?: number
+    /** The analyzer of a text field (`toIndexMapping`): the field is then `text`, compared by its `exact` subfield. */
+    readonly analyzer?: string
     /** Ascending: the missing values last, as in PostgreSQL. */
     asc(): DocSort
     /** Descending: the missing values first, as in PostgreSQL. */
@@ -133,6 +137,62 @@ export function readValue(kind: DocKind, value: unknown): unknown {
     }
 }
 
+/** The path that names the document's `_id`: a field there is not in `_source`. */
+export const ID_PATH = '_id'
+
+const DEC = /^-?\d+(\.\d+)?$/
+
+/**
+ * The value of `_source` for a bean's value, the inverse of {@link readValue}: `null` for none; a `Date` of an `odt`
+ * as ISO text; a decimal as its text, so the document keeps every digit. A value the kind cannot hold is refused
+ * (`InvalidRequestException`), never written as something else.
+ */
+export function writeValue(field: DocField, value: unknown): unknown {
+    if (value === null || value === undefined) return null
+    const wrong = (what: string) =>
+        new InvalidRequestException(
+            `the field ${field.name} takes ${what}, not ${JSON.stringify(value) ?? typeof value}`
+        )
+    const text = (v: unknown) => {
+        if (typeof v !== 'string') throw wrong('a text')
+        if (!v.isWellFormed()) throw new InvalidRequestException(`the field ${field.name}: text that is not Unicode`)
+        return v
+    }
+    switch (field.kind) {
+        case 'str':
+        case 'date':
+            return text(value)
+        case 'i32':
+        case 'i64':
+            if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw wrong('an integer')
+            if (field.kind === 'i32' && (value < -2147483648 || value > 2147483647)) throw wrong('a 32-bit integer')
+            return value
+        case 'f64':
+            if (typeof value !== 'number' || !Number.isFinite(value)) throw wrong('a finite number')
+            return value
+        case 'dec': {
+            const t = typeof value === 'number' && Number.isFinite(value) ? String(value) : value
+            if (typeof t !== 'string' || !DEC.test(t)) throw wrong('a decimal')
+            return t
+        }
+        case 'bit':
+            if (typeof value !== 'boolean') throw wrong('a boolean')
+            return value
+        case 'odt':
+            if (value instanceof Date) {
+                if (!Number.isFinite(value.getTime())) throw wrong('a valid date')
+                return value.toISOString()
+            }
+            return text(value)
+        case 'strList':
+            if (!Array.isArray(value)) throw wrong('a list of texts')
+            return value.map(text)
+        case 'json':
+            if (typeof value !== 'object') throw wrong('an object')
+            return value
+    }
+}
+
 /** A value of a criterion as the query sends it: a `Date` as ISO text, the rest as they are. */
 export function queryValue(value: unknown): unknown {
     return value instanceof Date ? value.toISOString() : value
@@ -143,7 +203,10 @@ export function mappingType(field: DocField): { [key: string]: unknown } {
     switch (field.kind) {
         case 'str':
         case 'strList':
-            return { type: 'keyword' }
+            // with an analyzer and no keyword subfield, a text searched by its analyzer
+            return field.analyzer !== undefined && field.exact === field.path
+                ? { type: 'text', analyzer: field.analyzer }
+                : { type: 'keyword' }
         case 'i32':
             return { type: 'integer' }
         case 'i64':

@@ -37,7 +37,8 @@ options)` reads the rows a step at a time, for an export on the server: with `{ 
 - **Transactions**: `TransactionService` (one method per propagation: `required`, `requiresNew`, `mandatory`,
   `supports`, `notSupported`, `never`, plus `afterCommit`), `TransactionContext` and `AfterCommitTasks`.
 - **Exceptions**: `BusinessException`, `InvalidRequestException`, `NotFoundException`,
-  `ConstraintViolationException`, the transaction exceptions and others. They are plain `Error` subclasses and do not
+  `ConstraintViolationException`, `ConcurrentUpdateException` (a write over data that changed since it was read), the
+  transaction exceptions and others. They are plain `Error` subclasses and do not
   know about HTTP.
 
 The package has no runtime dependencies and uses no Node APIs, so it runs in browsers, service workers and Node.
@@ -129,6 +130,9 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 ## Changelog
 
 ### Unreleased
+
+Added: `ConcurrentUpdateException`, for a write over data that changed since it was read (a backend with optimistic
+concurrency: the version read with the data goes with the write).
 
 Added: `ReadOnlyRepository.fetchAfter` and `stream`, with `Slice`, `StreamOptions`, `Cursor` and
 `ResultTooLargeException`; `AbstractReadOnlyRepository` and the `ReadOnlyRepository` defaults implement them over

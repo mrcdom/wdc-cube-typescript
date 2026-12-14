@@ -28,7 +28,9 @@ and gets the same answers.
   per group (an absent key is a group of its own), exact top-N and exact distinct counts (see
   [Aggregates](#aggregates)).
 
-Writes are not here yet; they come in the next step of the library.
+- **Writes:** `insert`, `save`, `update` (only the fields that changed), `deleteById`, `deleteWhere` and `bulk`, one
+  document at a time, with optimistic concurrency when the mapping asks for it (`setVersioned`); `createIndex` and
+  `verifyIndexMapping` for the index the fields declare (see [Writes](#writes)).
 
 For how the persistence packages fit together, see [the persistence architecture](../../docs/persistence-architecture.md).
 
@@ -281,6 +283,48 @@ const rows = await SALES.aggregate(
 A repository that implements the domain's `AggregatingRepository` passes the spec on, with its criteria translated:
 `Aggregates.mapWhere(spec, (c) => conditions(DOCS, c))` turns the criteria of each filtered measure into a query.
 
+## Writes
+
+A `DocQuery` writes the documents of its mapping, one at a time or in a `bulk`. Elasticsearch has no transaction: each
+write stands alone, and is visible to the searches at the next refresh (1 s by default) unless it asks for
+`refresh: 'wait_for'`.
+
+```ts
+await ARTICLES.insert({ id: 'a1', title: 'Água', price: '12.50', revisions: [{ at: '2025-03-02' }] })
+const old = await ARTICLES.fetchById('a1')
+await ARTICLES.update({ ...old, title: 'Água fria' }, old) // sends { title: 'Água fria' }
+await ARTICLES.deleteById('a1', { expected: old }) // refused if it changed since `old` was read
+```
+
+- **The document of a bean:** every declared field with a value, at its path (a dotted path is an inner object), and
+  the nested lists whole; the discriminator, or the `join` field, is added. The relations to other documents
+  (children, parent, references) are written by their own mappings. A child of a join takes its parent's id
+  (`parent` option), which is also its routing. Values are checked against the kind before anything is sent: an `i32`
+  that is not a 32-bit integer, a number that is not finite, a `dec` that is not a decimal text, an invalid `Date`
+  are refused with `InvalidRequestException`. A `dec` is written as its text, so the document keeps every digit.
+- **`insert`** creates the document; an id that exists is a `ConstraintViolationException`. **`save`** creates or
+  replaces it.
+- **`update(newBean, oldBean?, projection?)`** chooses the fields as `Repository.update` does — those the projection
+  marks, or those that differ from `oldBean`, or with neither those with a value — and writes only them (`_update` with
+  a partial `doc`); a `null` clears the field. `false` when there is nothing to write or no document with the id.
+- **`deleteById`** answers whether there was a document; **`deleteWhere`** deletes what a condition selects (of the
+  mapping's kind) and answers how many.
+- **`bulk`** sends up to 10 000 operations in one request and answers the result of each in its order. When some fail,
+  `BulkWriteException` carries every result — the others were written.
+- **Optimistic concurrency:** with `setVersioned()`, every search brings each document's `_seq_no` and
+  `_primary_term`, kept with its bean (`versionOf(bean)`). An `update` given that bean as `oldBean`, or a `deleteById`
+  given it as `expected`, sends the version back, and a change since the reading refuses the write with
+  `ConcurrentUpdateException`. The bean written carries the new version.
+- **An id in `_id` alone:** a field declared at the path `_id` is the document's `_id`, not in `_source` — an index
+  whose documents carry their key only there, as a cache keyed by it. It reads and writes as any field, and is found
+  by `fetchById` and the criteria; Elasticsearch 9 does not order by it, so no order breaks its ties, and a cursor or
+  a stream is refused.
+- **The index:** `createIndex({ settings, mappings })` creates the index of `toIndexMapping()`, with the application's
+  settings (its analyzers, shards) and mappings merged over it; `false` when it exists already, untouched. A text
+  field with `analyzer` is a `text` with that analyzer, compared by its `exact` subfield. `verifyIndexMapping()` lists,
+  one line each, how the live index differs from the declaration: a field missing, of another type, analyzer,
+  normalizer, format or scale. What the index has and the mapping does not read is no difference.
+
 ## Errors
 
 | Elasticsearch                          | Domain                                              |
@@ -289,6 +333,8 @@ A repository that implements the domain's `AggregatingRepository` passes the spe
 | 429 (a full queue, a circuit breaker)  | `TooManyRequestsException`, with `retry-after`      |
 | 400 "Result window is too large"       | `ResultTooLargeException`                           |
 | any other 400                          | `InvalidRequestException`, with the server's reason |
+| 409 on a create: the id exists         | `ConstraintViolationException`                      |
+| 409 on another write: a newer version  | `ConcurrentUpdateException`                         |
 | anything else                          | the client's error, as it came                      |
 
 ## Versions
@@ -303,7 +349,9 @@ The library is written for Elasticsearch 9.x and the client 9.x. The client is a
 `toIndexMapping()`, indexes the products, and asserts the same answers as SQL; and the relations suite, over a
 synthetic index of schools (the parents, with their rooms nested), teachers (the children) and subjects (another
 index, referenced and read by semi-join); and the aggregates suite, over a synthetic index of sales, whose groups,
-months, top-N, filtered measures and distinct counts are checked against the same computation in JavaScript.
+months, top-N, filtered measures and distinct counts are checked against the same computation in JavaScript; and the
+writes suite, over synthetic articles (an inner object, a nested list, a version), quotes kept by their `_id` alone,
+and the topics and posts of a join.
 
 ```bash
 docker run -d --rm --name wdc-es -p 9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false \
@@ -328,6 +376,11 @@ semi-join (`values`, `inValues`), the window of inner hits, and the index mappin
 Aggregates: `aggregate` over a `composite` aggregation read to its end, with groups by field and by period
 (`Group.day`/`month`/`year`), the measures of the domain and filtered measures, the order and `limit` over every group,
 exact distinct counts, and the ceilings `maxGroups` and `maxDistinct` (`DocAggregateSpec`, `DocAggregateOptions`).
+
+Writes: `insert`, `save`, `update` of the changed fields, `deleteById`, `deleteWhere`, `bulk` (`BulkWriteException`),
+optimistic concurrency (`setVersioned`, `versionOf`, `ConcurrentUpdateException`), an id in `_id` alone, the
+`analyzer` of a text field, `createIndex` and `verifyIndexMapping`; the executor gains the writes and the index
+operations, all optional.
 
 ## License
 

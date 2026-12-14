@@ -36,6 +36,8 @@ export interface EsSearchRequest {
     readonly _source?: false | readonly string[]
     readonly track_total_hits?: boolean
     readonly request_cache?: boolean
+    /** The aggregations (the values of a semi-join). */
+    readonly aggs?: { readonly [name: string]: object }
 }
 
 /** One hit of a search response. */
@@ -43,6 +45,15 @@ export interface EsHit {
     readonly _id?: string
     readonly _source?: unknown
     readonly sort?: readonly unknown[]
+    /** The relations read in the same search (`nested`, `has_child`, `has_parent`), by name. */
+    readonly inner_hits?: {
+        readonly [name: string]: {
+            readonly hits: {
+                readonly total?: number | { readonly value: number; readonly relation?: string }
+                readonly hits: readonly EsHit[]
+            }
+        }
+    }
 }
 
 /** The part of a search response the library reads. */
@@ -51,6 +62,7 @@ export interface EsSearchResponse {
         readonly total?: number | { readonly value: number; readonly relation?: string }
         readonly hits: readonly EsHit[]
     }
+    readonly aggregations?: { readonly [name: string]: unknown }
 }
 
 /**

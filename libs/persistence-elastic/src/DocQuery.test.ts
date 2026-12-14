@@ -11,6 +11,7 @@ import {
     ComparableCriterion,
     InvalidRequestException,
     OfflineException,
+    ProjectionValues,
     ResultTooLargeException,
     RowCap,
     TextCriterion,
@@ -20,6 +21,7 @@ import {
 import { DocMappingBuilder } from './DocQuery.js'
 import { EsCriterionTranslator as T } from './EsCriterionTranslator.js'
 import { EsErrors, elasticExecutor, type EsSearchRequest, type EsSearchResponse } from './EsExecutor.js'
+import { schoolDocs } from './test-fixtures/esSchools.js'
 
 // The shape of what the library sends, over an executor that records the requests. The meaning of the criteria
 // against a real index is the catalog suite's (catalog.test.ts).
@@ -389,5 +391,95 @@ describe('the executor over the client', () => {
         expect((bad as Error).message).toContain('failed to parse date field')
         const other = error(500, 'boom')
         expect(EsErrors.translate(other)).toBe(other)
+    })
+})
+
+describe('relations: the shape of the request', () => {
+    const PV = ProjectionValues.INSTANCE
+    const docs = () => {
+        const rec = recorder()
+        return { rec, ...schoolDocs('schools', 'subjects', rec.executor) }
+    }
+
+    it('the criterion of a nested list names its fields by the full path', () => {
+        const { SCHOOLS } = docs()
+        const rooms = SCHOOLS.nested('rooms')
+        expect(rooms.field('code').exact).toBe('rooms.code')
+        expect(rooms.where({ term: { [rooms.field('floor').exact]: 1 } })).toEqual({
+            nested: { path: 'rooms', query: { term: { 'rooms.floor': 1 } } }
+        })
+        expect(rooms.where(null)).toBeNull()
+    })
+
+    it('has_child and has_parent restrict the other side by its kind, and count the children', () => {
+        const { SCHOOLS, TEACHERS } = docs()
+        expect(SCHOOLS.children('teachers').where(null, { min: 3 })).toEqual({
+            has_child: {
+                type: 'teacher',
+                query: { bool: { filter: [{ term: { kind: 'teacher' } }] } },
+                min_children: 3
+            }
+        })
+        expect(TEACHERS.parent('school').where({ term: { city: 'north' } })).toEqual({
+            has_parent: {
+                parent_type: 'school',
+                query: {
+                    bool: {
+                        filter: [{ bool: { filter: [{ term: { kind: 'school' } }] } }, { term: { city: 'north' } }]
+                    }
+                }
+            }
+        })
+    })
+
+    it('a projected relation is an optional clause; a filtered parent is a filter', () => {
+        const { TEACHERS } = docs()
+        const optional = TEACHERS.searchRequest({ id: PV.str, school: { name: PV.str } }, null, { limit: 5 })
+        const bool = (
+            optional.query as { bool: { filter: unknown[]; should: unknown[]; minimum_should_match: number } }
+        ).bool
+        expect(bool.minimum_should_match).toBe(0)
+        expect(bool.should).toHaveLength(1)
+        expect(bool.filter).toEqual([{ term: { kind: 'teacher' } }])
+        const filtered = TEACHERS.searchRequest(
+            { id: PV.str, school: PV.filtered({ name: PV.str }, { city: 'north' }) },
+            null,
+            { limit: 5 }
+        )
+        const fbool = (filtered.query as { bool: { filter: unknown[]; should?: unknown[] } }).bool
+        expect(fbool.should).toBeUndefined()
+        expect(JSON.stringify(fbool.filter[1])).toContain('"inner_hits"')
+        // the reference adds its local field to _source, not the other index's fields
+        const ref = TEACHERS.searchRequest({ id: PV.str, subject: { title: PV.str } }, null, { limit: 5 })
+        expect(ref._source).toEqual(['id', 'subject_code'])
+    })
+
+    it('a reference refuses criteria; a relation of a relation is refused', () => {
+        const { TEACHERS, SCHOOLS } = docs()
+        expect(() =>
+            TEACHERS.searchRequest({ id: PV.str, subject: PV.filtered({ title: PV.str }, {}) }, null, { limit: 5 })
+        ).toThrow(InvalidRequestException)
+        expect(() =>
+            SCHOOLS.searchRequest({ id: PV.str, teachers: [{ id: PV.str, school: { id: PV.str } }] }, null, {
+                limit: 5
+            })
+        ).toThrow(InvalidRequestException)
+    })
+
+    it('the index of the join: the parent declares the children, the nested list, and the relations', () => {
+        const { SCHOOLS, TEACHERS } = docs()
+        const mapping = SCHOOLS.toIndexMapping().mappings as { properties: { [k: string]: { [k: string]: unknown } } }
+        expect(mapping.properties['kind']).toEqual({ type: 'join', relations: { school: ['teacher'] } })
+        expect(mapping.properties['rooms']!['type']).toBe('nested')
+        expect(mapping.properties['years']).toEqual({ type: 'integer' })
+        expect(TEACHERS.toIndexMapping()).toEqual(SCHOOLS.toIndexMapping())
+    })
+
+    it('the values of a semi-join: a terms aggregation, one bucket past the cap', async () => {
+        const { SUBJECTS, rec } = docs()
+        await SUBJECTS.values('code', null, { max: 10 })
+        expect(rec.sent[0]).toMatchObject({ size: 0, aggs: { values: { terms: { field: 'code', size: 11 } } } })
+        expect(() => SUBJECTS.values('code', null, { max: 0 })).toThrow(InvalidRequestException)
+        expect(T.inValues(SUBJECTS.field('code'), [])).toEqual({ match_none: {} })
     })
 })

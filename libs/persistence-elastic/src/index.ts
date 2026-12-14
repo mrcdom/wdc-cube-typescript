@@ -28,10 +28,25 @@ export {
     type DocQueryOptions,
     type DocFetchOptions,
     type DocCursorOptions,
+    type DocValuesOptions,
+    type DocValuesMemo,
     type StrOptions,
     type FieldOptions,
     type IndexDefinition
 } from './DocQuery.js'
+
+// :: Relations
+export {
+    DocElementBuilder,
+    type DocElement,
+    type DocScope,
+    type NestedScope,
+    type ChildScope,
+    type ParentScope,
+    type RelationTarget,
+    type Target,
+    type ElementOf
+} from './DocRelation.js'
 
 // :: Criteria
 export { EsCriterionTranslator, type EsConverter } from './EsCriterionTranslator.js'

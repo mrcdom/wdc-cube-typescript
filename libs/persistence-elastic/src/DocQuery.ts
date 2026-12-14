@@ -7,8 +7,12 @@
  */
 
 import {
+    criteriaOf,
     Cursor,
+    hasCriteria,
+    hasSlice,
     InvalidRequestException,
+    ResultTooLargeException,
     RowCap,
     type Counted,
     type CursorValue,
@@ -16,8 +20,26 @@ import {
     type Slice
 } from 'wdc-persistence-domain'
 
-import { DocSort, mappingType, readValue, type Blank, type DocField, type DocKind } from './DocField.js'
-import type { EsExecutor, EsHit, EsQuery, EsSearchRequest, EsSearchResponse } from './EsExecutor.js'
+import { mappingType, readValue, type DocField, type DocSort } from './DocField.js'
+import { DocFieldsBuilder, makeField, readBean, valueAt } from './DocFieldsBuilder.js'
+import {
+    childScope,
+    elementScope,
+    nestedScope,
+    parentScope,
+    resolveTarget,
+    type ChildScope,
+    type DocElement,
+    type DocScope,
+    type ElementOf,
+    type NestedScope,
+    type ParentScope,
+    type RelationTarget,
+    type Target
+} from './DocRelation.js'
+import type { EsExecutor, EsHit, EsQuery, EsSearchRequest } from './EsExecutor.js'
+
+export type { StrOptions, FieldOptions } from './DocFieldsBuilder.js'
 
 /** The options every search of a {@link DocQuery} takes. */
 export interface DocQueryOptions {
@@ -45,22 +67,17 @@ export interface DocCursorOptions extends DocQueryOptions {
     readonly after?: string | null
 }
 
-/** The options of a text field. */
-export interface StrOptions {
-    /** The `keyword` field equality, lists, ranges and patterns compare: the path itself by default. */
-    readonly exact?: string
-    /** The subfield of the word search (`matchingWords`), indexed with the words analyzer of `toIndexMapping`. */
-    readonly words?: string
-    /** The field the order reads: the exact one by default; a subfield with the `wdc_sort` normalizer orders case and accents aside. */
-    readonly sort?: string
-    /** Whether `''` counts as blank; `'absent'` by default. */
-    readonly blank?: Blank
-}
+/**
+ * The values the semi-joins of one request already read: the same `values` asked twice in a request (the cards of a
+ * dashboard, each with the same filter) is read once. A new map for each request.
+ */
+export type DocValuesMemo = Map<string, Promise<readonly unknown[]>>
 
-/** The options of a field of another kind. */
-export interface FieldOptions {
-    readonly exact?: string
-    readonly sort?: string
+/** The options of {@link DocQuery.values}. */
+export interface DocValuesOptions extends DocQueryOptions {
+    /** The most values the semi-join takes; more is refused (`ResultTooLargeException`), never cut. Up to 65 535. */
+    readonly max: number
+    readonly memo?: DocValuesMemo
 }
 
 /** The definition of an index for the fields of a mapping: settings (the analyzers) and mappings. */
@@ -74,11 +91,24 @@ export interface IndexDefinition {
  *
  * The where clause is a Query DSL clause — typically the repository's translation of its criteria
  * (`EsCriterionTranslator`), with any clause of its own; `null` matches every document of the mapping.
+ *
+ * A projection reads the relations it asks for: a nested list, the children and the parent of a join in the same
+ * search (`inner_hits`); a reference by one more search for the whole slice.
  */
 export interface DocQuery<B> {
+    /** The index, or the logical key the executor resolves. */
+    readonly index: string
+    /** The kind of this mapping in a parent-child join (`setJoin`), or `undefined`. */
+    readonly joinKind: string | undefined
     /** The field of a bean field, for the criteria and the order. */
     field(name: keyof B & string): DocField
-    /** The projection of every field. */
+    /** The criteria over a nested list: its fields under the list's path, and the `nested` query. */
+    nested<K extends keyof B & string>(name: K): NestedScope<ElementOf<B[K]>>
+    /** The criteria over the children of a join: their fields, and `has_child`. */
+    children<K extends keyof B & string>(name: K): ChildScope<ElementOf<B[K]>>
+    /** The criteria over the parent of a join: its fields, and `has_parent`. */
+    parent<K extends keyof B & string>(name: K): ParentScope<ElementOf<B[K]>>
+    /** The projection of every field (no relation). */
     newProjectionBean(): B
     /** The search a fetch sends, for a test or a log. */
     searchRequest(
@@ -117,76 +147,74 @@ export interface DocQuery<B> {
         where: EsQuery | null | undefined,
         options: DocCursorOptions
     ): Promise<Slice<B> & { readonly totalItems: number }>
+    /**
+     * The distinct values of a field over the documents that match — the first half of a semi-join, whose second is
+     * `EsCriterionTranslator.inValues(field, values)` (no value: no document). More than `max` is refused, never cut.
+     */
+    values(name: keyof B & string, where: EsQuery | null | undefined, options: DocValuesOptions): Promise<unknown[]>
     /** The index the fields declare, for a test, a demonstration, or an index the application creates. */
     toIndexMapping(): IndexDefinition
 }
 
-interface FieldDecl {
+type NestedRelation = {
+    readonly type: 'nested'
     readonly name: string
-    readonly kind: DocKind
     readonly path: string
-    readonly exact?: string
-    readonly words?: string
-    readonly sort?: string
-    readonly blank?: Blank
-    readonly format?: string
-    readonly scale?: number
+    readonly target: Target<unknown, DocElement<unknown>>
 }
+type ChildrenRelation = {
+    readonly type: 'children'
+    readonly name: string
+    readonly target: Target<unknown, DocQuery<unknown>>
+}
+type ParentRelation = {
+    readonly type: 'parent'
+    readonly name: string
+    readonly target: Target<unknown, DocQuery<unknown>>
+}
+type ReferenceRelation = {
+    readonly type: 'reference'
+    readonly name: string
+    readonly local: string
+    readonly target: Target<unknown, DocQuery<unknown>>
+}
+type Relation = NestedRelation | ChildrenRelation | ParentRelation | ReferenceRelation
 
 const DEFAULT_WINDOW = 10000
-
-function makeField(decl: FieldDecl): DocField {
-    const exact = decl.exact ?? decl.path
-    const field: DocField = {
-        name: decl.name,
-        kind: decl.kind,
-        path: decl.path,
-        exact,
-        words: decl.words,
-        sort: decl.sort ?? exact,
-        blank: decl.blank ?? 'absent',
-        format: decl.format,
-        scale: decl.scale,
-        asc: () => new DocSort(field, 'asc'),
-        desc: () => new DocSort(field, 'desc')
-    }
-    return field
-}
-
-/** The value at a dotted path of `_source`: a key with the dots, or the inner objects. */
-function valueAt(source: unknown, path: string): unknown {
-    if (typeof source !== 'object' || source === null) return undefined
-    const record = source as { [key: string]: unknown }
-    if (path in record) return record[path]
-    const dot = path.indexOf('.')
-    return dot < 0 ? undefined : valueAt(record[path.slice(0, dot)], path.slice(dot + 1))
-}
+const DEFAULT_INNER_WINDOW = 100
+/** `search.max_buckets` (65 536), less the bucket that tells the values would be cut. */
+const MAX_VALUES = 65535
 
 /**
  * Declares how one kind of document is searched and read: its index, the field that holds its id, a discriminator
- * (when an index holds several kinds), and its fields — the bean field, where it is in `_source`, and the fields each
- * operation reads (`exact`, `words`, `sort`). One field a line, as `JsonQueryBuilder`:
+ * (when an index holds several kinds) or the kind of a parent-child join, its fields — the bean field, where it is in
+ * `_source`, and the fields each operation reads (`exact`, `words`, `sort`) — and its relations. One field a line, as
+ * `JsonQueryBuilder`:
  *
  * ```ts
  * // prettier-ignore
- * static readonly DOCS = new DocMappingBuilder<News>()
- *     .setIndex('news')
+ * static readonly DOCS = new DocMappingBuilder<School>()
+ *     .setIndex('schools')
+ *     .setJoin('kind', 'school')
  *     .setBeanFactory(() => ({}))
  *     .setId('id')
- *     .addStr ('id',    'id')
- *     .addStr ('title', 'title', { exact: 'title.keyword', words: 'title.words' })
- *     .addDate('date',  'date',  { format: 'yyyy-MM-dd HH:mm:ss' })
+ *     .addStr       ('id',       'id')
+ *     .addStr       ('name',     'name', { exact: 'name.keyword', words: 'name.words' })
+ *     .addNestedList('rooms',    ROOM)
+ *     .addChildList ('teachers', () => TEACHERS)
+ *     .addReference ('city',     () => CITIES, 'city_code')
  *     .build()
  * ```
  */
-export class DocMappingBuilder<B> {
+export class DocMappingBuilder<B> extends DocFieldsBuilder<B> {
     #index: string | undefined
     #discriminator: { readonly path: string; readonly value: string } | undefined
-    #beanFactory: (() => B) | undefined
+    #join: { readonly field: string; readonly kind: string } | undefined
     #executor: (() => EsExecutor) | undefined
     #id: string | undefined
     #window = DEFAULT_WINDOW
-    readonly #fields: FieldDecl[] = []
+    #innerWindow = DEFAULT_INNER_WINDOW
+    readonly #relations: Relation[] = []
 
     /** The index, or the logical key the executor resolves. */
     setIndex(index: string): this {
@@ -200,8 +228,12 @@ export class DocMappingBuilder<B> {
         return this
     }
 
-    setBeanFactory(factory: () => B): this {
-        this.#beanFactory = factory
+    /**
+     * The `join` field of a parent-child index and the kind of this mapping in it: every search starts with the
+     * kind's term, and the relations of the join name it in `has_child` and `has_parent`.
+     */
+    setJoin(field: string, kind: string): this {
+        this.#join = { field, kind }
         return this
     }
 
@@ -226,75 +258,94 @@ export class DocMappingBuilder<B> {
         return this
     }
 
-    #add(decl: FieldDecl): this {
-        if (this.#fields.some((f) => f.name === decl.name)) {
-            throw new Error(`DocMappingBuilder: the field ${decl.name} is declared twice`)
-        }
-        this.#fields.push(decl)
+    /** The index's `max_inner_result_window`: no collection read by `inner_hits` reaches past it (100 by default). */
+    setMaxInnerResultWindow(window: number): this {
+        this.#innerWindow = window
         return this
     }
 
-    addStr(name: keyof B & string, path: string = name, options: StrOptions = {}): this {
-        return this.#add({ name, kind: 'str', path, ...options })
+    protected override declared(name: string): boolean {
+        return super.declared(name) || this.#relations.some((r) => r.name === name)
     }
-    addI32(name: keyof B & string, path: string = name, options: FieldOptions = {}): this {
-        return this.#add({ name, kind: 'i32', path, ...options })
+
+    #relation(relation: Relation): this {
+        if (this.declared(relation.name)) {
+            throw new Error(`DocMappingBuilder: the field ${relation.name} is declared twice`)
+        }
+        this.#relations.push(relation)
+        return this
     }
-    addI64(name: keyof B & string, path: string = name, options: FieldOptions = {}): this {
-        return this.#add({ name, kind: 'i64', path, ...options })
-    }
-    addF64(name: keyof B & string, path: string = name, options: FieldOptions = {}): this {
-        return this.#add({ name, kind: 'f64', path, ...options })
-    }
-    /** A decimal, read as its exact text: `scaled_float` with `scale` places (2 by default), or `keyword`. */
-    addDec(
-        name: keyof B & string,
-        path: string = name,
-        options: FieldOptions & { readonly scale?: number } = {}
+
+    /**
+     * A collection of objects held by the document, in a `nested` field (`path`, the bean field's name by default):
+     * read from `_source` when the projection asks for it whole, by `inner_hits` when it carries criteria, an order or
+     * a slice (`ProjectionList`).
+     */
+    addNestedList<K extends keyof B & string>(
+        name: K,
+        target: Target<ElementOf<B[K]>, DocElement<ElementOf<B[K]>>>,
+        path: string = name
     ): this {
-        return this.#add({ name, kind: 'dec', path, ...options })
+        return this.#relation({ type: 'nested', name, path, target: target as Target<unknown, DocElement<unknown>> })
     }
-    addBit(name: keyof B & string, path: string = name, options: FieldOptions = {}): this {
-        return this.#add({ name, kind: 'bit', path, ...options })
-    }
-    /** A date read as the text the document holds; `format` is the field's (`yyyy-MM-dd HH:mm:ss`), for its ranges. */
-    addDate(
-        name: keyof B & string,
-        path: string = name,
-        options: FieldOptions & { readonly format?: string } = {}
+
+    /** The children of the document in a parent-child join, read by `inner_hits` of a `has_child`. */
+    addChildList<K extends keyof B & string>(
+        name: K,
+        target: Target<ElementOf<B[K]>, DocQuery<ElementOf<B[K]>>>
     ): this {
-        return this.#add({ name, kind: 'date', path, ...options })
+        return this.#relation({ type: 'children', name, target: target as Target<unknown, DocQuery<unknown>> })
     }
-    /** A date-time read as a `Date`. */
-    addOdt(name: keyof B & string, path: string = name, options: FieldOptions = {}): this {
-        return this.#add({ name, kind: 'odt', path, ...options })
+
+    /**
+     * The parent of the document in a parent-child join, read by `inner_hits` of a `has_parent`, in the same search. A
+     * projection marked by `PV.filtered(bean, criteria)` also keeps only the documents whose parent matches.
+     */
+    addParent<K extends keyof B & string>(name: K, target: Target<ElementOf<B[K]>, DocQuery<ElementOf<B[K]>>>): this {
+        return this.#relation({ type: 'parent', name, target: target as Target<unknown, DocQuery<unknown>> })
     }
-    /** A list of texts (a `keyword` with many values), read as an array. */
-    addStrList(name: keyof B & string, path: string = name, options: StrOptions = {}): this {
-        return this.#add({ name, kind: 'strList', path, ...options })
-    }
-    /** An object, read as it is. */
-    addJson(name: keyof B & string, path: string = name): this {
-        return this.#add({ name, kind: 'json', path })
+
+    /**
+     * A document of another kind or index whose id this document holds at `local`: one more search for the whole
+     * slice (the ids of every document in it), none when the projection asks for the id only.
+     */
+    addReference<K extends keyof B & string>(
+        name: K,
+        target: Target<ElementOf<B[K]>, DocQuery<ElementOf<B[K]>>>,
+        local: string
+    ): this {
+        return this.#relation({
+            type: 'reference',
+            name,
+            local,
+            target: target as Target<unknown, DocQuery<unknown>>
+        })
     }
 
     build(): DocQuery<B> {
         const index = this.#index
-        const beanFactory = this.#beanFactory
+        const beanFactory = this.beanFactory
         if (index === undefined) throw new Error('DocMappingBuilder: setIndex is required')
         if (beanFactory === undefined) throw new Error('DocMappingBuilder: setBeanFactory is required')
         if (this.#id === undefined) throw new Error('DocMappingBuilder: setId is required')
-        const fields = this.#fields.map(makeField)
+        const join = this.#join
+        if (join !== undefined && this.#discriminator !== undefined) {
+            throw new Error('DocMappingBuilder: the kind of a join is its discriminator (setJoin or setDiscriminator)')
+        }
+        const fields = this.decls.map((d) => makeField(d))
         const id = fields.find((f) => f.name === this.#id)
         if (id === undefined) throw new Error(`DocMappingBuilder: the id ${this.#id} is not a declared field`)
         return new BuiltDocQuery<B>({
             index,
-            discriminator: this.#discriminator,
+            discriminator: join === undefined ? this.#discriminator : { path: join.field, value: join.kind },
+            join,
             beanFactory,
             executor: this.#executor,
             id,
             window: this.#window,
-            fields
+            innerWindow: this.#innerWindow,
+            fields,
+            relations: [...this.#relations]
         })
     }
 }
@@ -302,15 +353,17 @@ export class DocMappingBuilder<B> {
 interface Spec<B> {
     readonly index: string
     readonly discriminator: { readonly path: string; readonly value: string } | undefined
+    readonly join: { readonly field: string; readonly kind: string } | undefined
     readonly beanFactory: () => B
     readonly executor: (() => EsExecutor) | undefined
     readonly id: DocField
     readonly window: number
+    readonly innerWindow: number
     readonly fields: readonly DocField[]
+    readonly relations: readonly Relation[]
 }
 
-function totalOf(response: EsSearchResponse): number {
-    const total = response.hits.total
+function totalOf(total: number | { readonly value: number } | undefined): number {
     return typeof total === 'number' ? total : (total?.value ?? 0)
 }
 
@@ -319,6 +372,47 @@ function checkStep(limit: number): void {
         throw new InvalidRequestException(`a step of a cursor takes 1 to ${RowCap.MAX_ROWS} rows, not ${String(limit)}`)
     }
 }
+
+type Bean = { [key: string]: unknown }
+type Reader = (bean: Bean, hit: EsHit) => void
+type SliceReader = (beans: readonly Bean[], hits: readonly EsHit[], options?: DocQueryOptions) => Promise<void>
+
+/** What a projection asks of a search: the paths of `_source`, the `inner_hits`, and how to read a hit. */
+interface Plan {
+    readonly fields: readonly DocField[]
+    readonly source: string[]
+    /** Optional clauses that bring the relations (`inner_hits`): a document without them still matches. */
+    readonly should: EsQuery[]
+    /** The clauses of a filtered relation, added to the condition. */
+    readonly filter: EsQuery[]
+    /** Reads the relations of one hit into its bean. */
+    readonly readers: Reader[]
+    /** Reads the relations of the whole slice, by one more search. */
+    readonly after: SliceReader[]
+}
+
+/** The projection of a relation: the projected bean of the other side, and the criteria and slice it carries. */
+interface RelationProjection {
+    readonly bean: unknown
+    readonly criteria: unknown
+    readonly limit: number | undefined
+    readonly offset: number | undefined
+}
+
+function relationProjection(value: unknown): RelationProjection {
+    const list = Array.isArray(value) || value instanceof Set
+    const first: unknown = list ? [...(value as Iterable<unknown>)][0] : value
+    const criteria = list ? (hasCriteria(value) ? value.criteria : null) : criteriaOf(value)
+    const slice = list && hasSlice(value) ? value : undefined
+    return {
+        bean: first === true ? undefined : first,
+        criteria: criteria ?? null,
+        limit: slice?.limit,
+        offset: slice?.offset
+    }
+}
+
+const MATCH_ALL: EsQuery = { match_all: {} }
 
 class BuiltDocQuery<B> implements DocQuery<B> {
     readonly #spec: Spec<B>
@@ -329,32 +423,285 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         this.#byName = new Map(spec.fields.map((f) => [f.name, f]))
     }
 
+    get index(): string {
+        return this.#spec.index
+    }
+
+    get joinKind(): string | undefined {
+        return this.#spec.join?.kind
+    }
+
     field(name: keyof B & string): DocField {
         const field = this.#byName.get(name)
         if (field === undefined) throw new Error(`DocQuery: ${name} is not a field of ${this.#spec.index}`)
         return field
     }
 
+    #relationNamed<T extends Relation['type']>(name: string, type: T): Extract<Relation, { type: T }> {
+        const relation = this.#spec.relations.find((r) => r.name === name)
+        if (relation?.type !== type) {
+            throw new Error(`DocQuery: ${name} is not a ${type} relation of ${this.#spec.index}`)
+        }
+        return relation as Extract<Relation, { type: T }>
+    }
+
+    nested<K extends keyof B & string>(name: K): NestedScope<ElementOf<B[K]>> {
+        const relation = this.#relationNamed(name, 'nested')
+        const element = resolveTarget(relation.target).QUERY
+        return nestedScope(elementScope(element, relation.path), relation.path) as NestedScope<ElementOf<B[K]>>
+    }
+
+    children<K extends keyof B & string>(name: K): ChildScope<ElementOf<B[K]>> {
+        const child = resolveTarget(this.#relationNamed(name, 'children').target).QUERY
+        const kind = joinKindOf(child, name)
+        return childScope(scopeOf(child), kind, (child as BuiltDocQuery<unknown>).#query(null)) as ChildScope<
+            ElementOf<B[K]>
+        >
+    }
+
+    parent<K extends keyof B & string>(name: K): ParentScope<ElementOf<B[K]>> {
+        const parent = resolveTarget(this.#relationNamed(name, 'parent').target).QUERY
+        const kind = joinKindOf(parent, name)
+        return parentScope(scopeOf(parent), kind, (parent as BuiltDocQuery<unknown>).#query(null)) as ParentScope<
+            ElementOf<B[K]>
+        >
+    }
+
     newProjectionBean(): B {
-        const bean = this.#spec.beanFactory() as { [key: string]: unknown }
+        const bean = this.#spec.beanFactory() as Bean
         for (const f of this.#spec.fields) bean[f.name] = true
         return bean as B
     }
 
+    // :: Projection
+
     /** The fields a projection asks for: those set in it (and the id, always). */
-    #projected(prjBean: B | null | undefined): DocField[] {
+    #projected(prjBean: unknown): DocField[] {
         if (prjBean == null) return [...this.#spec.fields]
-        const asked = prjBean as { [key: string]: unknown }
+        const asked = prjBean as Bean
         return this.#spec.fields.filter((f) => f === this.#spec.id || asked[f.name] != null)
     }
 
-    #query(where: EsQuery | null | undefined): EsQuery {
+    #plan(prjBean: unknown): Plan {
+        const fields = this.#projected(prjBean)
+        const plan: Plan = {
+            fields,
+            source: fields.map((f) => f.path),
+            should: [],
+            filter: [],
+            readers: [],
+            after: []
+        }
+        const asked = (prjBean ?? {}) as Bean
+        for (const relation of this.#spec.relations) {
+            const value = asked[relation.name]
+            if (value == null || value === false) continue
+            const projection = relationProjection(value)
+            switch (relation.type) {
+                case 'nested':
+                    this.#planNested(plan, relation, projection)
+                    break
+                case 'children':
+                    this.#planChildren(plan, relation, projection)
+                    break
+                case 'parent':
+                    this.#planParent(plan, relation, projection)
+                    break
+                case 'reference':
+                    this.#planReference(plan, relation, projection)
+                    break
+            }
+        }
+        return plan
+    }
+
+    #innerSlice(name: string, projection: RelationProjection): { from?: number; size: number } {
+        const from = projection.offset ?? 0
+        const size = projection.limit ?? this.#spec.innerWindow
+        if (from + size > this.#spec.innerWindow) {
+            throw new InvalidRequestException(
+                `the collection ${name} ends past the first ${this.#spec.innerWindow} items (max_inner_result_window)`
+            )
+        }
+        return { ...(from > 0 ? { from } : {}), size }
+    }
+
+    /** The items of an `inner_hits`; more than the window with no limit asked is refused, never cut. */
+    #innerItems(hit: EsHit, name: string, projection: RelationProjection): readonly EsHit[] {
+        const inner = hit.inner_hits?.[name]?.hits
+        const items = inner?.hits ?? []
+        if (projection.limit === undefined && totalOf(inner?.total) > (projection.offset ?? 0) + items.length) {
+            throw new ResultTooLargeException(
+                `the collection ${name} has more than ${this.#spec.innerWindow} items (max_inner_result_window): slice it`
+            )
+        }
+        return items
+    }
+
+    #planNested(plan: Plan, relation: NestedRelation, projection: RelationProjection): void {
+        const target = resolveTarget(relation.target)
+        const element = target.QUERY
+        const scope = elementScope(element, relation.path)
+        const asked = (projection.bean ?? element.newProjectionBean()) as Bean
+        const fields = scope.fields.filter((f) => asked[f.name] != null)
+        const relative = fields.map((f) => ({ field: f, relative: f.path.slice(relation.path.length + 1) }))
+        const order = projection.criteria == null ? [] : (target.order?.(projection.criteria, scope) ?? [])
+        const conditions = conditionsOf(target, projection.criteria, scope, relation.name)
+        const whole =
+            conditions === null &&
+            order.length === 0 &&
+            projection.limit === undefined &&
+            projection.offset === undefined
+        if (whole) {
+            // the list as the document holds it, in its order: no inner_hits, no window
+            plan.source.push(...fields.map((f) => f.path))
+            plan.readers.push((bean, hit) => {
+                const list = valueAt(hit._source, relation.path)
+                const items: unknown[] = list == null ? [] : Array.isArray(list) ? list : [list]
+                bean[relation.name] = items.map((item) => readBean(element.beanFactory, relative, item))
+            })
+            return
+        }
+        plan.should.push({
+            nested: {
+                path: relation.path,
+                query: conditions ?? MATCH_ALL,
+                inner_hits: {
+                    name: relation.name,
+                    ...this.#innerSlice(relation.name, projection),
+                    ...(order.length === 0 ? {} : { sort: order.map((s) => s.clause()) }),
+                    _source: fields.map((f) => f.path)
+                }
+            }
+        })
+        plan.readers.push((bean, hit) => {
+            const items = this.#innerItems(hit, relation.name, projection)
+            bean[relation.name] = items.map((item) => readBean(element.beanFactory, relative, item._source))
+        })
+    }
+
+    #planChildren(plan: Plan, relation: ChildrenRelation, projection: RelationProjection): void {
+        const target = resolveTarget(relation.target)
+        const child = target.QUERY as BuiltDocQuery<unknown>
+        const scope = scopeOf(child)
+        const order = projection.criteria == null ? [] : (target.order?.(projection.criteria, scope) ?? [])
+        const conditions = conditionsOf(target, projection.criteria, scope, relation.name)
+        const inner = child.#innerPlan(projection.bean, relation.name)
+        plan.should.push({
+            has_child: {
+                type: joinKindOf(child, relation.name),
+                // the child's kind with the conditions: never a match_all, which would reach nested objects
+                query: child.#query(conditions),
+                inner_hits: {
+                    name: relation.name,
+                    ...this.#innerSlice(relation.name, projection),
+                    // the children's order, and their id after it: an inner slice is as stable as a slice
+                    sort: child.#sort(order),
+                    _source: inner.source
+                }
+            }
+        })
+        plan.readers.push((bean, hit) => {
+            bean[relation.name] = this.#innerItems(hit, relation.name, projection).map((item) => inner.read(item))
+        })
+    }
+
+    #planParent(plan: Plan, relation: ParentRelation, projection: RelationProjection): void {
+        const target = resolveTarget(relation.target)
+        const parent = target.QUERY as BuiltDocQuery<unknown>
+        const conditions = conditionsOf(target, projection.criteria, scopeOf(parent), relation.name)
+        const inner = parent.#innerPlan(projection.bean, relation.name)
+        const clause = {
+            has_parent: {
+                parent_type: joinKindOf(parent, relation.name),
+                // the parent's kind with the conditions: a match_all brings the parent's nested objects as inner hits
+                query: parent.#query(conditions),
+                inner_hits: { name: relation.name, size: 1, _source: inner.source }
+            }
+        }
+        // filtered: only the documents whose parent matches; otherwise every document, with its parent
+        if (conditions === null) plan.should.push(clause)
+        else plan.filter.push(clause)
+        plan.readers.push((bean, hit) => {
+            const item = hit.inner_hits?.[relation.name]?.hits.hits[0]
+            if (item !== undefined) bean[relation.name] = inner.read(item)
+        })
+    }
+
+    #planReference(plan: Plan, relation: ReferenceRelation, projection: RelationProjection): void {
+        if (projection.criteria != null) {
+            throw new InvalidRequestException(
+                `the reference ${relation.name} takes no criteria: filter by a semi-join (values) instead`
+            )
+        }
+        plan.source.push(relation.local)
+        plan.after.push(async (beans, hits, options) => {
+            const target = resolveTarget(relation.target).QUERY as BuiltDocQuery<unknown>
+            const id = target.#spec.id
+            const keys = hits.map((hit) => readValue(id.kind, valueAt(hit._source, relation.local)))
+            const asked = projection.bean ?? target.newProjectionBean()
+            if (projection.bean !== undefined && target.#projected(asked).every((f) => f === id)) {
+                // the projection asks for the id only: built from this document, with no search
+                keys.forEach((key, i) => {
+                    if (key !== undefined) {
+                        beans[i]![relation.name] = { ...(target.#spec.beanFactory() as Bean), [id.name]: key }
+                    }
+                })
+                return
+            }
+            const distinct = [...new Map(keys.filter((k) => k !== undefined).map((k) => [keyOf(k), k])).values()]
+            if (distinct.length === 0) return
+            const related = (await target.fetch(asked, inValuesOf(id, distinct), {
+                ...options,
+                limit: distinct.length
+            })) as Bean[]
+            const byKey = new Map(related.map((r) => [keyOf(r[id.name]), r]))
+            keys.forEach((key, i) => {
+                const found = key === undefined ? undefined : byKey.get(keyOf(key))
+                if (found !== undefined) beans[i]![relation.name] = found
+            })
+        })
+    }
+
+    /** The `_source` and the reading of this mapping as the other side of a relation, with no relation of its own. */
+    #innerPlan(prjBean: unknown, relation: string): { source: string[]; read: (hit: EsHit) => unknown } {
+        const plan = this.#plan(prjBean)
+        if (plan.should.length > 0 || plan.filter.length > 0 || plan.after.length > 0) {
+            throw new InvalidRequestException(`the relation ${relation} reads no relation of its own`)
+        }
+        return { source: plan.source, read: (hit) => this.#beanOf(plan, hit) }
+    }
+
+    #beanOf(plan: Plan, hit: EsHit): Bean {
+        const bean = readBean(
+            this.#spec.beanFactory as () => Bean,
+            plan.fields.map((f) => ({ field: f, relative: f.path })),
+            hit._source
+        )
+        for (const read of plan.readers) read(bean, hit)
+        return bean
+    }
+
+    async #beans(plan: Plan, hits: readonly EsHit[], options: DocQueryOptions | undefined): Promise<B[]> {
+        const beans = hits.map((hit) => this.#beanOf(plan, hit))
+        for (const read of plan.after) await read(beans, hits, options)
+        return beans as B[]
+    }
+
+    // :: Searches
+
+    #query(where: EsQuery | null | undefined, plan?: Plan): EsQuery {
         const d = this.#spec.discriminator
-        const clauses = [
+        const filter = [
             ...(d === undefined ? [] : [{ term: { [d.path]: d.value } }]),
-            ...(where == null ? [] : [where])
+            ...(where == null ? [] : [where]),
+            ...(plan?.filter ?? [])
         ]
-        return clauses.length === 0 ? { match_all: {} } : { bool: { filter: clauses } }
+        const should = plan?.should ?? []
+        if (should.length > 0) {
+            return { bool: { filter, should, minimum_should_match: 0 } }
+        }
+        return filter.length === 0 ? MATCH_ALL : { bool: { filter } }
     }
 
     /** The order, and the id after it — unless the order already reads the id, which then breaks no tie. */
@@ -371,22 +718,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         return executor
     }
 
-    #beans(fields: readonly DocField[], hits: readonly EsHit[]): B[] {
-        return hits.map((hit) => {
-            const bean = this.#spec.beanFactory() as { [key: string]: unknown }
-            for (const f of fields) {
-                const value = readValue(f.kind, valueAt(hit._source, f.path))
-                if (value !== undefined) bean[f.name] = value
-            }
-            return bean as B
-        })
-    }
-
-    searchRequest(
-        prjBean: B | null | undefined,
-        where: EsQuery | null | undefined,
-        options?: DocFetchOptions
-    ): EsSearchRequest {
+    #request(plan: Plan, where: EsQuery | null | undefined, options: DocFetchOptions | undefined): EsSearchRequest {
         const offset = options?.offset ?? 0
         const size = options?.limit ?? RowCap.MAX_ROWS + 1
         if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(size) || size < 0) {
@@ -401,12 +733,20 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         }
         return {
             index: this.#spec.index,
-            query: this.#query(where),
+            query: this.#query(where, plan),
             ...(offset > 0 ? { from: offset } : {}),
             size,
             sort: this.#sort(options?.orderBy),
-            _source: this.#projected(prjBean).map((f) => f.path)
+            _source: plan.source
         }
+    }
+
+    searchRequest(
+        prjBean: B | null | undefined,
+        where: EsQuery | null | undefined,
+        options?: DocFetchOptions
+    ): EsSearchRequest {
+        return this.#request(this.#plan(prjBean), where, options)
     }
 
     async fetch(
@@ -414,10 +754,10 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         where: EsQuery | null | undefined,
         options?: DocFetchOptions
     ): Promise<B[]> {
-        const request = this.searchRequest(prjBean, where, options)
-        const response = await this.#executor(options).search(request)
-        const beans = this.#beans(this.#projected(prjBean), response.hits.hits)
-        return options?.limit == null ? RowCap.fetched(0, beans) : beans
+        const plan = this.#plan(prjBean)
+        const response = await this.#executor(options).search(this.#request(plan, where, options))
+        const hits = options?.limit == null ? RowCap.fetched(0, [...response.hits.hits]) : response.hits.hits
+        return this.#beans(plan, hits, options)
     }
 
     async fetchOne(
@@ -434,10 +774,11 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         where: EsQuery | null | undefined,
         options?: DocFetchOptions
     ): Promise<Counted<B>> {
-        const request = { ...this.searchRequest(prjBean, where, options), track_total_hits: true }
+        const plan = this.#plan(prjBean)
+        const request = { ...this.#request(plan, where, options), track_total_hits: true }
         const response = await this.#executor(options).search(request)
-        const beans = this.#beans(this.#projected(prjBean), response.hits.hits)
-        return { items: options?.limit == null ? RowCap.fetched(0, beans) : beans, totalItems: totalOf(response) }
+        const hits = options?.limit == null ? RowCap.fetched(0, [...response.hits.hits]) : response.hits.hits
+        return { items: await this.#beans(plan, hits, options), totalItems: totalOf(response.hits.total) }
     }
 
     async fetchCount(where: EsQuery | null | undefined, options?: DocQueryOptions): Promise<number> {
@@ -447,7 +788,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
             size: 0,
             track_total_hits: true
         })
-        return totalOf(response)
+        return totalOf(response.hits.total)
     }
 
     fetchById(id: unknown, prjBean?: B | null, options?: DocQueryOptions): Promise<B | null> {
@@ -483,15 +824,15 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         const d = this.#spec.discriminator
         const signature = Cursor.signature(JSON.stringify({ index: this.#spec.index, d, sort }))
         const after = options.after == null ? null : Cursor.decode(options.after, signature, sort.length)
-        const fields = this.#projected(prjBean)
+        const plan = this.#plan(prjBean)
         const response = await this.#executor(options).search({
             index: this.#spec.index,
-            query: this.#query(where),
+            query: this.#query(where, plan),
             size: limit + 1,
             sort,
             ...(after === null ? {} : { search_after: after }),
             ...(total ? { track_total_hits: true } : {}),
-            _source: fields.map((f) => f.path)
+            _source: plan.source
         })
         const hits = response.hits.hits
         const page = hits.slice(0, limit)
@@ -500,50 +841,198 @@ class BuiltDocQuery<B> implements DocQuery<B> {
             hits.length > limit && last?.sort !== undefined
                 ? Cursor.encode(signature, last.sort as CursorValue[])
                 : null
-        const items = this.#beans(fields, page)
-        return total ? { items, next, totalItems: totalOf(response) } : { items, next }
+        const items = await this.#beans(plan, page, options)
+        return total ? { items, next, totalItems: totalOf(response.hits.total) } : { items, next }
     }
 
-    toIndexMapping(): IndexDefinition {
-        const properties: { [key: string]: unknown } = {}
-        /** The object of the properties at a dotted path, created as inner objects on the way. */
-        const at = (path: string): { [key: string]: unknown } => {
-            let props = properties
-            const parts = path.split('.')
-            for (const part of parts.slice(0, -1)) {
-                const inner = (props[part] ??= { properties: {} }) as { properties: { [key: string]: unknown } }
-                props = inner.properties
-            }
-            return props
+    values(name: keyof B & string, where: EsQuery | null | undefined, options: DocValuesOptions): Promise<unknown[]> {
+        const field = this.field(name)
+        const max = options.max
+        if (!Number.isInteger(max) || max < 1 || max > MAX_VALUES) {
+            throw new InvalidRequestException(`a semi-join takes 1 to ${MAX_VALUES} values, not ${String(max)}`)
         }
-        const leaf = (path: string) => path.split('.').at(-1)!
-        const sub = (field: DocField, path: string | undefined) =>
-            path !== undefined && path !== field.path && path.startsWith(field.path + '.')
-                ? path.slice(field.path.length + 1)
-                : undefined
+        const request: EsSearchRequest = {
+            index: this.#spec.index,
+            query: this.#query(where),
+            size: 0,
+            aggs: { values: { terms: { field: field.exact, size: max + 1 } } }
+        }
+        const key = JSON.stringify(request)
+        const memoized = options.memo?.get(key)
+        if (memoized !== undefined) return memoized.then((values) => [...values])
+        const read = this.#executor(options)
+            .search(request)
+            .then((response) => {
+                const values = response.aggregations?.['values'] as { buckets?: readonly Bucket[] } | undefined
+                const buckets = values?.buckets ?? []
+                if (buckets.length > max) {
+                    throw new ResultTooLargeException(
+                        `the semi-join on ${this.#spec.index}.${name} matches more than ${max} values`
+                    )
+                }
+                return buckets.map((b) => bucketValue(field, b))
+            })
+        options.memo?.set(key, read)
+        return read
+    }
+
+    // :: Index mapping
+
+    toIndexMapping(): IndexDefinition {
+        const parent = this.#spec.relations.find((r): r is ParentRelation => r.type === 'parent')
+        if (this.#spec.join !== undefined && parent !== undefined) {
+            // the index of a join is the parent's: it declares the children's fields and the relations of the join
+            return resolveTarget(parent.target).QUERY.toIndexMapping()
+        }
+        const properties: Properties = {}
         const d = this.#spec.discriminator
-        if (d !== undefined) at(d.path)[leaf(d.path)] = { type: 'keyword' }
-        for (const field of this.#spec.fields) {
-            const own: { [key: string]: unknown } = { ...mappingType(field) }
-            const subfields: { [key: string]: unknown } = {}
-            const exact = sub(field, field.exact)
-            if (exact !== undefined) {
-                // an analyzed text, compared by its keyword subfield
-                own['type'] = 'text'
-                subfields[exact] = mappingType(field)
+        if (d !== undefined && this.#spec.join === undefined) {
+            at(properties, d.path)[leaf(d.path)] = { type: 'keyword' }
+        }
+        addFields(properties, this.#spec.fields)
+        const children: string[] = []
+        for (const relation of this.#spec.relations) {
+            if (relation.type === 'nested') {
+                const inner: Properties = {}
+                addFields(
+                    inner,
+                    resolveTarget(relation.target).QUERY.decls.map((decl) => makeField(decl))
+                )
+                at(properties, relation.path)[leaf(relation.path)] = { type: 'nested', properties: inner }
+            } else if (relation.type === 'children') {
+                const child = resolveTarget(relation.target).QUERY as BuiltDocQuery<unknown>
+                children.push(joinKindOf(child, relation.name))
+                const own: Properties = {}
+                addFields(own, child.#spec.fields)
+                merge(properties, own, this.#spec.index)
             }
-            const words = sub(field, field.words)
-            if (words !== undefined) {
-                subfields[words] = { type: 'text', analyzer: 'wdc_words_index', search_analyzer: 'wdc_words_search' }
+        }
+        const join = this.#spec.join
+        if (join !== undefined) {
+            if (children.length === 0) {
+                throw new Error(
+                    `DocQuery ${this.#spec.index}: the kind ${join.kind} of the join has no children (addChildList) and no parent (addParent)`
+                )
             }
-            const sort = sub(field, field.sort)
-            if (sort !== undefined && sort !== exact) {
-                subfields[sort] = { type: 'keyword', normalizer: 'wdc_sort' }
-            }
-            if (Object.keys(subfields).length > 0) own['fields'] = subfields
-            at(field.path)[leaf(field.path)] = own
+            at(properties, join.field)[leaf(join.field)] = { type: 'join', relations: { [join.kind]: children } }
         }
         return { settings: { analysis: ANALYSIS }, mappings: { properties } }
+    }
+}
+
+interface Bucket {
+    readonly key: unknown
+    readonly key_as_string?: string
+}
+
+/** The value of a bucket of a terms aggregation, as a criterion takes it back. */
+function bucketValue(field: DocField, bucket: Bucket): unknown {
+    switch (field.kind) {
+        case 'bit':
+            return bucket.key_as_string === undefined ? bucket.key === 1 : bucket.key_as_string === 'true'
+        case 'date':
+        case 'odt':
+            return bucket.key_as_string ?? bucket.key
+        default:
+            return bucket.key
+    }
+}
+
+/** The key that matches a reference to its document: the id's value as text (a number and its text meet). */
+function keyOf(value: unknown): string {
+    return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+function inValuesOf(field: DocField, values: readonly unknown[]): EsQuery {
+    return values.length === 1 ? { term: { [field.exact]: values[0] } } : { terms: { [field.exact]: values } }
+}
+
+/** The fields of a mapping as the criteria of a relation see them. */
+function scopeOf<C>(query: DocQuery<C>): DocScope<C> {
+    return { field: (name) => query.field(name) }
+}
+
+function joinKindOf(query: DocQuery<unknown>, relation: string): string {
+    const kind = query.joinKind
+    if (kind === undefined) {
+        throw new Error(
+            `DocQuery: the relation ${relation} needs the other side's join kind (setJoin on ${query.index})`
+        )
+    }
+    return kind
+}
+
+function conditionsOf<C, Q>(
+    target: RelationTarget<C, Q>,
+    criteria: unknown,
+    scope: DocScope<C>,
+    relation: string
+): EsQuery | null {
+    if (criteria == null) return null
+    if (target.conditions === undefined) {
+        throw new InvalidRequestException(`the relation ${relation} takes no criteria (its target has no conditions)`)
+    }
+    return target.conditions(criteria, scope)
+}
+
+type Properties = { [key: string]: unknown }
+
+/** The object of the properties at a dotted path, created as inner objects on the way. */
+function at(properties: Properties, path: string): Properties {
+    let props = properties
+    for (const part of path.split('.').slice(0, -1)) {
+        const inner = (props[part] ??= { properties: {} }) as { properties: Properties }
+        props = inner.properties
+    }
+    return props
+}
+
+function leaf(path: string): string {
+    return path.split('.').at(-1)!
+}
+
+function addFields(properties: Properties, fields: readonly DocField[]): void {
+    const sub = (field: DocField, path: string | undefined) =>
+        path !== undefined && path !== field.path && path.startsWith(field.path + '.')
+            ? path.slice(field.path.length + 1)
+            : undefined
+    for (const field of fields) {
+        const own: Properties = { ...mappingType(field) }
+        const subfields: Properties = {}
+        const exact = sub(field, field.exact)
+        if (exact !== undefined) {
+            // an analyzed text, compared by its keyword subfield
+            own['type'] = 'text'
+            subfields[exact] = mappingType(field)
+        }
+        const words = sub(field, field.words)
+        if (words !== undefined) {
+            subfields[words] = { type: 'text', analyzer: 'wdc_words_index', search_analyzer: 'wdc_words_search' }
+        }
+        const sort = sub(field, field.sort)
+        if (sort !== undefined && sort !== exact) {
+            subfields[sort] = { type: 'keyword', normalizer: 'wdc_sort' }
+        }
+        if (Object.keys(subfields).length > 0) own['fields'] = subfields
+        at(properties, field.path)[leaf(field.path)] = own
+    }
+}
+
+/** Another kind's properties into these: a field two kinds of the same index declare must be declared alike. */
+function merge(into: Properties, from: Properties, index: string, path = ''): void {
+    for (const [name, value] of Object.entries(from)) {
+        const existing = into[name]
+        if (existing === undefined) {
+            into[name] = value
+            continue
+        }
+        const a = existing as { properties?: Properties }
+        const b = value as { properties?: Properties }
+        if (a.properties !== undefined && b.properties !== undefined) {
+            merge(a.properties, b.properties, index, `${path}${name}.`)
+        } else if (JSON.stringify(existing) !== JSON.stringify(value)) {
+            throw new Error(`DocQuery ${index}: ${path}${name} is declared differently by two kinds of the join`)
+        }
     }
 }
 

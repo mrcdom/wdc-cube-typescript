@@ -19,8 +19,12 @@ and gets the same answers.
 - **`elasticExecutor`** runs the searches on the official client, `@elastic/elasticsearch`, and translates its errors.
   The executor is an interface of one method, so a test, a log or another engine can stand in for it.
 
-Relations between documents (`nested`, parent-child, a reference to another index), aggregations and writes are not
-here yet; they come in the next steps of the library.
+- **Relations:** a nested list (`addNestedList`), the children and the parent of a parent-child join (`addChildList`,
+  `addParent`, with `setJoin`), and a reference to a document of another index (`addReference`). A projection reads
+  them as `wdc-persistence-sql` reads its relations; criteria reach into them through scopes (`nested`, `children`,
+  `parent`); `values` reads the values of another index for a semi-join.
+
+Aggregations and writes are not here yet; they come in the next steps of the library.
 
 For how the persistence packages fit together, see [the persistence architecture](../../docs/persistence-architecture.md).
 
@@ -32,15 +36,15 @@ import { AbstractReadOnlyRepository, RowCap } from 'wdc-persistence-domain'
 import { DocMappingBuilder, EsCriterionTranslator as T, elasticExecutor } from 'wdc-persistence-elastic'
 
 const executor = elasticExecutor(new Client({ node: 'http://localhost:9200' }), {
-    resolveIndex: (key) => `${key}-v3`, // the alias or index of each logical key
-    requestCache: true
+  resolveIndex: (key) => `${key}-v3`, // the alias or index of each logical key
+  requestCache: true
 })
 
 interface News {
-    id?: string
-    title?: string
-    date?: string
-    views?: number
+  id?: string
+  title?: string
+  date?: string
+  views?: number
 }
 
 // prettier-ignore
@@ -56,23 +60,23 @@ const NEWS = new DocMappingBuilder<News>()
     .build()
 
 class NewsRepository extends AbstractReadOnlyRepository<News, NewsCriteria, string> {
-    async fetch(criteria: NewsCriteria, offset = 0, limit = 0) {
-        const rows = await NEWS.fetch(criteria.projection ?? this.newProjection(), where(criteria), {
-            orderBy: [NEWS.field('date').desc()],
-            offset,
-            limit: RowCap.queryLimit(offset, limit)
-        })
-        return RowCap.fetched(limit, rows)
-    }
-    // count, fetchAndCount, fetchAfter, fetchById and newProjection alike
+  async fetch(criteria: NewsCriteria, offset = 0, limit = 0) {
+    const rows = await NEWS.fetch(criteria.projection ?? this.newProjection(), where(criteria), {
+      orderBy: [NEWS.field('date').desc()],
+      offset,
+      limit: RowCap.queryLimit(offset, limit)
+    })
+    return RowCap.fetched(limit, rows)
+  }
+  // count, fetchAndCount, fetchAfter, fetchById and newProjection alike
 }
 
 function where(c: NewsCriteria) {
-    return T.and([
-        T.translate(NEWS.field('title'), c.title()),
-        T.translate(NEWS.field('date'), c.date()),
-        T.anyOf(c.anyOf(), where)
-    ])
+  return T.and([
+    T.translate(NEWS.field('title'), c.title()),
+    T.translate(NEWS.field('date'), c.date()),
+    T.anyOf(c.anyOf(), where)
+  ])
 }
 ```
 
@@ -96,16 +100,16 @@ A fetch of the repository sends one search:
 
 Every clause is a filter: no score, so the shards can cache it. The criteria mean what they mean in SQL:
 
-| Criterion | Query DSL |
-| --- | --- |
-| `eq(v)`, `in([...])` | `term`, `terms` on the exact field |
-| `eq(null)`, `isNull()` | the field is blank: absent, or also `''` when the field's `blank` is `'absentOrEmpty'` |
-| `ne(v)` | present and not `v`: a blank document is left out, as SQL leaves out `NULL` |
-| `in([..., null])` | the values or blank; `in([])` matches no document |
-| `gt`, `ge`, `lt`, `le`, `between` | `range`, with the field's date `format` |
+| Criterion                                       | Query DSL                                                                                          |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `eq(v)`, `in([...])`                            | `term`, `terms` on the exact field                                                                 |
+| `eq(null)`, `isNull()`                          | the field is blank: absent, or also `''` when the field's `blank` is `'absentOrEmpty'`             |
+| `ne(v)`                                         | present and not `v`: a blank document is left out, as SQL leaves out `NULL`                        |
+| `in([..., null])`                               | the values or blank; `in([])` matches no document                                                  |
+| `gt`, `ge`, `lt`, `le`, `between`               | `range`, with the field's date `format`                                                            |
 | `like`, `ilike` (`containing`, `startingWith`…) | `wildcard` on the exact field; `ilike` sets `case_insensitive`. Accents are kept, as in PostgreSQL |
-| `matchingWords(text)` | `match` with `operator: and` on the `words` subfield. A field without one refuses it |
-| `or()` on a field, `anyOf` | `bool.should` |
+| `matchingWords(text)`                           | `match` with `operator: and` on the `words` subfield. A field without one refuses it               |
+| `or()` on a field, `anyOf`                      | `bool.should`                                                                                      |
 
 `null` is "no condition": a criterion that is not set adds nothing, and `T.and` of nothing is every document.
 
@@ -145,15 +149,90 @@ A keyword orders by code point (`"Agua" < "beta" < "Água"`), as SQL's C collati
 - `fetchAndCount` asks the exact total along (`track_total_hits: true`), in the same search; `fetchAfterAndCount` does
   the same for a step of the cursor — a table paged by cursor that shows its total sends one search a page.
 
+## Relations
+
+The relations follow the API of `wdc-persistence-sql`: a `ProjectionList(bean, criteria)` with `withLimit` and
+`withOffset` asks a collection with criteria and a slice of its own; `PV.filtered(bean, criteria)` asks a related
+document that must match. A `RelationTarget` gives the `conditions` and the `order` that a relation's criteria
+become, over a scope that knows the paths of its fields.
+
+```ts
+// prettier-ignore
+const ROOM = new DocElementBuilder<Room>()
+    .setBeanFactory(() => ({}))
+    .addStr('code')
+    .addI32('seats')
+    .build()
+
+// prettier-ignore
+const SCHOOLS = new DocMappingBuilder<School>()
+    .setIndex('schools')
+    .setJoin('kind', 'school')                    // parents and children share the index
+    .setBeanFactory(() => ({}))
+    .setExecutor(() => executor)
+    .setId('id')
+    .addStr       ('id')
+    .addStr       ('name')
+    .addNestedList('rooms',    { QUERY: ROOM, conditions: roomConditions, order: roomOrder })
+    .addChildList ('teachers', { get QUERY() { return TEACHERS }, conditions: teacherConditions })
+    .build()
+
+// prettier-ignore
+const TEACHERS = new DocMappingBuilder<Teacher>()
+    .setIndex('schools')
+    .setJoin('kind', 'teacher')
+    // ...
+    .addParent   ('school',  () => SCHOOLS)
+    .addReference('subject', () => SUBJECTS, 'subject_code')
+    .build()
+```
+
+| Relation                                  | Read                                                                                                                                | Searched by                                                                    |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| nested list, asked whole                  | from `_source`, in the order the document holds it                                                                                  | `SCHOOLS.nested('rooms').where(...)`: `nested`, one element matching all of it |
+| nested list with criteria, order or slice | `inner_hits`, in the same search                                                                                                    | the same                                                                       |
+| children of a join                        | `has_child` with `inner_hits`, in the same search; ordered by the child order, then the child id                                    | `SCHOOLS.children('teachers').where(q, { min, max })`: `has_child`             |
+| parent of a join                          | `has_parent` with `inner_hits`, in the same search; filtered (`PV.filtered`), it also keeps only the documents whose parent matches | `TEACHERS.parent('school').where(...)`: `has_parent`                           |
+| reference to another index                | one more search for the whole page, by `terms` on the target's id; none when only the id is asked                                   | —                                                                              |
+
+- **The window of inner hits.** A collection read by `inner_hits` is limited by the index's
+  `max_inner_result_window` (100 by default, `setMaxInnerResultWindow`). A slice past it is refused with
+  `InvalidRequestException`; a collection without a limit that holds more than the window is refused with
+  `ResultTooLargeException`. It is never cut, and no second trip is made: a collection that large is read by a query
+  of its own, over the cursor.
+- **The other side of a join carries its kind.** The query sent inside `has_child` and `has_parent` always holds the
+  term of the other side's kind. Without it, `has_parent` with `match_all` would match the parent's nested objects
+  too, and return them as inner hits.
+- **Relations of a relation are refused**: a projection reads one level of relations.
+- **References take no criteria.** A reference that must restrict the page is a semi-join.
+
+### Semi-joins
+
+`values(name, where, { max, memo })` reads the distinct values of a field of the documents that match, with a terms
+aggregation, and `EsCriterionTranslator.inValues(field, values)` turns them into a criterion of another index; an
+empty list becomes `match_none`. More than `max` values (1 to 65 535) is refused with `ResultTooLargeException`,
+never cut. A `memo` (a `Map`) passed along reads the same request once.
+
+```ts
+const memo: DocValuesMemo = new Map()
+const codes = await SUBJECTS.values('code', words, { max: 500, memo })
+const found = await TEACHERS.fetch(prj, T.inValues(TEACHERS.field('subjectCode'), codes), options)
+```
+
+### The index mapping
+
+`toIndexMapping()` of the parent of a join holds the fields of its children and the `join` field with its relations;
+a child's gives its parent's. A nested list maps to `{ "type": "nested" }` with the fields of its element.
+
 ## Errors
 
-| Elasticsearch | Domain |
-| --- | --- |
-| no connection, timeout, no living node | `OfflineException` |
-| 429 (a full queue, a circuit breaker) | `TooManyRequestsException`, with `retry-after` |
-| 400 "Result window is too large" | `ResultTooLargeException` |
-| any other 400 | `InvalidRequestException`, with the server's reason |
-| anything else | the client's error, as it came |
+| Elasticsearch                          | Domain                                              |
+| -------------------------------------- | --------------------------------------------------- |
+| no connection, timeout, no living node | `OfflineException`                                  |
+| 429 (a full queue, a circuit breaker)  | `TooManyRequestsException`, with `retry-after`      |
+| 400 "Result window is too large"       | `ResultTooLargeException`                           |
+| any other 400                          | `InvalidRequestException`, with the server's reason |
+| anything else                          | the client's error, as it came                      |
 
 ## Versions
 
@@ -164,7 +243,9 @@ The library is written for Elasticsearch 9.x and the client 9.x. The client is a
 
 `pnpm test` runs the unit tests, which check the shape of each search over an executor that records them. With
 `WDC_ES_URL`, the catalog conformance suite runs too, on a real Elasticsearch: each check creates an index from
-`toIndexMapping()`, indexes the products, and asserts the same answers as SQL.
+`toIndexMapping()`, indexes the products, and asserts the same answers as SQL; and the relations suite, over a
+synthetic index of schools (the parents, with their rooms nested), teachers (the children) and subjects (another
+index, referenced and read by semi-join).
 
 ```bash
 docker run -d --rm --name wdc-es -p 9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false \
@@ -179,6 +260,9 @@ docker stop wdc-es
 
 First version: document mappings, the criteria translated with the meaning of SQL, the word search, the order with the
 id as a tie-break, slices within the window, the cursor over `search_after`, and the errors translated.
+
+Relations: nested lists, the children and the parent of a parent-child join, references to another index, the
+semi-join (`values`, `inValues`), the window of inner hits, and the index mapping of a join.
 
 ## License
 

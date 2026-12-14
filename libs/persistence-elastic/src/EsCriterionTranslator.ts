@@ -193,6 +193,14 @@ export const EsCriterionTranslator = {
         return criterion.disjunctive() ? should(...ofField) : filter(...ofField)
     },
 
+    /**
+     * The field holds one of the values — the second half of a semi-join (`DocQuery.values`): no value is no
+     * document, a `null` among them matches the blank ones too.
+     */
+    inValues(field: DocField, values: readonly unknown[]): EsQuery {
+        return inList(field, values)
+    },
+
     /** The groups of `anyOf`: one of them; a group with no condition matches every document. */
     anyOf<C>(groups: readonly C[] | null | undefined, apply: (group: C) => EsQuery | null | undefined): EsQuery | null {
         if (groups == null || groups.length === 0) {

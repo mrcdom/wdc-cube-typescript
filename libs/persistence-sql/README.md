@@ -442,9 +442,12 @@ static readonly QUERY = new JsonQueryBuilder<Purchase, EnPurchase>()
 
 ## Conformance
 
-`src/test-fixtures/conformance.test.ts` runs the store conformance suite (`src/test-fixtures/conformance`: the store's
-domain, its repository contracts and the checks) over SQL, with the transactions of `wdc-persistence-node` and of
-`wdc-persistence-pglite` — the integration test of SQL + persistence. The fixtures (`src/test-fixtures`) are test-only and are not compiled into `lib/`.
+`src/test-fixtures/conformance.test.ts` runs the conformance suites of
+[`wdc-persistence-conformance`](../persistence-conformance) (a private package of the workspace: the store's domain,
+its repository contracts and the checks) over SQL, with the transactions of `wdc-persistence-node` and of
+`wdc-persistence-pglite` — the integration test of SQL + persistence. Both suites run: the store's (writes,
+transactions, relations, aggregates) and the catalog's (the reading of the products, which
+[`wdc-persistence-elastic`](../persistence-elastic) passes too). The fixtures (`src/test-fixtures`) are test-only and are not compiled into `lib/`.
 
 Every check of the suite runs here: the store's schema has what the checks need beyond the Java store (a product's
 `DETAILS JSONB` and `REPLACEMENTID BIGINT`, a loose reference with no foreign key), and the store implements
@@ -481,6 +484,9 @@ server, whatever its locale. With the default collation of a server, ordering an
 
 Added: the `WORDS` operator (`matchingWords`), as `Field.matchesWords`, with `wordsDdl` and `wordsIndex` for the
 functions and the GIN index it uses.
+
+Changed: the conformance suite moved to the workspace package `wdc-persistence-conformance`, split into the store's
+and the catalog's (test-only; nothing of the published package changes).
 
 Added: `JsonQuery.fetchAfter` (keyset pagination, `CursorOptions`). Changed: the aggregate spec builds on the domain's
 (`AggregateFunction`, `AggregateOrder`, `AggregateRow` and `AggregateValue` are the domain's, re-exported; `Measure`

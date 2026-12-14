@@ -40,6 +40,7 @@ PostgreSQL in the browser, with the SQL it sends.
 | [`wdc-persistence-sql`](../libs/persistence-sql) | The implementation of the repositories on PostgreSQL: the bean ↔ table mapping (`JsonQueryBuilder`), the criteria translation, owned-list writes, aggregates, and a small typed SQL model for everything else. | anywhere |
 | [`wdc-persistence-node`](../libs/persistence-node) | A `TransactionService` on Node: one connection per transaction, kept per async flow in `AsyncLocalStorage`. | Node |
 | [`wdc-persistence-pglite`](../libs/persistence-pglite) | A `TransactionService` over [PGlite](https://pglite.dev), PostgreSQL in WebAssembly: one session, one flow at a time. | browser, worker, Node |
+| [`wdc-persistence-elastic`](../libs/persistence-elastic) | The repositories on Elasticsearch 9: a document mapping (`DocMappingBuilder`), the criteria translated into the Query DSL with the meaning of SQL, the cursor over `search_after`. No transactions: a search engine is read, mostly. | Node (anywhere the client runs) |
 
 `wdc-persistence-sql` does not depend on either transaction package. It runs statements through a `SqlExecutor`,
 an object with a `query(sql, params)` method, and each transaction package supplies one that runs inside the current
@@ -353,5 +354,6 @@ would send them to a server.
 - The READMEs of [`wdc-persistence-domain`](../libs/persistence-domain/README.md),
   [`wdc-persistence-sql`](../libs/persistence-sql/README.md), [`wdc-persistence-node`](../libs/persistence-node/README.md)
   and [`wdc-persistence-pglite`](../libs/persistence-pglite/README.md): the reference of each package.
-- `libs/persistence-sql/src/test-fixtures`: a complete store (users, products, purchases and their items) and the
-  conformance suite that every implementation passes.
+- `libs/persistence-conformance`: a complete store (users, products, purchases and their items) and the conformance
+  suites every implementation passes — the store's, for a backend that writes with transactions, and the catalog's,
+  the reading of the products, which SQL and Elasticsearch both pass.

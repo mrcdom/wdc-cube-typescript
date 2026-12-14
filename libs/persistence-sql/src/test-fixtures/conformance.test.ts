@@ -8,11 +8,11 @@ import { PgliteTransactionService } from 'wdc-persistence-pglite'
 
 import { DataGuard } from '../sql/DataGuard.js'
 import type { SqlExecutor } from '../sql/Statement.js'
-import { storeConformance } from './conformance/index.js'
+import { catalogConformance, storeConformance, type Catalog, type Store } from 'wdc-persistence-conformance'
 import { CONFORMANCE_DDL, CONFORMANCE_RESET, createSqlStore } from './conformanceStore.js'
 import { PglitePool } from './PglitePool.js'
 
-// The store conformance suite (./conformance), run over SQL with the transactions of wdc-persistence-node: the
+// The conformance suites (wdc-persistence-conformance), the store's and the catalog's, run over SQL with the transactions of wdc-persistence-node: the
 // repositories get their connection from the TransactionAwareConnectionProvider.
 
 function storeOver(pool: PglitePool | PgConnectionPool) {
@@ -25,6 +25,28 @@ function storeOver(pool: PglitePool | PgConnectionPool) {
         }
     })
     return createSqlStore(executor, transactions)
+}
+
+/** The store's products as a catalog: storing them is a transaction of inserts. */
+function catalogOf(store: Store): Catalog {
+    return {
+        products: store.products,
+        add: (beans) =>
+            store.transactions.required(async () => {
+                const ids: number[] = []
+                for (const given of beans) {
+                    const bean = { ...given }
+                    await store.products.insert(bean)
+                    ids.push(bean.id!)
+                }
+                return ids
+            })
+    }
+}
+
+/** Both suites over a factory of empty stores: the store's, and the catalog's over its products. */
+function suites(factory: () => Promise<Store>) {
+    return [...storeConformance(factory), ...catalogConformance(async () => catalogOf(await factory()))]
 }
 
 /** A single PGlite session cannot hold a second transaction while the first is open (see PglitePool). */
@@ -44,7 +66,7 @@ describe('store conformance — SQL on PGlite, transactions of wdc-persistence-n
         await db.exec(CONFORMANCE_RESET)
         return storeOver(pool)
     }
-    for (const check of storeConformance(factory)) {
+    for (const check of suites(factory)) {
         it.skipIf(NEEDS_TWO_SESSIONS.test(check.name))(check.name, () => check.run(), 30_000)
     }
 })
@@ -67,7 +89,7 @@ describe('store conformance — SQL on PGlite, transactions of wdc-persistence-p
         const transactions = new PgliteTransactionService(db)
         return createSqlStore(DataGuard.wrap(transactions.executor), transactions)
     }
-    for (const check of storeConformance(factory)) {
+    for (const check of suites(factory)) {
         it.skipIf(NEEDS_SECOND_SESSION.test(check.name))(check.name, () => check.run(), 30_000)
     }
 })
@@ -95,7 +117,7 @@ describe.skipIf(!PG_URL)('store conformance — SQL on PostgreSQL (WDC_PG_URL)',
         await pgPool.query(CONFORMANCE_RESET)
         return storeOver(new PgConnectionPool(pgPool))
     }
-    for (const check of storeConformance(factory)) {
+    for (const check of suites(factory)) {
         it(check.name, () => check.run(), 60_000)
     }
 })

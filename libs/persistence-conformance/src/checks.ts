@@ -10,22 +10,18 @@ import {
     ConstraintViolationException,
     InvalidRequestException,
     Measure,
-    ResultTooLargeException,
     NotFoundException,
     ProjectionList,
     ProjectionValues,
-    RowCap,
     TransactionNotAllowedException,
     TransactionRequiredException,
-    TransactionSystemException,
-    type Slice
+    TransactionSystemException
 } from 'wdc-persistence-domain'
 
 import { assert } from './assert.js'
 import {
     type Product,
     ProductCriteria,
-    ProductOrderBy,
     type ProductDetails,
     type Purchase,
     PurchaseCriteria,
@@ -153,40 +149,6 @@ export function storeConformance(factory: StoreFactory): ConformanceCheck[] {
     }
 
     // :: Projection
-
-    check('projection: the default projection fetches the scalar fields, not the image', async (s, d) => {
-        const found = await s.products.fetchById(d.products.coffee)
-        assert.equal(found?.name, 'Coffee')
-        assert.equal(found?.price, 10.5)
-        assert.equal(found?.description, 'Dark roast 100%')
-        assert.absent(found?.image, 'image')
-    })
-
-    check('projection: only the projected fields are set', async (s, d) => {
-        const found = await s.products.fetchById(d.products.tea, { id: PV.i64, name: PV.str })
-        assert.equal(found?.id, d.products.tea)
-        assert.equal(found?.name, 'Tea')
-        assert.absent(found?.price, 'price')
-        assert.absent(found?.description, 'description')
-    })
-
-    check('projection: the key is fetched even when the projection leaves it out', async (s, d) => {
-        const found = await s.products.fetch(
-            products((c) => c.withProductId(d.products.tea).withProjection({ name: PV.str }))
-        )
-        assert.equal(found.length, 1)
-        assert.equal(found[0].id, d.products.tea)
-    })
-
-    check('projection: fetchById of an unknown key is null', async (s) => {
-        assert.equal(await s.products.fetchById(987654), null)
-    })
-
-    check('projection: a projected null column stays without value', async (s, d) => {
-        const found = await s.products.fetchById(d.products.cocoa)
-        assert.absent(found?.description)
-        assert.equal(found?.name, 'Cocoa')
-    })
 
     check('projection: a 1:1 relation asked only by its key', async (s, d) => {
         const found = await s.purchases.fetchById(d.purchases.second)
@@ -452,84 +414,27 @@ export function storeConformance(factory: StoreFactory): ConformanceCheck[] {
         )
     })
 
-    check('paging: a page of a non-unique order, ties by key, after an offset', async (s, d) => {
-        const page = await s.products.fetch(
-            new ProductCriteria().withOrderBy('CHEAPEST_FIRST').withProjection({ name: PV.str }),
-            1,
-            3
-        )
-        assert.equal(
-            page.map((p) => [p.id, p.name]),
-            [
-                [d.products.tea, 'Tea'],
-                [d.products.cocoa, 'Cocoa'],
-                [d.products.coffee, 'Coffee']
-            ]
-        )
-        const tail = await s.products.fetch(new ProductCriteria().withOrderBy('CHEAPEST_FIRST'), 4, 10)
-        assert.equal(
-            tail.map((p) => p.id),
-            [d.products.cake]
-        )
-    })
-
     // :: Cursor
 
-    check('cursor: fetchAfter walks every order step by step, ties and nulls included', async (s) => {
-        const orders = Object.values(ProductOrderBy)
-        for (const orderBy of orders) {
-            const criteria = new ProductCriteria().withOrderBy(orderBy)
-            const expected = (await s.products.fetch(criteria)).map((p) => p.name)
-            for (const step of [1, 2, 5, 6]) {
-                const names: (string | undefined)[] = []
-                let cursor: string | null = null
-                for (let steps = 0; steps < 10; steps++) {
-                    const slice: Slice<Product> = await s.products.fetchAfter(criteria, cursor, step)
-                    names.push(...slice.items.map((p) => p.name))
-                    cursor = slice.next
-                    if (cursor === null) break
-                }
-                assert.equal(names, expected, `${orderBy} by ${step}`)
-                assert.equal(cursor, null, `${orderBy} by ${step}: the last step says so`)
-            }
-        }
-        const described = new ProductCriteria().withOrderBy('DESCRIPTION_A_TO_Z')
-        assert.equal((await s.products.fetch(described)).at(-1)?.name, 'Cocoa', 'no description: last ascending')
-        const backwards = new ProductCriteria().withOrderBy('DESCRIPTION_Z_TO_A')
-        assert.equal((await s.products.fetch(backwards))[0]?.name, 'Cocoa', 'no description: first descending')
+    check('write: a delete by an empty IN deletes nothing', async (s) => {
+        const none = new ProductCriteria()
+        none.productId().in([])
+        assert.equal(await s.products.delete(none), 0)
+        assert.equal(await s.products.count(new ProductCriteria()), 5)
     })
 
-    check('cursor: a row written before the cursor moves no row after it; a foreign cursor is refused', async (s) => {
-        const byName = new ProductCriteria().withOrderBy('NAME_A_TO_Z')
-        const first = await s.products.fetchAfter(byName, null, 2)
+    check('ordering: purchases and users by their orderings', async (s, d) => {
+        const purchases = await s.purchases.fetch(new PurchaseCriteria().withOrderBy('MOST_RECENT_PURCHASE_FIRST'))
+        assert.equal(ids(purchases), [d.purchases.third, d.purchases.second, d.purchases.first])
+        const users = await s.users.fetch(new UserCriteria().withOrderBy('NAME_A_TO_Z'))
         assert.equal(
-            first.items.map((p) => p.name),
-            ['Cake', 'Cocoa']
+            users.map((u) => u.name),
+            ['Alice Adams', 'Bob Brown', 'Carol Clark']
         )
-        await s.products.insert({ name: 'Apple', price: 1 })
-        const second = await s.products.fetchAfter(byName, first.next, 2)
-        assert.equal(
-            second.items.map((p) => p.name),
-            ['Coffee', 'Juice']
-        )
-        const cheapest = new ProductCriteria().withOrderBy('CHEAPEST_FIRST')
-        await assert.rejects(s.products.fetchAfter(cheapest, first.next, 2), InvalidRequestException)
-        await assert.rejects(s.products.fetchAfter(byName, 'not-a-cursor', 2), InvalidRequestException)
-        await assert.rejects(s.products.fetchAfter(byName, null, 0), InvalidRequestException)
-        await assert.rejects(s.products.fetchAfter(byName, null, RowCap.MAX_ROWS + 1), InvalidRequestException)
     })
 
-    check('cursor: stream reads every row in its order, and refuses past its max before any row', async (s) => {
-        const byPrice = new ProductCriteria().withOrderBy('MOST_EXPENSIVE_FIRST')
-        const names: (string | undefined)[] = []
-        for await (const p of s.products.stream(byPrice, { max: 5, batch: 2 })) names.push(p.name)
-        assert.equal(names, ['Coffee', 'Cake', 'Cocoa', 'Tea', 'Juice'])
-        const read: unknown[] = []
-        await assert.rejects(async () => {
-            for await (const p of s.products.stream(byPrice, { max: 4 })) read.push(p)
-        }, ResultTooLargeException)
-        assert.equal(read, [])
-    })
+    const names = async (s: Store, build: (c: ProductCriteria) => unknown) =>
+        (await s.products.fetch(products(build).withOrderBy('NAME_A_TO_Z'))).map((p) => p.name)
 
     // :: Aggregates
 
@@ -664,130 +569,6 @@ export function storeConformance(factory: StoreFactory): ConformanceCheck[] {
 
     // :: Operators
 
-    const names = async (s: Store, build: (c: ProductCriteria) => unknown) =>
-        (await s.products.fetch(products(build).withOrderBy('NAME_A_TO_Z'))).map((p) => p.name)
-
-    check('operator: EQ and NE (NE leaves out null columns)', async (s) => {
-        assert.equal(await names(s, (c) => c.name().eq('Tea')), ['Tea'])
-        assert.equal(await names(s, (c) => c.price().ne(10.5)), ['Cocoa', 'Juice', 'Tea'])
-        assert.equal(await names(s, (c) => c.description().ne('Green_leaf')), ['Cake', 'Coffee', 'Juice'])
-    })
-
-    check('operator: requests on a field hold together (AND)', async (s) => {
-        assert.equal(await names(s, (c) => c.price().ne(10.5).price().ne(3)), ['Cocoa', 'Tea'])
-        assert.equal(await names(s, (c) => c.price().ge(4).price().le(8)), ['Cocoa', 'Tea'])
-    })
-
-    check('operator: GT, GE, LT, LE', async (s) => {
-        assert.equal(await names(s, (c) => c.price().gt(7)), ['Cake', 'Coffee'])
-        assert.equal(await names(s, (c) => c.price().ge(7)), ['Cake', 'Cocoa', 'Coffee'])
-        assert.equal(await names(s, (c) => c.price().lt(4.25)), ['Juice'])
-        assert.equal(await names(s, (c) => c.price().le(4.25)), ['Juice', 'Tea'])
-        assert.equal(await names(s, (c) => c.name().ge('Juice')), ['Juice', 'Tea'])
-    })
-
-    check('operator: BETWEEN, with open bounds', async (s) => {
-        assert.equal(await names(s, (c) => c.price().between(4.25, 7)), ['Cocoa', 'Tea'])
-        assert.equal(await names(s, (c) => c.price().between(null, 4.25)), ['Juice', 'Tea'])
-        assert.equal(await names(s, (c) => c.price().between(10, null)), ['Cake', 'Coffee'])
-    })
-
-    check('operator: IN; an empty IN matches nothing; a null in IN matches null', async (s, d) => {
-        assert.equal(await names(s, (c) => c.productId().in([d.products.coffee, d.products.cocoa])), [
-            'Cocoa',
-            'Coffee'
-        ])
-        const none = products((c) => c.productId().in([]))
-        assert.equal(await s.products.fetch(none), [])
-        assert.equal(await s.products.count(none), 0)
-        assert.equal(await s.products.delete(none), 0, 'a delete by an empty IN deletes nothing')
-        assert.equal(await s.products.count(new ProductCriteria()), 5)
-        assert.equal(await names(s, (c) => c.description().restore('IN', ['Green_leaf', null])), ['Cocoa', 'Tea'])
-    })
-
-    check('operator: IS NULL, IS NOT NULL, and EQ/NE null from the wire', async (s) => {
-        assert.equal(await names(s, (c) => c.description().isNull()), ['Cocoa'])
-        assert.equal(await names(s, (c) => c.description().isNotNull()), ['Cake', 'Coffee', 'Juice', 'Tea'])
-        assert.equal(await names(s, (c) => c.description().restore('EQ', [null])), ['Cocoa'])
-        assert.equal(await names(s, (c) => c.description().restore('NE', [null])), ['Cake', 'Coffee', 'Juice', 'Tea'])
-    })
-
-    check('operator: LIKE is case-sensitive, ILIKE is not; % and _ are wildcards', async (s) => {
-        assert.equal(await names(s, (c) => c.name().like('Co%')), ['Cocoa', 'Coffee'])
-        assert.equal(await names(s, (c) => c.name().like('co%')), [])
-        assert.equal(await names(s, (c) => c.name().ilike('co%')), ['Cocoa', 'Coffee'])
-        assert.equal(await names(s, (c) => c.name().like('T_a')), ['Tea'])
-        assert.equal(await names(s, (c) => c.name().like('%a%e')), ['Cake'])
-    })
-
-    check('operator: containing and startingWith take the text literally', async (s) => {
-        assert.equal(await names(s, (c) => c.description().containing('100%')), ['Coffee'])
-        assert.equal(await names(s, (c) => c.description().containing('_')), ['Tea'])
-        assert.equal(await names(s, (c) => c.description().like('%\\_%')), ['Tea'])
-        assert.equal(await names(s, (c) => c.description().startingWith('ORANGE')), ['Juice'])
-        assert.equal(await names(s, (c) => c.description().containing('CAKE')), ['Cake'])
-    })
-
-    check('operator: matchingWords — each word starts some word, accents and case aside', async (s) => {
-        assert.equal(await names(s, (c) => c.description().matchingWords('choc cake')), ['Cake'])
-        assert.equal(await names(s, (c) => c.description().matchingWords('CAKE chóc')), ['Cake'])
-        assert.equal(await names(s, (c) => c.description().matchingWords('green leaf')), ['Tea'])
-        assert.equal(await names(s, (c) => c.description().matchingWords('ROAST 10')), ['Coffee'])
-        assert.equal(await names(s, (c) => c.description().matchingWords('Ju')), ['Juice'])
-        assert.equal(await names(s, (c) => c.description().matchingWords('oast')), [])
-        assert.equal(await names(s, (c) => c.description().matchingWords('cake xyz')), [])
-        assert.equal(await names(s, (c) => c.description().matchingWords(' -.- ')), [
-            'Cake',
-            'Cocoa',
-            'Coffee',
-            'Juice',
-            'Tea'
-        ])
-        assert.equal(
-            await names(s, (c) => c.description().or().matchingWords('green').description().matchingWords('orange')),
-            ['Juice', 'Tea']
-        )
-    })
-
-    check('operator: a pattern ending in a lone escape is refused', async (s) => {
-        await assert.rejects(s.products.fetch(products((c) => c.name().like('Tea\\'))), InvalidRequestException)
-    })
-
-    check('operator: a disjunctive field (or) joins its requests with OR', async (s) => {
-        assert.equal(await names(s, (c) => c.name().or().startingWith('Ca').name().startingWith('Te')), ['Cake', 'Tea'])
-        assert.equal(
-            await names(s, (c) => c.name().or().eq('Tea').name().eq('Juice').price().gt(4)),
-            ['Tea'],
-            'other fields still AND'
-        )
-    })
-
-    check('operator: anyOf groups (OR across fields), and a group without filter matches all', async (s) => {
-        const groups = (c: ProductCriteria) =>
-            c.withAnyOf(
-                products((g) => g.name().eq('Tea')),
-                products((g) => g.price().ge(10))
-            )
-        assert.equal(await names(s, groups), ['Cake', 'Coffee', 'Tea'])
-        assert.equal(
-            await names(s, (c) => {
-                groups(c)
-                c.description().containing('o')
-            }),
-            ['Cake', 'Coffee'],
-            'own fields AND the groups'
-        )
-        assert.equal(
-            await names(s, (c) =>
-                c.withAnyOf(
-                    products((g) => g.name().eq('Tea')),
-                    new ProductCriteria()
-                )
-            ),
-            ['Cake', 'Cocoa', 'Coffee', 'Juice', 'Tea']
-        )
-    })
-
     check('operator: dates compare by instant', async (s, d) => {
         const dates = async (build: (c: PurchaseCriteria) => unknown) => {
             const c = new PurchaseCriteria().withOrderBy('OLDEST_FIRST')
@@ -817,87 +598,6 @@ export function storeConformance(factory: StoreFactory): ConformanceCheck[] {
 
     // :: Ordering and paging
 
-    check('ordering: the orderings of the criteria, ties broken by the key', async (s, d) => {
-        const p = d.products
-        const order = async (orderBy: ProductCriteria['orderBy']) =>
-            ids(await s.products.fetch(new ProductCriteria().withOrderBy(orderBy)))
-        assert.equal(await order(undefined), [p.coffee, p.tea, p.cocoa, p.cake, p.juice], 'none: by key')
-        assert.equal(await order('NEWEST_FIRST'), [p.juice, p.cake, p.cocoa, p.tea, p.coffee])
-        assert.equal(await order('CHEAPEST_FIRST'), [p.juice, p.tea, p.cocoa, p.coffee, p.cake])
-        assert.equal(await order('MOST_EXPENSIVE_FIRST'), [p.coffee, p.cake, p.cocoa, p.tea, p.juice])
-        const purchases = await s.purchases.fetch(new PurchaseCriteria().withOrderBy('MOST_RECENT_PURCHASE_FIRST'))
-        assert.equal(ids(purchases), [d.purchases.third, d.purchases.second, d.purchases.first])
-        const users = await s.users.fetch(new UserCriteria().withOrderBy('NAME_A_TO_Z'))
-        assert.equal(
-            users.map((u) => u.name),
-            ['Alice Adams', 'Bob Brown', 'Carol Clark']
-        )
-    })
-
-    check('paging: offset and limit, and fetchPage with the totals', async (s) => {
-        const byName = () => new ProductCriteria().withOrderBy('NAME_A_TO_Z')
-        assert.equal(
-            (await s.products.fetch(byName(), 1, 2)).map((p) => p.name),
-            ['Cocoa', 'Coffee']
-        )
-        assert.equal(
-            (await s.products.fetch(byName(), 4, 0)).map((p) => p.name),
-            ['Tea']
-        )
-        const page = await s.products.fetchPage(byName(), 1, 2)
-        assert.equal(
-            page.items.map((p) => p.name),
-            ['Coffee', 'Juice']
-        )
-        assert.equal([page.page, page.totalItems, page.totalPages], [1, 5, 3])
-        assert.equal((await s.products.fetchPage(byName(), 9, 2)).items.length, 0)
-    })
-
-    check('paging: fetchAndCount brings the slice and the total of the same reading', async (s) => {
-        const byName = () => new ProductCriteria().withOrderBy('NAME_A_TO_Z')
-        const slice = await s.products.fetchAndCount(byName(), 1, 2)
-        assert.equal(
-            slice.items.map((p) => p.name),
-            ['Cocoa', 'Coffee']
-        )
-        assert.equal(slice.totalItems, 5)
-
-        const startingWithC = byName()
-        startingWithC.name().like('C%')
-        const all = await s.products.fetchAndCount(startingWithC)
-        assert.equal(
-            [all.items.map((p) => p.name), all.totalItems],
-            [['Cake', 'Cocoa', 'Coffee'], 3],
-            'without a slice: every row, and the count of the condition'
-        )
-
-        const pastTheEnd = await s.products.fetchAndCount(byName(), 9, 2)
-        assert.equal([pastTheEnd.items.length, pastTheEnd.totalItems], [0, 5], 'past the last row: the real total')
-
-        const none = byName()
-        none.name().like('Nothing%')
-        assert.equal(await s.products.fetchAndCount(none, 0, 10), { items: [], totalItems: 0 })
-
-        await assert.rejects(s.products.fetchAndCount(byName(), 0, RowCap.MAX_ROWS + 1), InvalidRequestException)
-    })
-
-    check('paging: the row cap refuses bad slices', async (s) => {
-        await assert.rejects(s.products.fetch(new ProductCriteria(), 0, RowCap.MAX_ROWS + 1), InvalidRequestException)
-        await assert.rejects(s.products.fetch(new ProductCriteria(), -1, 1), InvalidRequestException)
-        await assert.rejects(s.products.fetchPage(new ProductCriteria(), 0, 0), InvalidRequestException)
-    })
-
-    check('paging: a fetch without limit that passes the cap is refused, not cut', async (s) => {
-        await s.transactions.required(async () => {
-            for (let i = 0; i < RowCap.MAX_ROWS; i++) {
-                await s.products.insert({ name: `Bulk ${String(i).padStart(4, '0')}`, price: 1 })
-            }
-        })
-        await assert.rejects(s.products.fetch(new ProductCriteria()), InvalidRequestException)
-        assert.equal((await s.products.fetch(new ProductCriteria(), 0, RowCap.MAX_ROWS)).length, RowCap.MAX_ROWS)
-        assert.equal(await s.products.count(new ProductCriteria()), RowCap.MAX_ROWS + 5)
-    })
-
     // :: Writes
 
     check('write: insert assigns the key and stores what was given', async (s) => {
@@ -925,28 +625,6 @@ export function storeConformance(factory: StoreFactory): ConformanceCheck[] {
         }
         await s.purchases.insert(purchase)
         assert.equal(item.price, 1.01, "an item's price is its product's, as recorded")
-    })
-
-    check('ordering: text orders by code point (the C collation), whatever the locale', async (s) => {
-        const words = ['banana', 'Zebra', '_under', 'éclair', 'apple', 'Banana', 'a b', 'ab']
-        await s.transactions.required(async () => {
-            for (const name of words) await s.products.insert({ name, price: 1 })
-        })
-        assert.equal(await names(s, (c) => c.name().in(words)), [
-            'Banana',
-            'Zebra',
-            '_under',
-            'a b',
-            'ab',
-            'apple',
-            'banana',
-            'éclair'
-        ])
-        assert.equal(
-            await names(s, (c) => c.name().in(words).name().ge('_')),
-            ['_under', 'a b', 'ab', 'apple', 'banana', 'éclair'],
-            'comparisons use the same order'
-        )
     })
 
     check('write: a non-finite price is refused', async (s) => {

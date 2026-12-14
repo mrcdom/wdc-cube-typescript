@@ -1,0 +1,37 @@
+/**
+ * Copyright © 2017-2026 WeDoCode Consultoria e Soluções Avançadas LTDA.
+ * Licensed under the MIT License. See LICENSE in the project root.
+ *
+ * Author: Marcelo Domingos
+ * Source: https://github.com/mrcdom/wdc-cube-typescript
+ */
+
+// :: Executor
+export {
+    elasticExecutor,
+    EsErrors,
+    type EsExecutor,
+    type EsSearchClient,
+    type ElasticExecutorOptions,
+    type EsQuery,
+    type EsSortClause,
+    type EsSearchRequest,
+    type EsSearchResponse,
+    type EsHit
+} from './EsExecutor.js'
+
+// :: Mapping
+export { DocSort, type DocField, type DocKind, type Blank } from './DocField.js'
+export {
+    DocMappingBuilder,
+    type DocQuery,
+    type DocQueryOptions,
+    type DocFetchOptions,
+    type DocCursorOptions,
+    type StrOptions,
+    type FieldOptions,
+    type IndexDefinition
+} from './DocQuery.js'
+
+// :: Criteria
+export { EsCriterionTranslator, type EsConverter } from './EsCriterionTranslator.js'

@@ -6,9 +6,11 @@ packages:
   - libs/cube-webc
   - libs/cube-solid
   - libs/persistence-domain
+  - libs/persistence-conformance
   - libs/persistence-node
   - libs/persistence-sql
   - libs/persistence-pglite
+  - libs/persistence-elastic
   # One folder per example, and one package per project inside it.
   - apps/*/*
 

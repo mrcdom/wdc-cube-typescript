@@ -58,6 +58,7 @@
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",
     "vitest": "^5.1.2",
+    "wdc-persistence-conformance": "workspace:^",
     "wdc-persistence-node": "workspace:^",
     "wdc-persistence-pglite": "workspace:^"
   }

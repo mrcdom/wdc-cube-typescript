@@ -20,6 +20,9 @@
       "path": "libs/persistence-domain"
     },
     {
+      "path": "libs/persistence-conformance"
+    },
+    {
       "path": "libs/persistence-node"
     },
     {
@@ -27,6 +30,9 @@
     },
     {
       "path": "libs/persistence-pglite"
+    },
+    {
+      "path": "libs/persistence-elastic"
     },
     {
       "path": "apps/cube-tutorial/presentation"

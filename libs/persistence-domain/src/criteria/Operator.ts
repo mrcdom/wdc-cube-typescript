@@ -17,7 +17,20 @@
  * enum's `name()`.
  */
 export type Operator =
-    'EQ' | 'NE' | 'GT' | 'GE' | 'LT' | 'LE' | 'LIKE' | 'ILIKE' | 'WORDS' | 'BETWEEN' | 'IN' | 'IS_NULL' | 'IS_NOT_NULL'
+    | 'EQ'
+    | 'NE'
+    | 'GT'
+    | 'GE'
+    | 'LT'
+    | 'LE'
+    | 'LIKE'
+    | 'ILIKE'
+    | 'FLIKE'
+    | 'WORDS'
+    | 'BETWEEN'
+    | 'IN'
+    | 'IS_NULL'
+    | 'IS_NOT_NULL'
 
 const ARITY: Readonly<Record<Operator, number>> = {
     EQ: 1,
@@ -28,6 +41,7 @@ const ARITY: Readonly<Record<Operator, number>> = {
     LE: 1,
     LIKE: 1,
     ILIKE: 1,
+    FLIKE: 1,
     WORDS: 1,
     BETWEEN: 2,
     IN: -1,
@@ -53,6 +67,13 @@ export const Operator = {
     LIKE: 'LIKE',
     /** `ILIKE ?` — case-insensitive. */
     ILIKE: 'ILIKE',
+    /**
+     * `LIKE ?` over the folded text: accents and case aside on both sides (`Words.fold`), so `%sao%` matches
+     * `SÃO PAULO`. Not a SQL operator: PostgreSQL folds with `wdc_fold` (the words DDL of `wdc-persistence-sql`),
+     * Elasticsearch with a folded subfield, or a pattern that lists the accented forms of each letter. A side that does
+     * not know it yet discards the request, as it does any unknown operator.
+     */
+    FLIKE: 'FLIKE',
     /**
      * Each word of the value starts some word of the field, accents and case aside (`Words`). Not a SQL operator:
      * each backend translates it with an index of words. A side that does not know it yet discards the request, as it

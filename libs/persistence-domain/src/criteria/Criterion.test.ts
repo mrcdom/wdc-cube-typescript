@@ -56,7 +56,7 @@ describe('Operator', () => {
         expect(Operator.parse('ge')).toBeNull()
         expect(Operator.parse('toString')).toBeNull()
         expect(Operator.parse(1)).toBeNull()
-        expect(Operator.values()).toHaveLength(13)
+        expect(Operator.values()).toHaveLength(14)
     })
 })
 
@@ -276,5 +276,62 @@ describe('literal text searches', () => {
         pattern.like('a_b%')
         expect(pattern.predicates()[0]!.value(), 'like keeps its wildcards').toBe('a_b%')
         expect(TextCriterion.ESCAPE).toBe('\\')
+    })
+})
+
+describe('Criterion — either and not', () => {
+    it('marks only the next request, and sorts the requests into their sets', () => {
+        const c = new TextCriterion<unknown>(null, 'name')
+        c.containing('ana')
+        c.either().eq('Ana Maria')
+        c.either().eq('Mariana')
+        c.not().startingWith('Z')
+        c.ne('Bia')
+        const sets = c.sets()
+        expect(sets.all.map(String)).toEqual(['ILIKE [%ana%]', 'NE [Bia]'])
+        expect(sets.any.map(String)).toEqual(['either EQ [Ana Maria]', 'either EQ [Mariana]'])
+        expect(sets.none.map(String)).toEqual(['not ILIKE [Z%]'])
+    })
+
+    it('spends the mark on a request that adds nothing, so it never reaches a later one', () => {
+        const c = new ComparableCriterion<unknown, number>(null, 'price')
+        c.not().eq(null)
+        c.eq(3)
+        c.either().between(null, null)
+        c.ge(1)
+        c.not().in([1, 2])
+        expect(c.predicates().map(String)).toEqual(['EQ [3]', 'GE [1]', 'not IN [1, 2]'])
+    })
+
+    it('puts the unmarked requests of a disjunctive field among the alternatives', () => {
+        const c = new ComparableCriterion<unknown, number>(null, 'price').or()
+        c.eq(1)
+        c.not().eq(2)
+        const sets = c.sets()
+        expect(sets.all).toEqual([])
+        expect(sets.any.map(String)).toEqual(['EQ [1]'])
+        expect(sets.none.map(String)).toEqual(['not EQ [2]'])
+    })
+
+    it('restores the mark, refusing one it does not know', () => {
+        const c = new ComparableCriterion<unknown, number>(null, 'price')
+        c.restore('EQ', [1], 'not')
+        expect(c.sets().none.map(String)).toEqual(['not EQ [1]'])
+        expect(() => c.restore('EQ', [1], 'maybe' as never)).toThrow(InvalidRequestException)
+    })
+})
+
+describe('TextCriterion — folded patterns', () => {
+    it('writes FLIKE with the text literal', () => {
+        const c = new TextCriterion<unknown>(null, 'city')
+        c.containingFolded('são_1')
+        c.startingWithFolded('SAO')
+        c.flike('s%o')
+        c.containingFolded('')
+        expect(c.predicates().map(String)).toEqual(['FLIKE [%são\\_1%]', 'FLIKE [SAO%]', 'FLIKE [s%o]'])
+    })
+
+    it('refuses FLIKE on a field that is not text', () => {
+        expect(() => id().restore('FLIKE', ['%1%'])).toThrow(InvalidRequestException)
     })
 })

@@ -55,8 +55,10 @@ runs in a modern browser and on Node 20.19 or later.
   or by key), and a `missing` one, which `DocQuery.values` and `DocQuery.distinctValues` send, each with at most one
   `terms` below it (the values of each label). The executor counts them itself over the documents that matched, each
   document once per value, with `sum_other_doc_count` past the size.
-- **The text of an autocomplete:** a `prefix` and a `*text*` `wildcard` over a field with the `wdc_sort` normalizer (a
-  `sort` or `fold` subfield), compared with the value folded as the normalizer folds it.
+- **The text of an autocomplete, and folded patterns:** a `prefix` and a `*text*` `wildcard` over a field with the
+  `wdc_sort` normalizer (a `sort` or `fold` subfield), compared with the value folded as the normalizer folds it. So
+  `startingWithFolded` and `containingFolded` work on a field with such a subfield; on one without, the `regexp` they
+  become is refused.
 - **Streams:** a point in time is an id over the index. Orama keeps no snapshot, so a write to the index during the
   reading refuses the next step with `ConcurrentUpdateException`, rather than answering from a changed index.
 - **Writes:** `insert`, `save`, `update` (the partial document merged as Elasticsearch merges it), the deletes and
@@ -91,6 +93,9 @@ index of books.
 ## Changelog
 
 ### Unreleased
+
+Added: the folded patterns (`startingWithFolded`, `containingFolded`) on a field with a folded subfield, and the
+requests marked `not()` and `either()`, through the `bool` they become.
 
 Added: one `terms` below a `terms` or a `missing`, for `distinctValues` with a `label`.
 

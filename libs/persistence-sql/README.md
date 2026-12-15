@@ -465,6 +465,10 @@ What the repositories guarantee, checked end to end by the conformance suite (se
   group keys ascending (nulls last) unless `orderBy` says otherwise (descending: nulls first).
 - `matchingWords` matches when every word asked for starts some word of the column, accents and case aside; words are
   runs of letters and digits, so `S.A.` is the words `s` and `a`. A text with no word adds no condition.
+- A request after `not()` is `(condition) IS NOT TRUE`: the rows it does not match, and the rows where the column is
+  null. The alternatives (`or()`, `either()`) join with `OR`, inside the field.
+- A folded pattern (`flike`, `containingFolded`, `startingWithFolded`) is `wdc_fold(col) LIKE wdc_fold($1)`, both sides
+  without accents and in lower case, by the `wdc_fold` of `wordsDdl()`.
 - `diffChildren` updates the changed positions, inserts the new ones, deletes those past the new length; a column the
   new row does not write keeps its value.
 
@@ -565,6 +569,10 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: `not()` and `either()` before a request (`wdc-persistence-domain`): `(condition) IS NOT TRUE` for an excluded
+one, so a row where the column is null passes; the alternatives joined with `OR`. And the `FLIKE` operator,
+`wdc_fold(col) LIKE wdc_fold($1)`, which needs `wordsDdl()`.
 
 Changed: a to-one relation of the rows of a list or a page is a join of the related table (`LEFT JOIN child ON
 <clause>`) that brings its columns, and the relation's JSON is built in the projection of the row, once per row

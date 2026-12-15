@@ -8,7 +8,7 @@
 
 import { InvalidRequestException } from '../exception/BusinessException.js'
 import type { Criteria } from './Criteria.js'
-import type { Criterion } from './Criterion.js'
+import type { Criterion, Join, Predicate } from './Criterion.js'
 import { Operator } from './Operator.js'
 
 /** A JSON value as produced by `JSON.parse` (or about to go through `JSON.stringify`). */
@@ -23,10 +23,15 @@ export interface PredicateJson {
     v?: JsonValue[]
 }
 
-/** A criteria field on the wire: `{ "or": true, "p": [ … ] }`. */
+/**
+ * A criteria field on the wire: `{ "or": true, "p": [ … ], "either": [ … ], "not": [ … ] }`. The requests that say how
+ * they join ({@link Criterion.either}, {@link Criterion.not}) go under their own key; `p` holds the others.
+ */
 export interface CriterionJson {
     or?: true
     p: PredicateJson[]
+    either?: PredicateJson[]
+    not?: PredicateJson[]
 }
 
 /** How to write a value of the field's type (never called with `null`). */
@@ -112,6 +117,17 @@ const ISO_OFFSET_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)
  * ```json
  * "price": { "or": true, "p": [ { "o": "GE", "v": [10.0] }, { "o": "IS_NULL" } ] }
  * ```
+ *
+ * The requests marked with {@link Criterion.either} or {@link Criterion.not} go under keys of their own, `"either"`
+ * and `"not"`, with the same shape as `"p"`:
+ *
+ * ```json
+ * "name": { "p": [ { "o": "ILIKE", "v": ["%ana%"] } ], "not": [ { "o": "ILIKE", "v": ["z%"] } ] }
+ * ```
+ *
+ * Keys of their own, and not a mark on each request, because of what an older reader does with them: it skips a key it
+ * does not know, and the filter gets looser — the field is still listed, and the mismatch shows. A mark it skipped
+ * would turn an excluded request into a required one, the opposite filter, in silence.
  *
  * **A bare value would not be enough.** A field carries several requests, each with its operator and its arity —
  * `BETWEEN` takes two values, `IN` takes many, `IS NULL` none — and the disjunction belongs to the field, not to the
@@ -213,12 +229,19 @@ export const CriterionCodec = {
         }
         // Key order as Java writes it: "or" before "p".
         const out: CriterionJson = criterion.disjunctive() ? { or: true, p: [] } : { p: [] }
-        for (const predicate of criterion.predicates()) {
+        const write = (predicate: Predicate<T>): PredicateJson => {
             const p: PredicateJson = { o: predicate.operator }
             if (predicate.values.length > 0) {
                 p.v = predicate.values.map((value) => (value == null ? null : valueWriter(value)))
             }
-            out.p.push(p)
+            return p
+        }
+        for (const predicate of criterion.predicates()) {
+            if (predicate.join === undefined) {
+                out.p.push(write(predicate))
+            } else {
+                ;(out[predicate.join] ??= []).push(write(predicate))
+            }
         }
         return out
     },
@@ -299,6 +322,10 @@ export const CriterionCodec = {
                 case 'p':
                     readPredicates(value, criterion, valueReader)
                     break
+                case 'either':
+                case 'not':
+                    readPredicates(value, criterion, valueReader, key)
+                    break
                 default:
                 // Unknown key: skipped, as the Java reader does.
             }
@@ -333,9 +360,14 @@ function readOr(value: JsonValue, criterion: Criterion<unknown, unknown>): boole
     }
 }
 
-function readPredicates<T>(json: JsonValue, criterion: Criterion<unknown, T>, valueReader: ValueReader<T>): void {
+function readPredicates<T>(
+    json: JsonValue,
+    criterion: Criterion<unknown, T>,
+    valueReader: ValueReader<T>,
+    join?: Join
+): void {
     if (!Array.isArray(json)) {
-        throw new InvalidRequestException(`criterion '${criterion.name()}': 'p' must be an array`)
+        throw new InvalidRequestException(`criterion '${criterion.name()}': '${join ?? 'p'}' must be an array`)
     }
     for (const item of json) {
         if (!isObject(item)) {
@@ -365,7 +397,7 @@ function readPredicates<T>(json: JsonValue, criterion: Criterion<unknown, T>, va
         // one would produce a different filter with nothing signaling it; leaving the request out produces a looser
         // one, which is equally wrong — but the field is still listed, and the mismatch shows.
         if (operator !== null) {
-            criterion.restore(operator, values)
+            criterion.restore(operator, values, join)
         }
     }
 }

@@ -145,6 +145,22 @@ async function allNames(products: AbstractRepository<Product, ProductCriteria, n
 // ("farm sao" matches "Farmácia São João"). Sent as {"o":"WORDS","v":["farm sao"]}.
 new ProductCriteria().name().matchingWords('farm sao')
 
+// A filter panel where each condition on a field is "and", "or" or "not": every unmarked request, at least one
+// either(), and none of the not() ones. A not() lets the rows without the field through — "does not contain fever"
+// keeps the rows with no text — where ne() leaves them out, as SQL does.
+// name ILIKE '%ana%' AND (name = 'Ana Maria' OR name = 'Mariana') AND NOT (name ILIKE 'Z%')
+const panelFilter = new ProductCriteria()
+panelFilter.name().containing('ana')
+panelFilter.name().either().eq('Ana Maria')
+panelFilter.name().either().eq('Mariana')
+panelFilter.name().not().startingWith('Z')
+// On the wire, the marked requests under keys of their own:
+// {"p":[{"o":"ILIKE","v":["%ana%"]}],"either":[…],"not":[{"o":"ILIKE","v":["Z%"]}]}
+
+// A pattern without accents or case on either side: "sao" and "São" both find "SÃO PAULO" (the FLIKE operator)
+new ProductCriteria().name().containingFolded('sao')
+new ProductCriteria().name().startingWithFolded('São')
+
 // A filter panel: the values of a field among the rows the OTHER filters keep, with their counts, the blank first
 // ({ value: null }). With a text, an autocomplete: the exact one, then those that start with it, then the rest.
 async function panel(products: DistinctValuesRepository<ProductCriteria>) {
@@ -173,6 +189,16 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 ## Changelog
 
 ### Unreleased
+
+Added: `Criterion.not()` and `Criterion.either()`, which mark the next request of a field: excluded (a row that
+matches it is left out, and a row without the field passes, where `ne` leaves it out), or one of the field's
+alternatives. A field holds when every unmarked request holds, at least one alternative holds (if there is one), and no
+excluded request matches; `Criterion.sets()` gives the three sets, `Predicate.join` the mark, and `restore` takes it.
+On the wire the marked requests go under `"either"` and `"not"`, beside `"p"`: an older reader skips those keys, and
+its filter is looser, never inverted.
+
+Added: the `FLIKE` operator, a `LIKE` with accents and case aside on both sides, and `TextCriterion.flike`,
+`containingFolded` and `startingWithFolded`.
 
 Added: `DistinctValuesOptions.label`, another text field that labels each value — a code and its name. The values
 come in the order of their labels, a `text` is looked for in the label, and each `DistinctValue` carries its `label`

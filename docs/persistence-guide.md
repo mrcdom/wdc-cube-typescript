@@ -108,6 +108,19 @@ c.title().or().startingWith('Dom').title().startingWith('Memórias') // title IL
 ```
 
 The predicates of one field are ANDed, and ORed after `or()`. Different fields are ANDed with each other.
+
+A filter panel often lets each condition on a field be "and", "or" or "not". `either()` and `not()` mark the next
+request: the field holds when every unmarked request holds, at least one `either()` holds, and no `not()` matches.
+
+```ts
+c.title().containing('dom') // required
+c.title().either().startingWith('Dom') // at least one of the either() requests
+c.title().either().startingWith('Memórias')
+c.title().not().containing('casmurro') // excluded: a book without a title passes
+```
+
+A `not()` lets the rows without the field through, where `ne` leaves them out, as SQL does. For a search that ignores
+accents and case on both sides, `containingFolded('sao')` and `startingWithFolded('São')` both find "SÃO PAULO".
 `AuthorCriteria` follows the same pattern, with `authorId()` and `name()`.
 
 ### On the wire

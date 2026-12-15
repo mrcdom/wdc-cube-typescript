@@ -339,6 +339,83 @@ describe('EsCriterionTranslator', () => {
         expect(T.and([null, undefined])).toBeNull()
         expect(T.or([{ term: { a: 1 } }, null])).toBeNull()
     })
+
+    it('mixed: the required ones filter, one alternative at least, the excluded ones as must_not', () => {
+        expect(
+            T.translate(
+                title,
+                text((c) => {
+                    c.containing('x')
+                    c.either().eq('a')
+                    c.either().eq('b')
+                    c.not().startingWith('z')
+                })
+            )
+        ).toEqual({
+            bool: {
+                filter: [{ wildcard: { 'title.keyword': { value: '*x*', case_insensitive: true } } }],
+                should: [{ term: { 'title.keyword': 'a' } }, { term: { 'title.keyword': 'b' } }],
+                minimum_should_match: 1,
+                must_not: [{ wildcard: { 'title.keyword': { value: 'z*', case_insensitive: true } } }]
+            }
+        })
+        expect(
+            T.translate(
+                title,
+                text((c) => c.not().containing('fever'))
+            )
+        ).toEqual({
+            bool: { must_not: [{ wildcard: { 'title.keyword': { value: '*fever*', case_insensitive: true } } }] }
+        })
+    })
+
+    it('a folded pattern: on the folded subfield, the pattern folded — a prefix, or a wildcard', () => {
+        expect(
+            T.translate(
+                title,
+                text((c) => c.startingWithFolded('São'))
+            )
+        ).toEqual({ prefix: { 'title.sort': { value: 'sao' } } })
+        expect(
+            T.translate(
+                title,
+                text((c) => c.containingFolded('SÃO*'))
+            )
+        ).toEqual({ wildcard: { 'title.sort': { value: '*sao\\**' } } })
+    })
+
+    it('a folded pattern without a folded subfield: a regexp of the forms of each letter', () => {
+        const query = T.translate(
+            tags,
+            text((c) => c.startingWithFolded('São Paulo'))
+        ) as { regexp: { tags: { value: string } } }
+        const value = query.regexp.tags.value
+        expect(value).toMatch(/^\[Ss[^\]]*\]\[Aa[^\]]*\]/)
+        expect(value.endsWith('.*')).toBe(true)
+        // the same pattern in JavaScript: a Lucene escape of a character that is not syntax is the character itself
+        const js = new RegExp(
+            '^' + value.replace(/\\(.)/gu, (_, c: string) => (/[\^$\\.*+?()[\]{}|/]/.test(c) ? '\\' + c : c)) + '$',
+            'u'
+        )
+        for (const yes of ['SÃO PAULO', 'são paulo e região', 'Sao Paulo', 'SÃO PÄULO'])
+            expect(js.test(yes), yes).toBe(true)
+        for (const no of ['SÃO PAULA', 'Santo André', 'XSÃO PAULO']) expect(js.test(no), no).toBe(false)
+    })
+
+    it('a folded pattern past the length of a regexp: the forms of the text, case-insensitive, one of them', () => {
+        const long = 'são '.repeat(30)
+        const query = T.translate(
+            tags,
+            text((c) => c.containingFolded(long))
+        ) as { bool: { should: { wildcard: { tags: { value: string; case_insensitive: boolean } } }[] } }
+        expect(query.bool.should.map((w) => w.wildcard.tags.value)).toEqual([
+            `*${long}*`,
+            `*${long.toUpperCase()}*`,
+            `*${long.replaceAll('ã', 'a')}*`,
+            `*${long.replaceAll('ã', 'a').toUpperCase()}*`
+        ])
+        expect(query.bool.should.every((w) => w.wildcard.tags.case_insensitive)).toBe(true)
+    })
 })
 
 describe('toIndexMapping', () => {

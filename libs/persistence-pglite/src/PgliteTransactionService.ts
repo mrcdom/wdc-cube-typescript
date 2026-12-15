@@ -14,6 +14,8 @@ import {
 } from 'wdc-persistence-domain'
 import type { AfterCommitTask, TransactionContext, TransactionService, TransactionWork } from 'wdc-persistence-domain'
 
+import { isPgliteProtocol, PreparedPgliteSession, type PreparedPgliteOptions } from './PreparedPgliteSession.js'
+
 /**
  * The part of a PGlite database this service uses. `PGlite` and `PGliteWorker` (`@electric-sql/pglite`) both fit it,
  * so this package needs neither their code nor their types.
@@ -40,6 +42,17 @@ export interface PgliteQueryResult<R = Record<string, unknown>> {
  */
 export interface PgliteExecutor {
     query<R = Record<string, unknown>>(sql: string, params?: readonly unknown[]): Promise<PgliteQueryResult<R>>
+}
+
+/** Options of a {@link PgliteTransactionService}. */
+export interface PgliteTransactionOptions {
+    /**
+     * Named prepared statements, when the session is the PGlite database itself (on by default): each query or write
+     * is prepared once and its plan reused (see {@link PreparedPgliteSession}). `{ max }` bounds how many stay
+     * prepared; `false` runs every statement through PGlite's `query`. A session that wraps the database gets them by
+     * being a `PreparedPgliteSession`.
+     */
+    readonly preparedStatements?: boolean | PreparedPgliteOptions
 }
 
 /** Message of the `TransactionSystemException` thrown to the opener of a transaction a failed call doomed. */
@@ -108,8 +121,12 @@ export class PgliteTransactionService implements TransactionService {
     /** Runs the repositories' statements: in the current transaction, or on their own (autocommit). */
     readonly executor: PgliteExecutor
 
-    constructor(session: PgliteSession) {
-        this.#session = session
+    constructor(session: PgliteSession, options: PgliteTransactionOptions = {}) {
+        const prepared = options.preparedStatements ?? true
+        this.#session =
+            prepared !== false && isPgliteProtocol(session)
+                ? new PreparedPgliteSession(session, prepared === true ? {} : prepared)
+                : session
         const current = () => this.#current()
         this.#handle = Object.freeze({
             setRollbackOnly(): void {

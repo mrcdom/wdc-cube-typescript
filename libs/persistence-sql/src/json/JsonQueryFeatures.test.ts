@@ -143,6 +143,30 @@ describe('to-one relations', () => {
         expect(log[0]).toMatch(/coalesce\("j\d+"\."u_json"/)
     })
 
+    it('are read through correlated subqueries inside a collection', async () => {
+        // a join in the collection's subquery, run once per parent row, would be planned once per parent row too
+        const [ann] = await CUSTOMERS.fetch(
+            { id: PV.i64, unit: { name: PV.str }, phones: [{ label: PV.str, customer: { name: PV.str } }] },
+            (t, q) => q.where(t.ID.eq(1)),
+            { executor }
+        )
+        expect(log.at(-1)?.match(/LATERAL/g)).toHaveLength(1) // the root's unit only
+        expect(ann.phones?.map((p) => p.customer?.name)).toEqual(['Ann', 'Ann'])
+    })
+
+    it('are read through correlated subqueries in a read of one row', async () => {
+        // fetchById is fetch(criteria, 0, 1): for one row, planning the joins costs more than it saves
+        const [one] = await CUSTOMERS.fetch(prj(), (t, q) => q.where(t.ID.eq(3)), { executor, limit: 1 })
+        expect(log.at(-1)).not.toContain('LATERAL')
+        expect(log.at(-1)).toMatch(/LIMIT/)
+        const [listed] = await CUSTOMERS.fetch(prj(), (t, q) => q.where(t.ID.eq(3)), { executor })
+        expect(log.at(-1)).toContain('LEFT JOIN LATERAL')
+        expect(one).toEqual(listed)
+        expect(one.unit).toEqual(Object.assign(new Unit(), { id: 2, name: 'Harbor' }))
+        await CUSTOMERS.fetch(prj(), noWhere, { executor, limit: 2 })
+        expect(log.at(-1)).toContain('LEFT JOIN LATERAL') // a page keeps the joins
+    })
+
     it('read a null key as no relation, and keep the key of a missing row', async () => {
         const all = await customers(prj())
         expect(all.map((c) => c.unit)).toEqual([

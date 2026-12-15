@@ -261,9 +261,14 @@ expression a statement needs, and the joined table depends on the request (the a
   built from this row's columns. A null key column (any of them) reads the relation as absent (JSON `null`: the
   field is not set).
 - **Beyond the key.** The related row is read through `LEFT JOIN LATERAL (SELECT <json> FROM child WHERE <clause>) ON
-TRUE`, which PostgreSQL pulls up into an ordinary left join (a hash join for a page of rows, instead of one subquery
-  per row). A dialect without lateral joins (`supportsLateralJoin()`), or a projection asked outside a query, falls
-  back to the correlated scalar subquery. The clause must match at most one row. With a key declared, a null key reads
+  TRUE`, which PostgreSQL pulls up into an ordinary left join (a hash join for a page of rows, instead of one subquery
+  per row). That is for the rows of a list or a page, and for the relations of a relation read that way. Two reads
+  use correlated scalar subqueries instead. A read of one row (`limit: 1`, as a `fetchById` asks): for one row,
+  planning the joins costs more than the subqueries it saves (0.44 → 0.32 ms on PGlite). And the elements of a
+  collection: the collection's subquery runs once per parent row, and a join in it would be planned as a hash join
+  once per parent row too (5000 elements with a relation each: 74 → 13 ms on PostgreSQL 19, 159 → 25 ms on PGlite).
+  A dialect without lateral joins (`supportsLateralJoin()`), or a projection asked outside a query, falls back to the
+  correlated scalar subquery everywhere. The clause must match at most one row. With a key declared, a null key reads
   as absent, and a missing related row (no foreign key constraint, or left out by the child's conditions) still reads
   the key from this row's columns.
 - **Filtered.** A projection marked with `ProjectionValues.filtered(bean, criteria)` hands the related entity's criteria
@@ -549,6 +554,12 @@ server, whatever its locale. With the default collation of a server, ordering an
 ### Unreleased
 
 Added: `distinctValues` with a `label` (`GROUP BY label, value`, a text looked for in the label).
+
+Changed: inside a collection, a to-one relation of its elements is a correlated scalar subquery, not a lateral join (a
+join planned once per parent row): a list of 5000 elements with a relation each, 74 → 13 ms on PostgreSQL 19 and
+159 → 25 ms on PGlite. A read of one row (`limit: 1`, as a `fetchById` asks) reads its relations the same way: for one
+row the lateral join loses (0.44 → 0.32 ms on PGlite). A list or a page keeps the lateral join, which reads 5000 rows
+with relations in less than half the time and ties on a page of 50.
 
 Changed: a decimal comes in the row's JSON as its exact text, a JSON string (`(t.price)::text`), and every row is read
 by the native `JSON.parse`: 20% less time to read a large projection with decimals on PostgreSQL 19, 13% on PGlite.

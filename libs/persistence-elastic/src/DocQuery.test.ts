@@ -896,6 +896,28 @@ describe('aggregate: the requests', () => {
         expect(none.sent[1]!.track_total_hits).toBe(true)
     })
 
+    it('measures filtered by the same condition share one filter; a filtered count is its documents', async () => {
+        const hot = { range: { views: { gte: 10 } } }
+        const { sent, docs } = answering({ f1: { doc_count: 3, s1: { count: 2, sum: 40 }, s2: { value: 13 } } })
+        const [row] = await docs.aggregate({
+            measures: {
+                n: Measure.count(),
+                views: Measure.filtered(Measure.sum('views'), hot),
+                mean: Measure.filtered(Measure.avg('views'), { range: { views: { gte: 10 } } }),
+                hits: Measure.filtered(Measure.count(), hot),
+                cold: Measure.filtered(Measure.count(), { range: { views: { lt: 10 } } })
+            }
+        })
+        expect(sent[0]!.aggs).toEqual({
+            f1: {
+                filter: hot,
+                aggs: { s1: { stats: { field: 'stats.views' } }, s2: { avg: { field: 'stats.views' } } }
+            },
+            f4: { filter: { range: { views: { lt: 10 } } }, aggs: {} }
+        })
+        expect(row).toEqual({ n: 9, views: 40, mean: 13, hits: 3, cold: 0 })
+    })
+
     it('refuses nothing to select, a name twice, an unknown field, and a limit that is not positive', async () => {
         const docs = newsDocs(composite([]).executor)
         await expect(docs.aggregate({})).rejects.toBeInstanceOf(InvalidRequestException)

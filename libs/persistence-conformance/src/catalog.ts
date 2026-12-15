@@ -773,6 +773,65 @@ export function catalogConformance(factory: CatalogFactory): ConformanceCheck[] 
         )
     })
 
+    check(
+        'operator: not leaves out what the request matches, and lets the blank through; ne does not',
+        async (s, d) => {
+            assert.equal(await names(s, (c) => c.description().not().matchingWords('cake')), [
+                'Cocoa',
+                'Coffee',
+                'Juice',
+                'Tea'
+            ])
+            assert.equal(await names(s, (c) => c.description().not().eq('Chocolate cake')), [
+                'Cocoa',
+                'Coffee',
+                'Juice',
+                'Tea'
+            ])
+            assert.equal(await names(s, (c) => c.description().ne('Chocolate cake')), ['Coffee', 'Juice', 'Tea'])
+            assert.equal(await names(s, (c) => c.description().not().isNull()), ['Cake', 'Coffee', 'Juice', 'Tea'])
+            assert.equal(await names(s, (c) => c.price().not().between(4, 8)), ['Cake', 'Coffee', 'Juice'])
+            assert.equal(await names(s, (c) => c.productId().not().in([d.products.coffee, d.products.tea])), [
+                'Cake',
+                'Cocoa',
+                'Juice'
+            ])
+        }
+    )
+
+    check('operator: either and not on one field — every required one, an alternative, none excluded', async (s) => {
+        assert.equal(
+            await names(s, (c) => {
+                c.name().in(['Coffee', 'Tea', 'Cake', 'Cocoa'])
+                c.name().either().eq('Coffee')
+                c.name().either().eq('Cake')
+                c.name().either().eq('Juice')
+                c.name().not().eq('Cake')
+            }),
+            ['Coffee']
+        )
+        assert.equal(
+            await names(s, (c) => {
+                c.name().or().eq('Tea')
+                c.name().eq('Juice')
+                c.name().not().eq('Tea')
+            }),
+            ['Juice'],
+            'the unmarked requests of a disjunctive field are alternatives'
+        )
+    })
+
+    check('operator: a folded pattern compares accents and case aside, on both sides', async (s) => {
+        await s.add([{ name: 'SÃO PAULO', price: 1, description: 'Pão de queijo' }])
+        assert.equal(await names(s, (c) => c.name().containingFolded('sao')), ['SÃO PAULO'])
+        assert.equal(await names(s, (c) => c.name().containingFolded('PAULO')), ['SÃO PAULO'])
+        assert.equal(await names(s, (c) => c.name().startingWithFolded('São')), ['SÃO PAULO'])
+        assert.equal(await names(s, (c) => c.name().startingWithFolded('paulo')), [])
+        assert.equal(await names(s, (c) => c.description().containingFolded('PAO')), ['SÃO PAULO'])
+        assert.equal(await names(s, (c) => c.description().containingFolded('100%')), ['Coffee'])
+        assert.equal(await names(s, (c) => c.description().not().containingFolded('o')), ['Cocoa', 'Tea'])
+    })
+
     check('operator: anyOf groups (OR across fields), and a group without filter matches all', async (s) => {
         const groups = (c: ProductCriteria) =>
             c.withAnyOf(

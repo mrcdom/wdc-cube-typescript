@@ -190,3 +190,33 @@ describe('CriterionCodec — ordering and anyOf', () => {
         expect(CriterionCodec.anyOfDoesNotTravel().message).toContain('do not travel')
     })
 })
+
+describe('CriterionCodec — either and not', () => {
+    it('writes the marked requests under keys of their own', () => {
+        const name = new TextCriterion<unknown>(null, 'name')
+        name.containing('a')
+        name.either().eq('x')
+        name.not().startingWith('z')
+        expect(JSON.stringify(CriterionCodec.encode(name, CriterionCodec.STRING_OUT))).toBe(
+            '{"p":[{"o":"ILIKE","v":["%a%"]}],"either":[{"o":"EQ","v":["x"]}],"not":[{"o":"ILIKE","v":["z%"]}]}'
+        )
+    })
+
+    it('round-trips the sets', () => {
+        const source = new TextCriterion<unknown>(null, 'name')
+        source.containingFolded('são')
+        source.either().eq('a')
+        source.either().eq('b')
+        source.not().isNull()
+        const target = new TextCriterion<unknown>(null, 'name')
+        roundTrip(source, target, CriterionCodec.STRING_OUT, CriterionCodec.STRING_IN)
+        expect(target.sets()).toEqual(source.sets())
+    })
+
+    it('refuses a set that is not an array', () => {
+        const target = new TextCriterion<unknown>(null, 'name')
+        expect(() => CriterionCodec.read({ not: {} }, target, CriterionCodec.STRING_IN)).toThrow(
+            InvalidRequestException
+        )
+    })
+})

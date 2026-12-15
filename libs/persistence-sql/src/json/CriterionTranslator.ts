@@ -17,10 +17,13 @@ import {
 
 import {
     and as andAll,
+    condition as sqlCondition,
     falseCondition,
+    fieldOf,
     isNoCondition,
     noCondition,
     or,
+    val,
     type Condition,
     type Field
 } from '../sql/Field.js'
@@ -66,6 +69,19 @@ function compared<B>(op: Operator, value: B | null | undefined): B {
         throw new InvalidRequestException(`criterion: ${op} needs a value`)
     }
     return value
+}
+
+/** The text without accents and in lower case, by `wdc_fold` (the words DDL): what `FLIKE` compares on both sides. */
+function folded(field: Field<unknown>): Field<string> {
+    return fieldOf<string>({ render: (ctx) => `wdc_fold(${field.render(ctx)})` })
+}
+
+/**
+ * The rows that do not match the condition, the rows without the field among them: `(c) IS NOT TRUE` holds when `c`
+ * is false and when it is unknown (`NULL`), where `NOT (c)` would leave the second out.
+ */
+function excluded(c: Condition): Condition {
+    return sqlCondition`(${c}) IS NOT TRUE`
 }
 
 /** In a list that may hold nothing (`null`): the values given, or no value. An empty list matches no row. */
@@ -123,6 +139,9 @@ function condition<A, B>(
             return column.like(pattern(op, first), TextCriterion.ESCAPE)
         case 'ILIKE':
             return column.likeIgnoreCase(pattern(op, first), TextCriterion.ESCAPE)
+        // both sides folded by the function that folds for distinctValues, so the accents of either one do not count
+        case 'FLIKE':
+            return folded(column).like(folded(val(pattern(op, first))), TextCriterion.ESCAPE)
         // the words are cut and folded in the database, by the same functions that build the index (wordsDdl)
         case 'WORDS':
             return (column as unknown as Field<string>).matchesWords(words(first))
@@ -162,22 +181,24 @@ export const CriterionTranslator = {
         if (criterion == null || !criterion.isSet()) {
             return null
         }
-        const ofField: Condition[] = []
-        for (const predicate of criterion.predicates()) {
-            const c = condition(column, predicate, converter)
-            if (c !== null) {
-                ofField.push(c)
-            }
+        const sets = criterion.sets()
+        const of = (predicates: readonly Predicate<A>[]) =>
+            predicates.map((p) => condition(column, p, converter)).filter((c): c is Condition => c !== null)
+        // AND by default — that is what makes ge(start) with le(end) mean a range, and ne(1) with ne(2) exclude both.
+        // The alternatives (or(), either()) join with OR among themselves, and the excluded ones (not()) let the rows
+        // without the field through. All of it stays contained in the field.
+        const ofField = of(sets.all)
+        const any = of(sets.any)
+        if (any.length > 0) {
+            ofField.push(any.length === 1 ? any[0]! : or(...any))
+        }
+        for (const c of of(sets.none)) {
+            ofField.push(excluded(c))
         }
         if (ofField.length === 0) {
             return null
         }
-        if (ofField.length === 1) {
-            return ofField[0]
-        }
-        // AND by default — that is what makes ge(start) with le(end) mean a range, and ne(1) with ne(2) exclude both.
-        // It becomes OR only when the field was marked with or(), and the disjunction stays contained in the field.
-        return criterion.disjunctive() ? or(...ofField) : andAll(...ofField)
+        return ofField.length === 1 ? ofField[0]! : andAll(...ofField)
     },
 
     /**

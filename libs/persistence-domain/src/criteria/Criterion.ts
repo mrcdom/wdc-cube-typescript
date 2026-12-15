@@ -10,15 +10,28 @@ import { InvalidRequestException } from '../exception/BusinessException.js'
 import { Operator } from './Operator.js'
 import { Words } from './Words.js'
 
-/** A comparison request: the operator and the values that go with it. */
+/**
+ * How a request joins the others of its field, when it says so ({@link Criterion.either}, {@link Criterion.not}):
+ *
+ * - `'either'`: one of the alternatives — at least one of the field's `either` requests has to hold;
+ * - `'not'`: excluded — the row must not match it, and a row without the field passes.
+ *
+ * A request without it follows the field: required, or one of the alternatives when the field is disjunctive
+ * ({@link Criterion.or}).
+ */
+export type Join = 'either' | 'not'
+
+/** A comparison request: the operator, the values that go with it, and how it joins the others when it says so. */
 export class Predicate<T> {
     readonly operator: Operator
     readonly values: readonly (T | null)[]
+    readonly join: Join | undefined
 
     /** @internal Built by {@link Criterion}; the values array is frozen. */
-    constructor(operator: Operator, values: readonly (T | null)[]) {
+    constructor(operator: Operator, values: readonly (T | null)[], join?: Join) {
         this.operator = operator
         this.values = Object.freeze([...values])
+        this.join = join
     }
 
     /** First value, or `null` — shortcut for single-value operators. */
@@ -27,8 +40,23 @@ export class Predicate<T> {
     }
 
     toString(): string {
-        return this.values.length === 0 ? this.operator : `${this.operator} [${this.values.map(String).join(', ')}]`
+        const own =
+            this.values.length === 0 ? this.operator : `${this.operator} [${this.values.map(String).join(', ')}]`
+        return this.join === undefined ? own : `${this.join} ${own}`
     }
+}
+
+/**
+ * The requests of a field in the three sets that make its condition: `(every one of all) AND (at least one of any, if
+ * there is one) AND NOT (each one of none)`.
+ */
+export interface PredicateSets<T> {
+    /** Required, every one. */
+    readonly all: readonly Predicate<T>[]
+    /** The alternatives: at least one of them, when there is one. */
+    readonly any: readonly Predicate<T>[]
+    /** Excluded, each one: a row that matches it is left out; a row without the field passes. */
+    readonly none: readonly Predicate<T>[]
 }
 
 /**
@@ -56,6 +84,23 @@ export class Predicate<T> {
  *
  * The disjunction applies **within** the field; across different fields the combination is always `AND`.
  *
+ * **One request at a time can say how it joins**, which is what a filter panel needs when each condition on a field is
+ * marked "and", "or" or "not": {@link Criterion.either} makes the next request one of the alternatives, and
+ * {@link Criterion.not} excludes what it matches. The field then holds when every unmarked request holds, at least one
+ * alternative holds (if there is one), and no excluded request matches:
+ *
+ * ```ts
+ * criteria.name().containing('ana')
+ * criteria.name().either().eq('Ana Maria')
+ * criteria.name().either().eq('Mariana')
+ * criteria.name().not().startingWith('Z')
+ * // name ILIKE '%ana%' AND (name = 'Ana Maria' OR name = 'Mariana') AND NOT (name ILIKE 'Z%')
+ * ```
+ *
+ * **An excluded request lets the rows without the field through**: `not().containing('fever')` keeps the rows with no
+ * text at all, as "does not contain fever" reads. That sets it apart from {@link Criterion.ne}, which, as in SQL,
+ * leaves them out.
+ *
  * **A null (or undefined) value adds no request**, instead of erasing the previous ones: this preserves the habit of
  * building a filter from screen fields, where empty means "do not filter by this". To erase what was already requested
  * there is {@link Criterion.clear}; to compare with null, {@link Criterion.isNull}.
@@ -80,6 +125,9 @@ export class Criterion<C, T> {
     readonly #predicates: Predicate<T>[] = []
 
     #disjunctive = false
+
+    /** How the next request joins, set by {@link Criterion.either} or {@link Criterion.not}; spent by any request. */
+    #next: Join | undefined
 
     constructor(owner: C | null | undefined, name: string) {
         this.#owner = owner ?? undefined
@@ -115,6 +163,23 @@ export class Criterion<C, T> {
         return this.#disjunctive
     }
 
+    /**
+     * The requests in the sets that make the field's condition: the unmarked ones are required, or alternatives when
+     * the field is disjunctive; the `either` ones are alternatives; the `not` ones are excluded. Each set keeps the
+     * order in which its requests were made.
+     */
+    sets(): PredicateSets<T> {
+        const all: Predicate<T>[] = []
+        const any: Predicate<T>[] = []
+        const none: Predicate<T>[] = []
+        for (const predicate of this.#predicates) {
+            if (predicate.join === 'not') none.push(predicate)
+            else if (predicate.join === 'either' || this.#disjunctive) any.push(predicate)
+            else all.push(predicate)
+        }
+        return { all, any, none }
+    }
+
     /** `true` when there is at least one request, i.e. when this field must become a condition. */
     isSet(): boolean {
         return this.#predicates.length > 0
@@ -136,7 +201,35 @@ export class Criterion<C, T> {
         return this
     }
 
-    /** Erases the requests on this field, so it no longer filters. Does not undo {@link Criterion.or}. */
+    /**
+     * Makes the **next** request one of the field's alternatives: at least one of the `either` requests has to hold,
+     * besides every request that is required. Only the next request: the one after it joins as the field says again.
+     *
+     * ```ts
+     * criteria.state().either().eq('SP')
+     * criteria.state().either().eq('RJ')
+     * // (state = 'SP' OR state = 'RJ')
+     * ```
+     */
+    either(): this {
+        this.#next = 'either'
+        return this
+    }
+
+    /**
+     * Excludes what the **next** request matches: the row must not match it. **A row without the field passes** —
+     * `not().containing('fever')` keeps the rows with no text, and `not().in([1, 2])` the rows with no value — where
+     * {@link Criterion.ne} leaves them out. Only the next request: the one after it joins as the field says again.
+     */
+    not(): this {
+        this.#next = 'not'
+        return this
+    }
+
+    /**
+     * Erases the requests on this field, so it no longer filters. Does not undo {@link Criterion.or}; spends an
+     * {@link Criterion.either} or {@link Criterion.not} not yet used.
+     */
     clear(): C {
         this.#predicates.length = 0
         return this.owner()
@@ -165,7 +258,7 @@ export class Criterion<C, T> {
         if (typeof values === 'string') {
             throw new TypeError(`criterion '${this.#name}': in() takes a collection of values, not a string`)
         }
-        this.#predicates.push(new Predicate<T>('IN', [...values]))
+        this.#predicates.push(new Predicate<T>('IN', [...values], this.#next))
         return this.owner()
     }
 
@@ -189,9 +282,10 @@ export class Criterion<C, T> {
      * counts as set — and a `delete` guarded by "the key is set" would go out without a `WHERE`. `EQ`/`NE` with `null`
      * are valid: `IS NULL`/`IS NOT NULL`. An `undefined` value counts as `null`.
      *
+     * @param join how the request joins the others ({@link Join}); none: as the field says
      * @throws InvalidRequestException if the request does not hold together
      */
-    restore(operator: Operator, values: readonly (T | null | undefined)[] | null | undefined): void {
+    restore(operator: Operator, values: readonly (T | null | undefined)[] | null | undefined, join?: Join): void {
         if (Operator.parse(operator) === null) {
             throw new InvalidRequestException(`criterion '${this.#name}': unknown operator ${String(operator)}`)
         }
@@ -204,13 +298,19 @@ export class Criterion<C, T> {
         if (!Operator.comparesWithNull(operator) && list.includes(null)) {
             throw new InvalidRequestException(`criterion '${this.#name}': ${operator} doesn't accept a null value`)
         }
-        if ((operator === 'LIKE' || operator === 'ILIKE' || operator === 'WORDS') && !this.acceptsPattern()) {
+        if (join !== undefined && join !== 'either' && join !== 'not') {
+            throw new InvalidRequestException(`criterion '${this.#name}': unknown join ${String(join)}`)
+        }
+        if (
+            (operator === 'LIKE' || operator === 'ILIKE' || operator === 'FLIKE' || operator === 'WORDS') &&
+            !this.acceptsPattern()
+        ) {
             throw new InvalidRequestException(`criterion '${this.#name}': ${operator} only applies to text`)
         }
         if (operator === 'WORDS' && (typeof list[0] !== 'string' || Words.split(list[0]).length === 0)) {
             throw new InvalidRequestException(`criterion '${this.#name}': WORDS needs a text with a word in it`)
         }
-        this.#predicates.push(new Predicate<T>(operator, list))
+        this.#predicates.push(new Predicate<T>(operator, list, join))
     }
 
     /** Sets the disjunction when rebuilding the criterion from the transport. */
@@ -228,15 +328,19 @@ export class Criterion<C, T> {
 
     /** Adds a request; visible to the subclasses, which offer the operators according to the field type. */
     protected add(operator: Operator, ...values: T[]): C {
-        this.#predicates.push(new Predicate<T>(operator, values))
+        this.#predicates.push(new Predicate<T>(operator, values, this.#next))
         return this.owner()
     }
 
     /**
      * The owning criteria, for subclasses to return when chaining. `undefined` (typed as `C`, as Java's `null`) while
      * detached.
+     *
+     * Every request method ends here, also one that adds nothing (a `null` value), so this is where an
+     * {@link Criterion.either} or {@link Criterion.not} is spent: it never carries over to a later request.
      */
     protected owner(): C {
+        this.#next = undefined
         return this.#owner as C
     }
 
@@ -335,6 +439,15 @@ export class TextCriterion<C> extends ComparableCriterion<C, string> {
     }
 
     /**
+     * `LIKE` over the folded text: accents and case aside on both sides, so `flike('%sao%')` matches `SÃO PAULO` and
+     * `São Paulo`. The wildcards are part of the value, as in {@link TextCriterion.like}. Null or empty text adds no
+     * request.
+     */
+    flike(pattern: string | null | undefined): C {
+        return empty(pattern) ? this.owner() : this.add('FLIKE', pattern)
+    }
+
+    /**
      * `ILIKE '%value%'` — the most common substring search, with the wildcards added for convenience. The value is
      * literal: a `%` or `_` in it is searched for, not taken as a wildcard.
      */
@@ -348,6 +461,22 @@ export class TextCriterion<C> extends ComparableCriterion<C, string> {
      */
     startingWith(prefix: string | null | undefined): C {
         return empty(prefix) ? this.owner() : this.ilike(TextCriterion.escape(prefix) + '%')
+    }
+
+    /**
+     * The text anywhere in the field, accents and case aside: `containingFolded('sao')` and `containingFolded('São')`
+     * both match `SÃO PAULO`. The value is literal, as in {@link TextCriterion.containing}.
+     */
+    containingFolded(fragment: string | null | undefined): C {
+        return empty(fragment) ? this.owner() : this.flike('%' + TextCriterion.escape(fragment) + '%')
+    }
+
+    /**
+     * The field starts with the text, accents and case aside: `startingWithFolded('sao')` matches `São Paulo`. The
+     * value is literal, as in {@link TextCriterion.containing}.
+     */
+    startingWithFolded(prefix: string | null | undefined): C {
+        return empty(prefix) ? this.owner() : this.flike(TextCriterion.escape(prefix) + '%')
     }
 
     /**

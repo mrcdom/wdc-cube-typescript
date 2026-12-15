@@ -71,6 +71,115 @@ function wildcard(op: Operator, value: unknown): string {
     return out
 }
 
+/** A piece of a `LIKE` pattern: a literal text, any text (`%`) or any one character (`_`). */
+type LikePart = string | { readonly any: 'text' | 'char' }
+
+/** The `LIKE` pattern (`%`, `_`, `\` to escape) in its pieces, the literal ones joined. */
+function likeParts(op: Operator, value: unknown): LikePart[] {
+    if (typeof value !== 'string') {
+        throw new InvalidRequestException(`criterion: ${op} only applies to text`)
+    }
+    const parts: LikePart[] = []
+    let literal = ''
+    const flush = () => {
+        if (literal.length > 0) parts.push(literal)
+        literal = ''
+    }
+    for (let i = 0; i < value.length; i++) {
+        const c = value[i]!
+        if (c === TextCriterion.ESCAPE) {
+            const next = value[i + 1]
+            if (next === undefined) {
+                throw new InvalidRequestException(`criterion: ${op} pattern ends in an escape that escapes nothing`)
+            }
+            literal += next
+            i++
+        } else if (c === '%' || c === '_') {
+            flush()
+            parts.push({ any: c === '%' ? 'text' : 'char' })
+        } else {
+            literal += c
+        }
+    }
+    flush()
+    return parts
+}
+
+/** The pieces as a `wildcard` pattern, each literal through `text` (folded, or a form of the typed text). */
+function wildcardOf(parts: readonly LikePart[], text: (literal: string) => string): string {
+    return parts
+        .map((p) => (typeof p === 'string' ? text(p).replace(/[*?\\]/g, '\\$&') : p.any === 'text' ? '*' : '?'))
+        .join('')
+}
+
+/** `index.max_regex_length`'s default: a longer `regexp` is refused by the index. */
+const MAX_REGEX_LENGTH = 1000
+
+/**
+ * Each letter of `Words.fold`'s output, and the letters, upper and lower case, that fold into it: `a` is
+ * `aàáâãäåāăą…AÀÁÂÃÄÅ…`. A letter that folds into two (`ß` is `ss`, `æ` is `ae`) is in no class: only a folded
+ * subfield matches it.
+ */
+const FOLDS_INTO: ReadonlyMap<string, string> = (() => {
+    const classes = new Map<string, string>()
+    const ranges: [number, number][] = [
+        [0x41, 0x5a],
+        [0x61, 0x7a],
+        [0xc0, 0x24f],
+        [0x1e00, 0x1eff]
+    ]
+    for (const [from, to] of ranges) {
+        for (let code = from; code <= to; code++) {
+            const ch = String.fromCodePoint(code)
+            const folded = Words.fold(ch)
+            if (folded.length === 1 && /[a-z]/.test(folded)) classes.set(folded, (classes.get(folded) ?? '') + ch)
+        }
+    }
+    return classes
+})()
+
+/** A character of a Lucene `regexp`, literal: a letter with every form that folds into it, the rest escaped. */
+function regexpChar(ch: string): string {
+    const forms = FOLDS_INTO.get(ch)
+    if (forms !== undefined) return `[${forms}]`
+    return /[\p{L}\p{N}]/u.test(ch) ? ch : `\\${ch}`
+}
+
+/**
+ * A folded `LIKE` (`FLIKE`): the text compared without accents and case on both sides.
+ *
+ * - With a folded subfield (`fold`, or a folded `sort`): the pattern folded, against it — a `prefix` when it only
+ *   anchors at the start, a `wildcard` otherwise.
+ * - Without one: a `regexp` over the keyword with, for each letter, every form that folds into it — `sao` is
+ *   `[sśŝşšS…][aàáâãä…][oòóôõö…]`; past `index.max_regex_length`, the forms of the typed text (as typed, upper case,
+ *   lower case, folded, folded in upper case), each a case-insensitive `wildcard`, one of them.
+ */
+function foldedLike(field: DocField, op: Operator, value: unknown): EsQuery {
+    const parts = likeParts(op, value)
+    if (field.fold !== undefined) {
+        const [first, second] = parts
+        if (parts.length === 2 && typeof first === 'string' && typeof second !== 'string' && second?.any === 'text') {
+            return { prefix: { [field.fold]: { value: Words.fold(first) } } }
+        }
+        return { wildcard: { [field.fold]: { value: wildcardOf(parts, Words.fold) } } }
+    }
+    const regexp = parts
+        .map((p) => (typeof p === 'string' ? Words.fold(p).replace(/./gsu, regexpChar) : p.any === 'text' ? '.*' : '.'))
+        .join('')
+    if (regexp.length <= MAX_REGEX_LENGTH) {
+        return { regexp: { [field.exact]: { value: regexp } } }
+    }
+    const forms: ((t: string) => string)[] = [
+        (t) => t,
+        (t) => t.toUpperCase(),
+        (t) => t.toLowerCase(),
+        (t) => Words.fold(t),
+        (t) => Words.fold(t).toUpperCase()
+    ]
+    const patterns = [...new Set(forms.map((form) => wildcardOf(parts, form)))]
+    return should(...patterns.map((p) => ({ wildcard: { [field.exact]: { value: p, case_insensitive: true } } })))
+}
+
 function compared(op: Operator, value: unknown): unknown {
     if (value == null) {
         throw new InvalidRequestException(`criterion: ${op} needs a value`)
@@ -147,6 +256,8 @@ function clause<A>(field: DocField, predicate: Predicate<A>, converter: EsConver
             return { wildcard: { [field.exact]: { value: wildcard(op, first) } } }
         case 'ILIKE':
             return { wildcard: { [field.exact]: { value: wildcard(op, first), case_insensitive: true } } }
+        case 'FLIKE':
+            return foldedLike(field, op, first)
         // the words folded and cut by the domain's rule, against the subfield that indexes their beginnings
         case 'WORDS': {
             if (field.words === undefined) {
@@ -181,19 +292,28 @@ export const EsCriterionTranslator = {
         if (criterion == null || !criterion.isSet()) {
             return null
         }
-        const ofField: EsQuery[] = []
-        for (const predicate of criterion.predicates()) {
-            const c = clause(field, predicate, converter)
-            if (c !== null) ofField.push(c)
+        const sets = criterion.sets()
+        const of = (predicates: readonly Predicate<A>[]) =>
+            predicates.map((p) => clause(field, p, converter)).filter((c): c is EsQuery => c !== null)
+        const all = of(sets.all)
+        const any = of(sets.any)
+        const none = of(sets.none)
+        // AND by default, OR among the alternatives (or(), either()) — as in SQL
+        if (any.length === 0 && none.length === 0) {
+            return all.length === 0 ? null : all.length === 1 ? all[0]! : filter(...all)
         }
-        if (ofField.length === 0) {
-            return null
+        if (all.length === 0 && none.length === 0) {
+            return any.length === 1 ? any[0]! : should(...any)
         }
-        if (ofField.length === 1) {
-            return ofField[0]!
+        // the excluded ones as must_not: a document without the field matches none of them, and passes
+        const bool: { [occur: string]: unknown } = {}
+        if (all.length > 0) bool['filter'] = all
+        if (any.length > 0) {
+            bool['should'] = any
+            bool['minimum_should_match'] = 1
         }
-        // AND by default, OR only when the field was marked with or() — as in SQL
-        return criterion.disjunctive() ? should(...ofField) : filter(...ofField)
+        if (none.length > 0) bool['must_not'] = none
+        return { bool }
     },
 
     /**

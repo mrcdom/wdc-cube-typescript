@@ -400,11 +400,12 @@ bean, its path in the document, its kind, and the subfields that serve each oper
 creates the index (`createIndex`) and checks one that exists (`verifyIndexMapping`). A criterion with no field to
 answer it is refused, rather than run as a costly scan.
 
-**The criteria become the Query DSL, with the meaning they have in SQL.** `EsCriterionTranslator` turns each
-criterion into a filter clause: `eq` a `term`, `in` a `terms`, `isNull` a missing `exists`, `matchingWords` a
-`match` with every word required. The same criteria give the same rows on PostgreSQL, Elasticsearch and Orama, word
-search included, because the library fixes the rule for a word (a run of letters and digits, without accents or case)
-and declares analyzers that follow it.
+**The criteria become the Query DSL, with the meaning they have in SQL.** `EsCriterionTranslator` turns each criterion
+into a filter clause: `eq` a `term`, `in` a `terms`, `isNull` a missing `exists`, `matchingWords` a `match` with every
+word required, a request after `not()` a `must_not`. A folded pattern reads the folded subfield when the mapping has
+one, and otherwise a `regexp` that lists the accented forms of each letter. The same criteria give the same rows on
+PostgreSQL, Elasticsearch and Orama, word search included, because the library fixes the rule for a word (a run of
+letters and digits, without accents or case) and declares analyzers that follow it.
 
 **The projection becomes `_source`, and relations come in the same request.** Only the projected fields are read.
 A nested list is read from the document itself, or through `inner_hits` when it has its own criteria, order or slice;

@@ -129,7 +129,20 @@ Every clause is a filter: no score, so the shards can cache it. The criteria mea
 | `gt`, `ge`, `lt`, `le`, `between`               | `range`, with the field's date `format`                                                            |
 | `like`, `ilike` (`containing`, `startingWith`…) | `wildcard` on the exact field; `ilike` sets `case_insensitive`. Accents are kept, as in PostgreSQL |
 | `matchingWords(text)`                           | `match` with `operator: and` on the `words` subfield. A field without one refuses it               |
-| `or()` on a field, `anyOf`                      | `bool.should`                                                                                      |
+| `flike` (`containingFolded`…)                   | see below                                                                                          |
+| `or()` on a field, `either()`, `anyOf`          | `bool.should`                                                                                      |
+| `not()` before a request                        | `bool.must_not`: a document without the field matches no clause, and passes                       |
+
+A field whose requests mix the three sets is one `bool`: the required ones in `filter`, the alternatives in `should`
+with `minimum_should_match: 1`, the excluded ones in `must_not`.
+
+A folded pattern (`flike`) compares accents and case aside on both sides. On a field with a folded subfield (`fold`, or
+a `sort` with the `wdc_sort` normalizer) it is the pattern folded against that subfield: a `prefix` when it only
+anchors at the start, a `wildcard` otherwise. Without one, it is a `regexp` over the keyword where each letter is the
+class of every form that folds into it (`[aàáâãä…AÀÁÂÃÄ…]`), anchored as the pattern is; a letter that folds into two
+(`ß`, `æ`) is matched only through the subfield. Past `index.max_regex_length` (1000), it is the forms of the typed text
+(as typed, upper case, lower case, folded, folded in upper case), each a case-insensitive `wildcard`, one of them: an
+approximation, which a folded subfield avoids.
 
 `null` is "no condition": a criterion that is not set adds nothing, and `T.and` of nothing is every document.
 
@@ -471,6 +484,13 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: `not()` and `either()` before a request (`wdc-persistence-domain`): the field's requests are one `bool`, the
+required ones in `filter`, the alternatives in `should` (`minimum_should_match: 1`), the excluded ones in `must_not`,
+which lets a document without the field through.
+
+Added: the folded pattern (`flike`, `containingFolded`, `startingWithFolded`): a `prefix` or a `wildcard` on the folded
+subfield; without one, a `regexp` of the forms of each letter, or past `index.max_regex_length` the forms of the text.
 
 Changed: a `sum` is read as a `stats` (its sum and the values it saw, in one aggregation) instead of a `sum` and a
 `value_count`. A period of a date is read by `date_histogram`, and a field whose groups the caller bounds

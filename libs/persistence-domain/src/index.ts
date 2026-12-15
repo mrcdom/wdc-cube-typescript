@@ -25,7 +25,14 @@ export {
 // :: Criteria
 export { Operator } from './criteria/Operator.js'
 export { Words } from './criteria/Words.js'
-export { Criterion, ComparableCriterion, TextCriterion, Predicate } from './criteria/Criterion.js'
+export {
+    Criterion,
+    ComparableCriterion,
+    TextCriterion,
+    Predicate,
+    type Join,
+    type PredicateSets
+} from './criteria/Criterion.js'
 export { Criteria } from './criteria/Criteria.js'
 export {
     CriterionCodec,

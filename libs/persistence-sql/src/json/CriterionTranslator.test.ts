@@ -80,6 +80,29 @@ describe('CriterionTranslator', () => {
         )
     })
 
+    it('joins the required requests, at least one alternative, and excludes the negated ones', () => {
+        const s = new Search()
+        s.term.containing('x')
+        s.term.either().eq('a')
+        s.term.either().eq('b')
+        s.term.not().startingWith('z')
+        expect(text(CriterionTranslator.translate(name, s.term))).toBe(
+            '("EN_USER"."NAME" ILIKE "%x%" ESCAPE \'\\\' AND ("EN_USER"."NAME" = "a" OR "EN_USER"."NAME" = "b") AND ' +
+                '("EN_USER"."NAME" ILIKE "z%" ESCAPE \'\\\') IS NOT TRUE)'
+        )
+        const only = new Search()
+        only.term.not().eq('a')
+        expect(text(CriterionTranslator.translate(name, only.term))).toBe('("EN_USER"."NAME" = "a") IS NOT TRUE')
+    })
+
+    it('compares a folded pattern with both sides folded', () => {
+        const s = new Search()
+        s.term.containingFolded('São')
+        expect(text(CriterionTranslator.translate(name, s.term))).toBe(
+            'wdc_fold("EN_USER"."NAME") LIKE wdc_fold("%São%") ESCAPE \'\\\''
+        )
+    })
+
     it('converts the value before the column', () => {
         const s = new Search()
         const c = new Criterion<Search, number>(s, 'n')

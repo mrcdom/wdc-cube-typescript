@@ -425,12 +425,14 @@ orders them by its own rule, so PostgreSQL, Elasticsearch and Orama give the sam
 **Aggregates answer in typed rows.** Every group is read, with measures (filtered measures, `first` and `last`
 included): by `date_histogram` for a period of a date and by `terms` for a field whose groups the caller bounds, nested
 key by key with a `missing` beside each, as a query written by hand reads them; by a composite aggregation for any other
-key, a map tile included, and for a key past its bound. A range or case key has no source in it, so each of its groups
-is read apart, with its condition; a top-N per group (`per`) is cut over every group read, so it is exact, as SQL's
-`row_number()`. Over the fields of a nested list the aggregate runs over its elements, and the criteria over that list
-are said again inside, so only the elements they select count. A distinct count is exact: over a field the index
-partitions, a `cardinality` per partition, each below its precision; otherwise the pairs of a group and a value, read to
-the end. The limits of the engine, 10 000 hits and 65 536 buckets, are checked before the request is sent.
+key, a map tile included, and for a key past its bound. A field declared in every document (`required`) has no null
+group to read, and its sum is a `sum`; with no condition of their own, the aggregations stand at the top of the search,
+as written by hand. A range or case key has no source in it, so each of its groups is read apart, with its condition; a
+top-N per group (`per`) is cut over every group read, so it is exact, as SQL's `row_number()`. Over the fields of a
+nested list the aggregate runs over its elements, and the criteria over that list are said again inside, so only the
+elements they select count. A distinct count is exact: over a field the index partitions, a `cardinality` per partition,
+each below its precision; otherwise the pairs of a group and a value, read to the end. The limits of the engine, 10 000
+hits and 65 536 buckets, are checked before the request is sent.
 
 **Writes are per document, without transactions.** `update` writes only the fields that changed; with a versioned
 mapping it sends the sequence number of what was read, and a document changed in between is refused with

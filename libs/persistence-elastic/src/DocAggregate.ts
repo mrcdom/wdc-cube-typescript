@@ -300,7 +300,8 @@ async function exactRows(
                 rows.set(rowKey(keys), { ...keys, ...readMetrics(metrics, bucket) })
             }
         } else if (sources.length === 0) {
-            const node = await readOnce(reading, variant.conditions, aggs)
+            const counted = metrics.some((p) => p.measure.fn === 'count' && p.measure.where === undefined)
+            const node = await readOnce(reading, variant.conditions, aggs, counted)
             // over no document: one result without keys, none with
             if (groups.length > 0 && (node?.doc_count ?? 0) === 0) continue
             if (++read > maxGroups) throw tooMany(maxGroups)
@@ -388,9 +389,9 @@ async function approximateRows(
             ? plan.measure.where === undefined
                 ? '_count'
                 : `f${plan.index}>_count`
-            : plan.measure.where === undefined
-              ? `s${plan.index}${plan.measure.fn === 'sum' ? '.sum' : ''}`
-              : `f${plan.index}>s${plan.index}${plan.measure.fn === 'sum' ? '.sum' : ''}`
+            : `${plan.measure.where === undefined ? '' : `f${plan.index}>`}s${plan.index}${
+                  plan.measure.fn === 'sum' && plan.field?.required !== true ? '.sum' : ''
+              }`
     const node = await readOnce(reading, [], {
         t: {
             terms: {
@@ -631,34 +632,49 @@ function scoped(
 ): {
     aggs: { [name: string]: object }
     node: (aggregations: { readonly [name: string]: unknown } | undefined) => Bucket | undefined
+    /** No scope and no condition: the aggregations at the top of the search, where Elasticsearch optimizes them. */
+    top: boolean
 } {
+    if (reading.scope === undefined && conditions.length === 0) {
+        return { aggs: { ...inner }, node: (a) => (a ?? {}) as Bucket, top: true }
+    }
     const filter = {
         filter: all([...reading.elements, ...conditions]),
         ...(Object.keys(inner).length > 0 ? { aggs: inner } : {})
     }
     if (reading.scope === undefined) {
-        return { aggs: { e: filter }, node: (a) => a?.['e'] as Bucket | undefined }
+        return { aggs: { e: filter }, node: (a) => a?.['e'] as Bucket | undefined, top: false }
     }
     return {
         aggs: { s: { nested: { path: reading.scope }, aggs: { e: filter } } },
-        node: (a) => (a?.['s'] as Bucket | undefined)?.['e'] as Bucket | undefined
+        node: (a) => (a?.['s'] as Bucket | undefined)?.['e'] as Bucket | undefined,
+        top: false
     }
 }
 
-/** One search, no groups: the node with the reading's documents (or elements) and the measures. */
+/**
+ * One search, no groups: the node with the reading's documents (or elements) and the measures. At the top of the
+ * search, its `doc_count` is the hits' total: exact when `exact` (a count reads it), otherwise up to the server's
+ * default (10 000) — enough to tell no document from some.
+ */
 async function readOnce(
     reading: Reading,
     conditions: readonly EsQuery[],
-    inner: { readonly [name: string]: object }
+    inner: { readonly [name: string]: object },
+    exact = false
 ): Promise<Bucket | undefined> {
-    const { aggs, node } = scoped(reading, conditions, inner)
+    const { aggs, node, top } = scoped(reading, conditions, inner)
     const response = await reading.target.executor.search({
         index: reading.target.index,
         query: reading.query,
         size: 0,
-        aggs
+        // at the top, the documents of the reading are the hits: counted exactly
+        ...(top && exact ? { track_total_hits: true } : {}),
+        ...(Object.keys(aggs).length > 0 ? { aggs } : {})
     })
-    return node(response.aggregations)
+    if (!top) return node(response.aggregations)
+    const total = response.hits.total
+    return { ...node(response.aggregations), doc_count: typeof total === 'number' ? total : (total?.value ?? 0) }
 }
 
 function sourcesOf(groups: readonly Group[]): object[] {
@@ -711,8 +727,9 @@ function metricAggs(plans: readonly Plan[]): { [name: string]: object } {
             case 'count':
                 break
             case 'sum':
-                // the sum and the values it saw, in one aggregation: none is null, not zero, as in SQL
-                own[`s${p.index}`] = { stats: { field } }
+                // the sum and the values it saw, in one aggregation: none is null, not zero, as in SQL; over a field
+                // every document has, the documents of the bucket tell it
+                own[`s${p.index}`] = p.field!.required === true ? { sum: { field } } : { stats: { field } }
                 break
             case 'avg':
                 own[`s${p.index}`] = { avg: { field } }
@@ -807,9 +824,13 @@ function readMeasure(p: Plan, node: Bucket | undefined): AggregateValue {
     const metric = node?.[`s${p.index}`] as Metric | undefined
     let value = metric?.value
     if (p.measure.fn === 'sum') {
-        const stats = node?.[`s${p.index}`] as Stats | undefined
-        if ((stats?.count ?? 0) === 0) return null
-        value = stats?.sum
+        if (field.required === true) {
+            if ((node?.doc_count ?? 0) === 0) return null
+        } else {
+            const stats = node?.[`s${p.index}`] as Stats | undefined
+            if ((stats?.count ?? 0) === 0) return null
+            value = stats?.sum
+        }
     }
     if (value === null || value === undefined) return null
     if (p.measure.fn === 'min' || p.measure.fn === 'max') {
@@ -925,8 +946,11 @@ async function readNative(
                           ...(field.kind === 'date' ? { format } : {})
                       }
                   }
-        // the documents without the key: its null group, beside its groups
-        return { [`g${i}`]: { ...by, ...sub }, [`m${i}`]: { missing: { field: field.exact }, ...sub } }
+        // the documents without the key: its null group, beside its groups — none where every document has the key
+        return {
+            [`g${i}`]: { ...by, ...sub },
+            ...(field.required === true ? {} : { [`m${i}`]: { missing: { field: field.exact }, ...sub } })
+        }
     }
     let node: Bucket | undefined
     try {

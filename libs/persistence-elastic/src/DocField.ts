@@ -72,6 +72,8 @@ export interface DocField {
     readonly analyzer?: string
     /** The partitions of its values, for an exact distinct count; see {@link Partitions}. */
     readonly partitions?: Partitions
+    /** Every document has a value in it (`required`): an aggregate reads no null group of it, and sums it by `sum`. */
+    readonly required?: boolean
     /** Ascending: the missing values last, as in PostgreSQL. */
     asc(): DocSort
     /** Descending: the missing values first, as in PostgreSQL. */

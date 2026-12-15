@@ -629,13 +629,12 @@ describe('aggregate: the requests', () => {
         const executor: EsExecutor = {
             search(request) {
                 sent.push(request)
-                // every reading is a filter (here of no condition) holding the composite aggregation, or the measures
-                const e = (
-                    request.aggs as { e: { aggs?: { groups?: { composite: { size: number; after?: object } } } } }
-                ).e
-                const groups = e.aggs?.groups
+                // no condition of a reading: the composite aggregation, or the measures, at the top of the search
+                const groups = (
+                    request.aggs as { groups?: { composite: { size: number; after?: object } } } | undefined
+                )?.groups
                 if (groups === undefined) {
-                    return Promise.resolve({ hits: { hits: [] }, aggregations: { e: { doc_count: 4 } } })
+                    return Promise.resolve({ hits: { hits: [], total: { value: 4, relation: 'eq' } } })
                 }
                 const { size, after } = groups.composite
                 const from =
@@ -644,9 +643,7 @@ describe('aggregate: the requests', () => {
                 const buckets = page.map((key) => ({ key, doc_count: 1, s0: { count: 1, sum: 2 } }))
                 return Promise.resolve({
                     hits: { hits: [] },
-                    aggregations: {
-                        e: { groups: { buckets, ...(page.length > 0 ? { after_key: page.at(-1) } : {}) } }
-                    }
+                    aggregations: { groups: { buckets, ...(page.length > 0 ? { after_key: page.at(-1) } : {}) } }
                 })
             }
         }
@@ -664,19 +661,14 @@ describe('aggregate: the requests', () => {
             }
         })
         expect(sent[0]!.aggs).toEqual({
-            e: {
-                filter: { match_all: {} },
+            groups: {
+                composite: {
+                    size: 10000,
+                    sources: [{ g0: { terms: { field: 'title.keyword', missing_bucket: true } } }]
+                },
                 aggs: {
-                    groups: {
-                        composite: {
-                            size: 10000,
-                            sources: [{ g0: { terms: { field: 'title.keyword', missing_bucket: true } } }]
-                        },
-                        aggs: {
-                            s0: { stats: { field: 'stats.views' } },
-                            f1: { filter: { range: { views: { gte: 10 } } }, aggs: {} }
-                        }
-                    }
+                    s0: { stats: { field: 'stats.views' } },
+                    f1: { filter: { range: { views: { gte: 10 } } }, aggs: {} }
                 }
             }
         })
@@ -697,8 +689,7 @@ describe('aggregate: the requests', () => {
         )
         expect(rows.map((r) => r.month)).toEqual(keys.map((k) => k.g0))
         expect(sent).toHaveLength(3)
-        const source = (sent[0]!.aggs as { e: { aggs: { groups: { composite: { sources: object[] } } } } }).e.aggs
-            .groups.composite.sources[0]
+        const source = (sent[0]!.aggs as { groups: { composite: { sources: object[] } } }).groups.composite.sources[0]
         expect(source).toEqual({
             g0: {
                 date_histogram: {
@@ -711,17 +702,20 @@ describe('aggregate: the requests', () => {
         })
     })
 
-    /** Answers each search with the next of `answers` (the aggregations under the reading's filter), recording it. */
+    /** Answers each search with the next of `answers` (its aggregations; `total`, its hits'), recording it. */
     function answering(...answers: object[]) {
         const sent: EsSearchRequest[] = []
         const executor: EsExecutor = {
             search(request) {
                 sent.push(request)
-                const e = answers[sent.length - 1] ?? {}
-                return Promise.resolve({ hits: { hits: [] }, aggregations: { e: { doc_count: 9, ...e } } })
+                const { total, ...aggregations } = (answers[sent.length - 1] ?? {}) as { total?: number }
+                return Promise.resolve({
+                    hits: { hits: [], total: { value: total ?? 9, relation: 'eq' } },
+                    aggregations
+                })
             }
         }
-        return { sent, docs: newsDocs(executor) }
+        return { sent, executor, docs: newsDocs(executor) }
     }
 
     it('a period of a date: a date_histogram and a missing beside it, the measures in each, no composite', async () => {
@@ -746,21 +740,16 @@ describe('aggregate: the requests', () => {
         })
         expect(sent).toHaveLength(1)
         expect(sent[0]!.aggs).toEqual({
-            e: {
-                filter: { match_all: {} },
-                aggs: {
-                    g0: {
-                        date_histogram: {
-                            field: 'date',
-                            calendar_interval: 'month',
-                            format: 'yyyy-MM-dd HH:mm:ss',
-                            min_doc_count: 1
-                        },
-                        aggs: { s0: { stats: { field: 'stats.views' } } }
-                    },
-                    m0: { missing: { field: 'date' }, aggs: { s0: { stats: { field: 'stats.views' } } } }
-                }
-            }
+            g0: {
+                date_histogram: {
+                    field: 'date',
+                    calendar_interval: 'month',
+                    format: 'yyyy-MM-dd HH:mm:ss',
+                    min_doc_count: 1
+                },
+                aggs: { s0: { stats: { field: 'stats.views' } } }
+            },
+            m0: { missing: { field: 'date' }, aggs: { s0: { stats: { field: 'stats.views' } } } }
         })
         // ordered here, as SQL: a descending order puts the null first
         expect(rows).toEqual([
@@ -785,7 +774,7 @@ describe('aggregate: the requests', () => {
                 }
                 return Promise.resolve({
                     hits: { hits: [] },
-                    aggregations: { e: { groups: { buckets: [{ key: { g0: '2024-01-01 00:00:00' }, doc_count: 1 }] } } }
+                    aggregations: { groups: { buckets: [{ key: { g0: '2024-01-01 00:00:00' }, doc_count: 1 }] } }
                 })
             }
         }
@@ -824,18 +813,13 @@ describe('aggregate: the requests', () => {
         expect(sent).toHaveLength(1)
         const terms = (field: string, size: number) => ({ terms: { field, size, shard_size: size } })
         expect(sent[0]!.aggs).toEqual({
-            e: {
-                filter: { match_all: {} },
-                aggs: {
-                    g0: {
-                        ...terms('title.keyword', 5),
-                        aggs: { g1: terms('stats.views', 3), m1: { missing: { field: 'stats.views' } } }
-                    },
-                    m0: {
-                        missing: { field: 'title.keyword' },
-                        aggs: { g1: terms('stats.views', 3), m1: { missing: { field: 'stats.views' } } }
-                    }
-                }
+            g0: {
+                ...terms('title.keyword', 5),
+                aggs: { g1: terms('stats.views', 3), m1: { missing: { field: 'stats.views' } } }
+            },
+            m0: {
+                missing: { field: 'title.keyword' },
+                aggs: { g1: terms('stats.views', 3), m1: { missing: { field: 'stats.views' } } }
             }
         })
         expect(rows).toEqual([
@@ -856,6 +840,60 @@ describe('aggregate: the requests', () => {
         await expect(docs.aggregate({ groupBy: { title: 'title' } }, { groupsPerKey: 0 })).rejects.toBeInstanceOf(
             InvalidRequestException
         )
+    })
+
+    it('fields in every document: the body written by hand — a sum, no missing, no filter', async () => {
+        /** The news, with the date and the views in every document. */
+        const required = (executor: EsExecutor) =>
+            // prettier-ignore
+            new DocMappingBuilder<News>()
+                .setIndex('news')
+                .setBeanFactory(() => ({}))
+                .setExecutor(() => executor)
+                .setId('id')
+                .addStr ('id')
+                .addDate('date',  'date',        { format: 'yyyy-MM-dd', required: true })
+                .addI32 ('views', 'stats.views', { required: true })
+                .build()
+
+        const byMonth = answering({
+            g0: {
+                buckets: [
+                    { key: 1, key_as_string: '2024-01-01', doc_count: 3, s0: { value: 5 } },
+                    { key: 2, key_as_string: '2024-02-01', doc_count: 1, s0: { value: 0 } }
+                ]
+            }
+        })
+        const months = await required(byMonth.executor).aggregate({
+            groupBy: { month: Group.month('date') },
+            measures: { views: Measure.sum('views') }
+        })
+        const histogram = { field: 'date', calendar_interval: 'month', format: 'yyyy-MM-dd', min_doc_count: 1 }
+        expect(byMonth.sent[0]).toEqual({
+            index: 'news',
+            query: { match_all: {} },
+            size: 0,
+            aggs: { g0: { date_histogram: histogram, aggs: { s0: { sum: { field: 'stats.views' } } } } }
+        })
+        expect(months).toEqual([
+            { month: '2024-01-01', views: 5 },
+            { month: '2024-02-01', views: 0 }
+        ])
+
+        // no group: the sum alone, its null when no document is selected; a count reads the hits counted exactly
+        const none = answering({ total: 0, s0: { value: 0 } }, { total: 7, s1: { value: 12 } })
+        const docs = required(none.executor)
+        expect(await docs.aggregate({ measures: { views: Measure.sum('views') } })).toEqual([{ views: null }])
+        expect(none.sent[0]).toEqual({
+            index: 'news',
+            query: { match_all: {} },
+            size: 0,
+            aggs: { s0: { sum: { field: 'stats.views' } } }
+        })
+        expect(await docs.aggregate({ measures: { n: Measure.count(), views: Measure.sum('views') } })).toEqual([
+            { n: 7, views: 12 }
+        ])
+        expect(none.sent[1]!.track_total_hits).toBe(true)
     })
 
     it('refuses nothing to select, a name twice, an unknown field, and a limit that is not positive', async () => {

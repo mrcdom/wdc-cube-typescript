@@ -57,7 +57,9 @@ function makeSales(): Row[] {
     })
 }
 
-function salesDocs(index: string, executor: EsExecutor): DocQuery<Sale> {
+/** The sales; `required`: the day, the customer and the amount declared in every document (the amount only where
+ * the search selects those with one). */
+function salesDocs(index: string, executor: EsExecutor, required = false): DocQuery<Sale> {
     // prettier-ignore
     return new DocMappingBuilder<Sale>()
         .setIndex(index)
@@ -65,10 +67,10 @@ function salesDocs(index: string, executor: EsExecutor): DocQuery<Sale> {
         .setExecutor(() => executor)
         .setId('id')
         .addStr ('id')
-        .addDate('day', 'day', { format: 'yyyy-MM-dd' })
+        .addDate('day', 'day', { format: 'yyyy-MM-dd', required })
         .addStr ('region')
-        .addStr ('customer')
-        .addF64 ('amount')
+        .addStr ('customer', 'customer', { required })
+        .addF64 ('amount', 'amount', { required })
         .build()
 }
 
@@ -80,10 +82,12 @@ describe.skipIf(!ES_URL)('aggregate — Elasticsearch (WDC_ES_URL)', () => {
     const sent: EsSearchRequest[] = []
     let client: Client
     let SALES: DocQuery<Sale>
+    let SALES_EXECUTOR: EsExecutor
 
     beforeAll(async () => {
         client = esTestClient(ES_URL)
         const base = elasticExecutor(client)
+        SALES_EXECUTOR = base
         const executor: EsExecutor = {
             search(request) {
                 sent.push(request)
@@ -245,6 +249,31 @@ describe.skipIf(!ES_URL)('aggregate — Elasticsearch (WDC_ES_URL)', () => {
             expect(sent).toHaveLength(1)
             expect(JSON.stringify(sent[0]!.aggs)).not.toContain('composite')
         }
+        // fields declared in every document (the amount, where it is): a `sum`, no `missing`, the same answer
+        const REQUIRED = salesDocs(index, { search: (r) => (sent.push(r), SALES_EXECUTOR.search(r)) }, true)
+        const where = { exists: { field: 'amount' } }
+        const nothing = { range: { amount: { gt: 1e9 } } }
+        for (const spec of [
+            { groupBy: { month: Group.month('day') }, measures, where },
+            {
+                groupBy: { month: Group.month('day'), region: 'region' },
+                measures,
+                where,
+                orderBy: [{ by: 'n' as const }]
+            },
+            { measures, where },
+            { measures, where: nothing },
+            { groupBy: { month: Group.month('day') }, measures, where: nothing }
+        ]) {
+            sent.length = 0
+            expect(await REQUIRED.aggregate(spec as never, { groupsPerKey: 10 })).toEqual(
+                await SALES.aggregate(spec as never, { groupsPerKey: 10 })
+            )
+            expect(JSON.stringify(sent[0]!.aggs ?? {})).not.toMatch(
+                /"stats"|"missing":\{"field":"day"|"filter":\{"match_all"/
+            )
+        }
+
         // a key past its bound: read again by the composite aggregation, the same answer
         const spec = { groupBy: { region: 'region', customer: 'customer' }, measures }
         sent.length = 0

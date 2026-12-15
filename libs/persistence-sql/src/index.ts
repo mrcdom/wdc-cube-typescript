@@ -84,7 +84,9 @@ export type {
     CountOptions,
     CursorOptions,
     SqlStreamOptions,
-    LateralJoin
+    LateralJoin,
+    ColumnJoin,
+    ProjectionJoin
 } from './json/JsonQuery.js'
 export {
     JsonQueryBuilder,

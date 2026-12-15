@@ -137,10 +137,40 @@ describe('ambient context', () => {
 describe('to-one relations', () => {
     const prj = (): Customer => ({ id: PV.i64, unit: { id: PV.i64, name: PV.str } })
 
-    it('are read through a lateral join', async () => {
+    it('are joined as columns, the JSON built in the projection of the row', async () => {
         await customers(prj())
-        expect(log[0]).toContain('LEFT JOIN LATERAL')
-        expect(log[0]).toMatch(/coalesce\("j\d+"\."u_json"/)
+        const [statement] = log
+        // the join brings the related row's columns, nothing built inside it; the found marker is the related key
+        expect(statement).toMatch(
+            / FROM "CL_CUSTOMER" AS "c\d+" LEFT JOIN "CL_UNIT" AS "u\d+" ON "u\d+"\."ID" = "c\d+"\."UNIT_ID"/
+        )
+        expect(statement).not.toContain('LATERAL')
+        expect(statement).toMatch(
+            /CASE WHEN "c\d+"\."UNIT_ID" IS NULL THEN NULL ELSE coalesce\(CASE WHEN "u\d+"\."ID" IS NULL THEN NULL ELSE \(SELECT to_json\(r\) FROM \(SELECT "u\d+"\."ID" AS "id", "u\d+"\."NAME" AS "name"\) AS r\) END, \(SELECT to_json\(r\) FROM \(SELECT "c\d+"\."UNIT_ID" AS "id"\) AS r\)\) END AS "unit"/
+        )
+    })
+
+    it('join the relations of a joined relation after it, and build its collections per returned row', async () => {
+        const phones = await PHONES.fetch(
+            { number: PV.str, customer: { name: PV.str, unit: { name: PV.str }, phones: [{ number: PV.str }] } },
+            noWhere,
+            { executor, orderBy: (t) => [t.NUMBER.asc()] }
+        )
+        const [statement] = log
+        expect(statement).toMatch(
+            /FROM "CL_PHONE" AS "ph\d+" LEFT JOIN "CL_CUSTOMER" AS "(c\d+)" ON "\1"\."ID" = "ph\d+"\."CUSTOMER_ID" LEFT JOIN "CL_UNIT" AS "u\d+" ON "u\d+"\."ID" = "\1"\."UNIT_ID" ORDER BY/
+        )
+        // the customer's phones: a correlated subquery over the joined customer, in the select list
+        expect(statement).toMatch(/FROM "CL_PHONE" AS "ph\d+" WHERE "ph\d+"\."CUSTOMER_ID" = "c\d+"\."ID"\)/)
+        expect(phones.map((p) => [p.number, p.customer?.name, p.customer?.unit?.name])).toEqual([
+            ['111', 'Ann', 'Downtown'],
+            ['112', 'Ann', 'Downtown'],
+            ['211', 'Ben', 'Downtown'],
+            ['311', 'Cid', 'Harbor'],
+            ['312', 'Cid', 'Harbor'],
+            ['313', 'Cid', 'Harbor']
+        ])
+        expect(phones[0]!.customer?.phones?.map((p) => p.number)).toEqual(['111', '112'])
     })
 
     it('are read through correlated subqueries inside a collection', async () => {
@@ -150,21 +180,22 @@ describe('to-one relations', () => {
             (t, q) => q.where(t.ID.eq(1)),
             { executor }
         )
-        expect(log.at(-1)?.match(/LATERAL/g)).toHaveLength(1) // the root's unit only
+        expect(log.at(-1)?.match(/ JOIN /g)).toHaveLength(1) // the root's unit only
+        expect(log.at(-1)).toMatch(/LEFT JOIN "CL_UNIT"/)
         expect(ann.phones?.map((p) => p.customer?.name)).toEqual(['Ann', 'Ann'])
     })
 
     it('are read through correlated subqueries in a read of one row', async () => {
         // fetchById is fetch(criteria, 0, 1): for one row, planning the joins costs more than it saves
         const [one] = await CUSTOMERS.fetch(prj(), (t, q) => q.where(t.ID.eq(3)), { executor, limit: 1 })
-        expect(log.at(-1)).not.toContain('LATERAL')
+        expect(log.at(-1)).not.toContain('LEFT JOIN')
         expect(log.at(-1)).toMatch(/LIMIT/)
         const [listed] = await CUSTOMERS.fetch(prj(), (t, q) => q.where(t.ID.eq(3)), { executor })
-        expect(log.at(-1)).toContain('LEFT JOIN LATERAL')
+        expect(log.at(-1)).toContain('LEFT JOIN "CL_UNIT"')
         expect(one).toEqual(listed)
         expect(one.unit).toEqual(Object.assign(new Unit(), { id: 2, name: 'Harbor' }))
         await CUSTOMERS.fetch(prj(), noWhere, { executor, limit: 2 })
-        expect(log.at(-1)).toContain('LEFT JOIN LATERAL') // a page keeps the joins
+        expect(log.at(-1)).toContain('LEFT JOIN "CL_UNIT"') // a page keeps the joins
     })
 
     it('read a null key as no relation, and keep the key of a missing row', async () => {
@@ -184,7 +215,19 @@ describe('to-one relations', () => {
             undefined,
             Object.assign(new Unit(), { id: 99 })
         ])
-        expect(log.at(-1)).not.toContain('LATERAL') // the key alone: from the row itself
+        expect(log.at(-1)).not.toContain('JOIN') // the key alone: from the row itself
+    })
+
+    it('tell a missing related row from an absent key by the related key, in a page too', async () => {
+        const page = await customers(prj(), { orderBy: (t) => [t.ID.desc()], limit: 3 })
+        // Eve's unit 99 does not exist: the key from her row; Dee has none
+        expect(page.map((c) => [c.id, c.unit?.id, c.unit?.name])).toEqual([
+            [5, 99, undefined],
+            [4, undefined, undefined],
+            [3, 2, 'Harbor']
+        ])
+        expect(log.at(-1)).toMatch(/JOIN "CL_CUSTOMER" AS "c\d+" ON "c\d+"\."ID" = "k\d+"\."_k1" LEFT JOIN "CL_UNIT"/)
+        expect(log.at(-1)).toMatch(/CASE WHEN "u\d+"\."ID" IS NULL THEN NULL ELSE/)
     })
 
     it('answer the same through correlated subqueries (a dialect without lateral joins)', async () => {
@@ -219,7 +262,7 @@ describe('to-one relations', () => {
         const viaSubquery = await plain.fetch(projection(), noWhere, order)
         expect(log.at(-1)).not.toContain('LATERAL')
         const viaJoin = await PHONES.fetch(projection(), noWhere, order)
-        expect(log.at(-1)).toContain('LEFT JOIN LATERAL')
+        expect(log.at(-1)).toContain('LEFT JOIN "CL_CUSTOMER"')
         expect(viaJoin.map((p) => ({ ...p, customer: { ...p.customer, unit: { ...p.customer?.unit } } }))).toEqual(
             viaSubquery.map((p) => ({ ...p, customer: { ...p.customer, unit: { ...p.customer?.unit } } }))
         )
@@ -241,6 +284,11 @@ describe('to-one relations', () => {
             [1, 'Downtown'],
             [2, 'Downtown']
         ])
+        // the criteria are in the join's ON (the related row read) and in an EXISTS (the rows kept)
+        expect(log.at(-1)).toMatch(
+            /LEFT JOIN "CL_UNIT" AS "u\d+" ON \("u\d+"\."ID" = "c\d+"\."UNIT_ID" AND "u\d+"\."NAME" = \$1\)/
+        )
+        expect(log.at(-1)).toMatch(/WHERE EXISTS \(SELECT 1 FROM "CL_UNIT"/)
         expect(await CUSTOMERS.fetchCount(noWhere, { executor, projection: filtered() })).toBe(2)
         expect(await CUSTOMERS.fetchCount(noWhere, { executor })).toBe(5)
 

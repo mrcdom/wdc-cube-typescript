@@ -221,6 +221,22 @@ export class Select extends Statement {
         return and(...this.#conditions)
     }
 
+    /**
+     * Whether this select reads one table and has nothing but conditions — no join, grouping, order or slice: its
+     * `WHERE` can then stand as the `ON` of a join of that table (internal use).
+     */
+    isOnlyFiltered(): boolean {
+        return (
+            this.#from.length === 1 &&
+            this.#from[0]!.joins.length === 0 &&
+            this.#groupBy.length === 0 &&
+            this.#having.length === 0 &&
+            this.#orderBy.length === 0 &&
+            this.#limit === undefined &&
+            this.#offset === undefined
+        )
+    }
+
     /** This query as a derived table. */
     asTable(alias: string): DerivedTable {
         return new DerivedTable(this, alias)

@@ -75,8 +75,8 @@ import type {
     CursorOptions,
     FetchOptions,
     JsonQuery,
-    LateralJoin,
     OrderFunction,
+    ProjectionJoin,
     QueryOptions,
     SqlStreamOptions,
     WhereClause
@@ -98,11 +98,11 @@ export type Getter<B, V> = (bean: B) => V | null | undefined
 /** Writes a field of a bean. */
 export type Setter<B, V> = (bean: B, value: V) => void
 
-/** Where the fields of a projection go: the JSON entries, and the lateral joins of the to-one relations. */
+/** Where the fields of a projection go: the JSON entries, and the joins of the to-one relations. */
 interface ProjectionSink {
     readonly fields: JsonFieldEntry[]
     /** `null`: no `FROM` to join to (a projection asked on its own); the relations are scalar subqueries. */
-    readonly joins: LateralJoin[] | null
+    readonly joins: ProjectionJoin[] | null
 }
 
 type FieldProjection<B, T> = (sink: ProjectionSink, ctx: QueryContext, bean: B, table: T) => void
@@ -286,12 +286,68 @@ function requireOrderedAggregation(dialect: JsonDialect, sort: readonly SortFiel
 /** The column of {@link JsonQuery.fetchAndCount}'s total, beside each row's JSON. */
 const TOTAL_COLUMN = '_total'
 
-/** Puts the lateral joins of a projection in the query's `FROM`. */
-function addJoins(query: Select, joins: readonly LateralJoin[]): Select {
+/**
+ * Puts the joins of a projection in the query's `FROM`, in their order — a relation's own relations come after it —
+ * each joined table followed by the joins asked for it ({@link QueryContext.join}). The query must already have the
+ * joins of the table it reads (`attachJoins`): a relation may be correlated through them.
+ */
+function addJoins(ctx: QueryContext, query: Select, joins: readonly ProjectionJoin[]): Select {
     for (const join of joins) {
-        query.leftJoinLateral(join.query, join.alias)
+        if ('query' in join) {
+            query.leftJoinLateral(join.query, join.alias)
+        } else {
+            query.leftJoin(join.table, join.on)
+            ctx.attachJoins(query, join.table)
+        }
     }
     return query
+}
+
+/**
+ * A to-one relation of the rows a list or a page returns, joined as a table: `LEFT JOIN <related> ON <clause>`. The
+ * relation's JSON — its fields, its collections, its derived values — is built in the projection of whoever contains
+ * it, from the joined columns: once per row returned. Built inside the join (a lateral subquery), it would be a value
+ * of the nullable side, which PostgreSQL computes at the scan of the related table — for every row of that table
+ * when the join is a hash join. The relation's own relations are further joins, after it, correlated with its alias.
+ *
+ * The related table's primary key tells a missing row (`CASE WHEN pk IS NULL`). `null` when it has none, or when the
+ * clause is more than conditions on the related table (it joins tables of its own, or orders, or cuts): the relation
+ * is then a lateral subquery.
+ */
+function joinedColumns(
+    ctx: QueryContext,
+    joins: ProjectionJoin[],
+    childQuery: JsonQuery<unknown, Table>,
+    childPrjBean: unknown,
+    clause: WhereClause<Table>
+): Field<string> | null {
+    const table = childQuery.newTable(childQuery.alias() + ctx.nextUniqueInt())
+    const found = table.primaryKey()[0]
+    if (found === undefined) return null
+    // the conditions are gathered on a select of their own, which reads the related table until the join does: the
+    // joins a condition asks for the related table land there, and tell the clause is more than conditions
+    const conditions = ctx.attachJoins(select().from(table), table)
+    clause(table, conditions, ctx)
+    conditions.where(...childQuery.filtersOf(ctx, table, childPrjBean))
+    ctx.detachJoins(table)
+    if (!conditions.isOnlyFiltered()) return null
+    joins.push({ table, on: conditions.condition() })
+    const json = childQuery.projection(ctx, table, childPrjBean, joins)
+    return sql<string>`CASE WHEN ${found.isNull()} THEN NULL ELSE ${json} END`
+}
+
+/** A to-one relation as a lateral subquery that builds its JSON: `LEFT JOIN LATERAL (SELECT <json> …) ON TRUE`. */
+function joinedLateral(
+    ctx: QueryContext,
+    joins: ProjectionJoin[],
+    childQuery: JsonQuery<unknown, Table>,
+    childPrjBean: unknown,
+    clause: WhereClause<Table>
+): Field<string> {
+    const alias = ctx.alias('j')
+    const column = quoteName(alias) + '.' + quoteName(childQuery.alias() + '_json')
+    joins.push({ query: childQuery.selectWith(ctx, childPrjBean, clause, false, true), alias })
+    return fieldOf<string>({ render: () => column })
 }
 
 /** A value list's element order. */
@@ -885,15 +941,17 @@ export class JsonQueryBuilder<B, T extends Table> {
      * <b>How it is read.</b> With `key`, declares <b>which columns of this table hold the key</b> of the associated
      * entity. With the key declared, a projection that requests nothing beyond it is built from the row itself, with
      * no access to the other table — the common case of `newProjection()`, which brings the association only to carry
-     * the id. Otherwise, for the rows a list or a page returns, the related row is read through a lateral join (`LEFT
-     * JOIN LATERAL (…) ON TRUE`, planned by PostgreSQL as an ordinary left join), and so are the relations of a
-     * relation read that way. A read of one row (`limit: 1`, as `fetchById` asks) uses correlated subqueries: for one
-     * row, planning the joins costs more than it saves. Inside a collection, or inside a relation read by a correlated
-     * subquery, it is a correlated subquery: there the enclosing subquery runs once per parent row, and a join in it
-     * would be planned — as a hash join — once per parent row too. It is also a correlated subquery where the dialect
-     * has no lateral join or the projection is asked outside a query (`projection(ctx, table, prj)` without joins).
-     * The correlation must match at most one row: a scalar subquery would fail on two, a join would repeat the parent
-     * row.
+     * the id. Otherwise, for the rows a list or a page returns, the related table is joined (`LEFT JOIN related ON
+     * <the clause>`) and brings only its columns: the relation's JSON — its fields, its collections, its own relations,
+     * joined after it — is built in the projection of the row, once per row returned. Where the clause is more than
+     * conditions on the related table (it joins tables of its own), or that table has no primary key to tell a missing
+     * row by, the relation is a lateral subquery that builds its JSON (`LEFT JOIN LATERAL (…) ON TRUE`). A read of
+     * one row (`limit: 1`, as `fetchById` asks) uses correlated subqueries: for one row, planning the joins costs more
+     * than it saves. Inside a collection, or inside a relation read by a correlated subquery, it is a correlated
+     * subquery: there the enclosing subquery runs once per parent row, and a join in it would be planned — as a hash
+     * join — once per parent row too. It is also a correlated subquery where the dialect has no lateral join or the
+     * projection is asked outside a query (`projection(ctx, table, prj)` without joins). The correlation must match
+     * at most one row: a scalar subquery would fail on two, a join would repeat the parent row.
      *
      * <b>Missing rows.</b> With the key declared, a row whose key columns are null (any of them) reads the relation as
      * absent (JSON `null`: the field is not set), and a row whose related row is missing — deleted without a foreign
@@ -974,10 +1032,9 @@ export class JsonQueryBuilder<B, T extends Table> {
             const clause = clauseOf(ctx, table, criteriaOf(childPrjBean))
             let related: Field<string>
             if (sink.joins !== null && dialect.supportsLateralJoin()) {
-                const alias = ctx.alias('j')
-                const column = quoteName(alias) + '.' + quoteName(childQuery.alias() + '_json')
-                sink.joins.push({ query: childQuery.selectWith(ctx, childPrjBean, clause, false, true), alias })
-                related = fieldOf<string>({ render: () => column })
+                related =
+                    joinedColumns(ctx, sink.joins, childQuery, childPrjBean, clause) ??
+                    joinedLateral(ctx, sink.joins, childQuery, childPrjBean, clause)
             } else {
                 related = subquery<string>(childQuery.selectWith(ctx, childPrjBean, clause, false))
             }
@@ -1114,9 +1171,10 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
     }
 
     /**
-     * `SELECT <projection> FROM <from>` with the lateral joins of the projection; no condition yet. `extra` are more
-     * columns of the select list (the total of {@link fetchAndCount}). `root` makes the projection the text the
-     * application reads; otherwise it stays a JSON value of the dialect, for a parent projection.
+     * `SELECT <projection> FROM <from>`, with the joins of the projection's to-one relations when `joined` (otherwise
+     * they are correlated subqueries); no condition yet. `extra` are more columns of the select list (the total of
+     * {@link fetchAndCount}). `root` makes the projection the text the application reads; otherwise it stays a JSON
+     * value of the dialect, for a parent projection.
      */
     #projected(
         ctx: QueryContext,
@@ -1124,18 +1182,16 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         table: T,
         from: SqlNode,
         isAgg: boolean,
-        lateral: boolean,
+        joined: boolean,
         extra: readonly Selectable[] = [],
         root = false
     ): Select {
-        const joins: LateralJoin[] = []
-        const projection = this.projection(ctx, table, prjBean, lateral ? joins : undefined)
+        const joins: ProjectionJoin[] = []
+        const projection = this.projection(ctx, table, prjBean, joined ? joins : undefined)
         const json = isAgg ? ctx.dialect().jsonArrayAgg(projection) : projection
         const prjField = root ? ctx.dialect().jsonText(json) : json
-        return ctx.attachJoins(
-            addJoins(select(prjField.as(this.#me.tableName() + '_json'), ...extra).from(from), joins),
-            table
-        )
+        const query = ctx.attachJoins(select(prjField.as(this.#me.tableName() + '_json'), ...extra).from(from), table)
+        return addJoins(ctx, query, joins)
     }
 
     select(prjBean: B | null | undefined, whereClause: WhereClause<T>, options?: FetchOptions<T>): Select {
@@ -1161,9 +1217,9 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const offset = options?.offset
         const tbRoot = this.#me.newTable(name + ctx.nextUniqueInt())
         // A read of one row (`fetchById` is `fetch(criteria, 0, 1)`) reads its to-one relations through correlated
-        // subqueries: for one row, planning the joins costs more than the subqueries it saves. A list or a page keeps
-        // the lateral joins.
-        const lateral = limit !== 1
+        // subqueries: for one row, planning the joins costs more than the subqueries it saves. A list or a page joins
+        // them.
+        const joined = limit !== 1
 
         if (limit == null && offset == null) {
             const query = this.#projected(ctx, prjBean, tbRoot, tbRoot, false, true, extra, true)
@@ -1197,7 +1253,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
                 tbRoot,
                 slice.asTable(tbRoot.qualifier),
                 false,
-                lateral,
+                joined,
                 extra,
                 true
             )
@@ -1223,8 +1279,8 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         )
         const tbSlice = keys.asTable('k' + ctx.nextUniqueInt())
         const rootKey = fieldList(keyOf(tbRoot))
-        const joins: LateralJoin[] = []
-        const projection = this.projection(ctx, tbRoot, prjBean, lateral ? joins : undefined)
+        const joins: ProjectionJoin[] = []
+        const projection = this.projection(ctx, tbRoot, prjBean, joined ? joins : undefined)
         const query = select(
             ctx
                 .dialect()
@@ -1234,7 +1290,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         )
             .from(tbSlice)
             .join(tbRoot, ...rootKey.map((column, i) => column.eq(new Column(tbSlice, keyNames[i]!))))
-        ctx.attachJoins(addJoins(query, joins), tbRoot)
+        addJoins(ctx, ctx.attachJoins(query, tbRoot), joins)
         if (sort.length > 0) {
             query.orderBy(sort.map((s, i) => new SortField(new Column(tbSlice, sortNames[i]!), s.order, s.nulls)))
         }
@@ -1246,11 +1302,11 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         prjBean: B | null | undefined,
         whereClause: WhereClause<T>,
         isAgg: boolean,
-        lateral = false
+        joined = false
     ): Select {
         this.#builder.runLazyInit()
         const tbRoot = this.#me.newTable(this.#me.tableName() + ctx.nextUniqueInt())
-        const query = this.#projected(ctx, prjBean, tbRoot, tbRoot, isAgg, lateral)
+        const query = this.#projected(ctx, prjBean, tbRoot, tbRoot, isAgg, joined)
         this.#filtered(ctx, prjBean, whereClause)(tbRoot, query, ctx)
         return query
     }
@@ -1263,7 +1319,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         return query
     }
 
-    projection(ctx: QueryContext, table: T, prjBean: B | null | undefined, joins?: LateralJoin[]): Field<string> {
+    projection(ctx: QueryContext, table: T, prjBean: B | null | undefined, joins?: ProjectionJoin[]): Field<string> {
         this.#builder.runLazyInit()
         const sink: ProjectionSink = { fields: [], joins: joins ?? null }
         this.#me.fieldPrjList(sink, ctx, prjBean ?? this.newProjectionBean(), table)
@@ -1571,7 +1627,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         const tbSlice = keys.asTable('k' + ctx.nextUniqueInt())
         const tbRoot = this.#me.newTable(name + ctx.nextUniqueInt())
         const rootKey = fieldList(keyOf(tbRoot))
-        const joins: LateralJoin[] = []
+        const joins: ProjectionJoin[] = []
         const projection = this.projection(ctx, tbRoot, prjBean, joins)
         // the values of the order as text: a parameter of the next step reads them back as the column's type
         const cursorNames = sort.map((_, i) => `_c${i + 1}`)
@@ -1584,7 +1640,7 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         )
             .from(tbSlice)
             .join(tbRoot, ...rootKey.map((column, i) => column.eq(new Column(tbSlice, keyNames[i]!))))
-        ctx.attachJoins(addJoins(query, joins), tbRoot)
+        addJoins(ctx, ctx.attachJoins(query, tbRoot), joins)
         query.orderBy(sort.map((s, i) => new SortField(new Column(tbSlice, sortNames[i]!), s.order, s.nulls)))
         ctx.checkJoins()
 

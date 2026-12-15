@@ -147,6 +147,60 @@ describe('joins on demand', () => {
         expect(first.map((u) => u.customers?.map((c) => c.name) ?? [])).toEqual([['Ann'], ['Cid'], []])
     })
 
+    it('of a joined relation follow its join, in the FROM of the rows', async () => {
+        type PhoneOf = { number?: string; customer?: Customer & { unitName?: string } }
+        const WITH_UNIT_NAME = new JsonQueryBuilder<Customer & { unitName?: string }, EnCustomer>()
+            .setAlias('wu')
+            .setBeanFactory(() => new Customer())
+            .setTableFactory((alias) => EN_CUSTOMER.as(alias))
+            .addI64('id', (t) => t.ID)
+            .addStr('unitName', (t, ctx) => ctx.join(t, UNIT).NAME)
+            .build()
+        const PHONES_OF = new JsonQueryBuilder<PhoneOf, typeof EN_PHONE>()
+            .setAlias('po')
+            .setBeanFactory(() => ({}))
+            .setTableFactory((alias) => EN_PHONE.as(alias))
+            .addStr('number', (t) => t.NUMBER)
+            .addBeanField('customer', WITH_UNIT_NAME, (cq) => cq.child.ID.eq(cq.parent.CUSTOMER_ID))
+            .build()
+        const phones = await PHONES_OF.fetch({ number: PV.str, customer: { unitName: PV.str } }, noWhere, {
+            executor,
+            orderBy: (t) => [t.NUMBER.asc()]
+        })
+        expect(phones.map((p) => p.customer?.unitName)).toEqual([
+            'Downtown',
+            'Downtown',
+            'Downtown',
+            ...Array(3).fill('Harbor')
+        ])
+        expect(log[0]).toMatch(
+            /LEFT JOIN "CL_CUSTOMER" AS "(wu\d+)" ON "\1"\."ID" = "po\d+"\."CUSTOMER_ID" LEFT JOIN "CL_UNIT" AS "\1_unit" ON "\1_unit"\."ID" = "\1"\."UNIT_ID"/
+        )
+    })
+
+    it('asked by the clause of a relation make it a lateral subquery, which reads the same', async () => {
+        // the units of the customers whose unit is named: the clause joins the related table to its translated name
+        type Named = Customer & { named?: Unit }
+        const NAMED = new JsonQueryBuilder<Named, EnCustomer>()
+            .setAlias('nm')
+            .setBeanFactory(() => new Customer())
+            .setTableFactory((alias) => EN_CUSTOMER.as(alias))
+            .addI64('id', (t) => t.ID)
+            .addBeanField('named', CUSTOMERS, (cq) => {
+                cq.where(cq.child.ID.eq(cq.parent.ID), cq.ctx.join(cq.child, UNIT).NAME.isNotNull())
+            })
+            .build()
+        const rows = await NAMED.fetch({ id: PV.i64, named: { name: PV.str } }, noWhere, {
+            executor,
+            orderBy: (t) => [t.ID.asc()]
+        })
+        expect(rows.map((c) => c.named?.name ?? null)).toEqual(['Ann', 'Ben', 'Cid', null, null])
+        expect(log[0]).toMatch(
+            /LEFT JOIN LATERAL \(SELECT .* FROM "CL_CUSTOMER" AS "(c\d+)" LEFT JOIN "CL_UNIT" AS "\1_unit"/
+        )
+        expect(log[0]).not.toMatch(/LEFT JOIN "CL_CUSTOMER"/)
+    })
+
     it('go to a statement built by hand once it says which select reads the table', async () => {
         const ctx = new QueryContext()
         const t = EN_CUSTOMER.as('hc')

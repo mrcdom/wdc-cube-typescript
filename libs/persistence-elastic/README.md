@@ -56,7 +56,8 @@ import { DocMappingBuilder, EsCriterionTranslator as T, elasticExecutor } from '
 
 const executor = elasticExecutor(new Client({ node: 'http://localhost:9200' }), {
   resolveIndex: (key) => `${key}-v3`, // the alias or index of each logical key
-  requestCache: true
+  requestCache: true,
+  onSearch: (request) => console.debug(JSON.stringify(request)) // each search as it is sent
 })
 
 interface News {
@@ -317,7 +318,8 @@ const rows = await SALES.aggregate(
   first it meets) and one reading more for the null group. Several such keys read every combination, up to 256.
 - **Measures:** `count`, `countDistinct`, `sum`, `avg`, `min`, `max`, `first`, `last`, and
   `Measure.filtered(measure, condition)`, a measure over the documents of the group that match a query too (SQL's
-  `FILTER (WHERE …)`). As in SQL, a `sum` over no values is `null`, a count over none is 0; a `sum` of a `dec` field
+  `FILTER (WHERE …)`). As in SQL, a `sum` over no values is `null`, a count over none is 0 (a `sum` is read as a
+  `stats`, its sum with the values it saw, in one aggregation); a `sum` of a `dec` field
   keeps its scale as text; `scale` rounds half away from zero. `first(over, by)` is a `top_hits` of one document,
   sorted by `by`, among those that have it, reading `over` from its doc values.
 - **A top-N per group:** `per: ['region']` with a `limit` keeps the first `limit` groups of each region, in the
@@ -341,11 +343,17 @@ const rows = await SALES.aggregate(
 - **Approximate, when asked:** `{ approximate: true }` answers a top-N by a measure in one `terms` aggregation —
   faster over many groups, approximate across shards as Elasticsearch warns — for one key over a field, a `limit`, no
   `per`, and an order first by a `count`, `sum`, `avg`, `min` or `max`; the null group is read exactly, apart.
-- **How it reads:** the groups come from a `composite` aggregation read to its end, page by page (`pageSize`, up to
-  10 000 buckets and what `search.max_buckets` allows); the order and the `limit` are applied over every group. A
-  `terms` aggregation ordered by a measure is approximate across shards; this is not, and the cost is one search per
-  page. A distinct count is exact: the pairs of a group and a value are read the same way and counted, where
-  `cardinality` estimates.
+- **How it reads:** every group is read, and the order and the `limit` are applied over them all. The groups are read
+  by the aggregation that answers each key whole, as a query written by hand reads them, in one search: a period of a
+  date by `date_histogram` (it keeps every period with a document), a field by `terms` when the caller bounds its
+  groups (`groupsPerKey`, one number for every key over a field or one per key: sized to the bound on every shard, so
+  nothing is left over), nested key by key, with a `missing` beside each for the null group. Any other key — a field
+  without a bound, a map tile — is read by a `composite` aggregation, to its end, page by page (`pageSize`, up to
+  10 000 buckets and what `search.max_buckets` allows), about three times slower over hundreds of millions of
+  documents. The answer is the same either way: a key with more groups than its bound, or more buckets than a response
+  holds (days over many years), is read again by the composite aggregation. A `terms` aggregation ordered by a measure
+  is approximate across shards; none of these is. A distinct count is exact: the pairs of a group and a value are read
+  by the composite aggregation and counted, where `cardinality` estimates.
 - **Ceilings, never a cut:** more than `maxGroups` groups (65 536 by default) or `maxDistinct` pairs of a distinct
   count (1 000 000) is refused with `ResultTooLargeException`. A spec with nothing to select, a name twice, an unknown
   field, a period of a field that is not a date, or a `limit` that is not a positive integer is refused with
@@ -455,6 +463,14 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Changed: a `sum` is read as a `stats` (its sum and the values it saw, in one aggregation) instead of a `sum` and a
+`value_count`. A period of a date is read by `date_histogram`, and a field whose groups the caller bounds
+(`groupsPerKey`) by `terms`, nested key by key, with a `missing` beside each, instead of the `composite` aggregation;
+the answer is the same, and a key past its bound, or more buckets than a response holds, is read by the composite
+one.
+
+Added: `onSearch` in `elasticExecutor`, called with each search as it is sent.
 
 Added: a case key over the elements of a nested list, each element in the first case it meets; a case over a field
 of the document is refused there.

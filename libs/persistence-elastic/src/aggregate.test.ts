@@ -215,6 +215,45 @@ describe.skipIf(!ES_URL)('aggregate — Elasticsearch (WDC_ES_URL)', () => {
         })
         expect(byDay).toEqual([{ day: sales.map((s) => s.day).sort()[0], n: expect.any(Number) as number }])
     })
+
+    it('terms and date_histogram answer as the composite does: nulls, order, top-N, per', async () => {
+        const measures = {
+            n: Measure.count(),
+            total: Measure.sum('amount', { scale: 2 }),
+            mean: Measure.avg('amount', { scale: 4 }),
+            low: Measure.min('amount'),
+            big: Measure.filtered(Measure.sum('amount', { scale: 2 }), { range: { amount: { gte: 50 } } })
+        }
+        const specs = [
+            { groupBy: { region: 'region', month: Group.month('day') }, measures },
+            { groupBy: { month: Group.month('day'), region: 'region' }, measures, orderBy: [{ by: 'total' as const }] },
+            {
+                groupBy: { region: 'region', year: Group.year('day') },
+                measures,
+                orderBy: [{ by: 'n' as const, desc: true }],
+                limit: 2,
+                per: ['year' as const]
+            },
+            { groupBy: { day: 'day' }, measures, orderBy: [{ by: 'big' as const, desc: true }], limit: 7 },
+            { groupBy: { region: 'region' }, measures, where: { range: { amount: { gte: 99 } } } }
+        ]
+        for (const spec of specs) {
+            const composite = await SALES.aggregate(spec as never)
+            sent.length = 0
+            const native = await SALES.aggregate(spec as never, { groupsPerKey: 1000 })
+            expect(native).toEqual(composite)
+            expect(sent).toHaveLength(1)
+            expect(JSON.stringify(sent[0]!.aggs)).not.toContain('composite')
+        }
+        // a key past its bound: read again by the composite aggregation, the same answer
+        const spec = { groupBy: { region: 'region', customer: 'customer' }, measures }
+        sent.length = 0
+        expect(await SALES.aggregate(spec, { groupsPerKey: { region: 10, customer: 50 } })).toEqual(
+            await SALES.aggregate(spec)
+        )
+        expect(JSON.stringify(sent[0]!.aggs)).not.toContain('composite')
+        expect(JSON.stringify(sent[1]!.aggs)).toContain('composite')
+    })
 })
 
 // What only Elasticsearch has, over a synthetic index of orders: the elements of a nested list, a map tile, a distinct
@@ -348,6 +387,20 @@ describe.skipIf(!ES_URL)('aggregate — Elasticsearch only: nested, tiles, parti
         await expect(
             ORDERS.aggregate({ groupBy: { region: 'region', sku: 'items.sku' }, measures: { n: Measure.count() } })
         ).rejects.toBeInstanceOf(InvalidRequestException)
+    })
+
+    it('over the elements of a nested list, a bounded key read by terms answers as the composite does', async () => {
+        const spec = {
+            groupBy: { sku: 'items.sku' },
+            measures: { n: Measure.count(), qty: Measure.sum('items.qty') },
+            where: ORDERS.nested('items').where({ range: { 'items.qty': { gte: 2 } } }),
+            orderBy: [{ by: 'qty' as const, desc: true }],
+            limit: 5
+        }
+        sent.length = 0
+        expect(await ORDERS.aggregate(spec, { groupsPerKey: 20 })).toEqual(await ORDERS.aggregate(spec))
+        expect(JSON.stringify(sent[0]!.aggs)).not.toContain('composite')
+        expect(JSON.stringify(sent[1]!.aggs)).toContain('composite')
     })
 
     it('by case over the elements of a nested list: each element in the first case it meets', async () => {

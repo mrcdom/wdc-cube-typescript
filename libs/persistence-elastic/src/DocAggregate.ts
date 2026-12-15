@@ -7,11 +7,13 @@
  */
 
 // The aggregate of a mapping, with the meaning it has in SQL: one result per group (a missing value is a group of its
-// own, as a null key), none over no document, or one result without group keys, also over no document. The groups
-// are read whole by a composite aggregation, page after page, then ordered and cut here — so the order, the ties and
-// the top-N are exact, as SQL's, whatever the shards. A distinct count is exact: the distinct values of each group are
-// read the same way, as pairs of the group and the value — or, over a field the index partitions, counted partition by
-// partition in the same reading.
+// own, as a null key), none over no document, or one result without group keys, also over no document. The groups are
+// read whole, then ordered and cut here — so the order, the ties and the top-N are exact, as SQL's, whatever the
+// shards. They are read by the aggregation Elasticsearch has for the key where it answers every group: a period of a
+// date by `date_histogram`, a field whose groups the caller bounds (`groupsPerKey`) by `terms`, nested key by key, with
+// a `missing` beside each for the null group; any other key, by a composite aggregation, page after page. A distinct
+// count is exact: the distinct values of each group are read by a composite aggregation, as pairs of the group and
+// the value — or, over a field the index partitions, counted partition by partition in the same reading.
 //
 // A range or case key has no source in the composite aggregation: each of its groups is read apart, with its condition
 // (a case's, without those before it), and one more reading for the null group. Over the fields of a nested list, the
@@ -71,6 +73,15 @@ export interface DocAggregateOptions {
     /** How many buckets one page of the composite aggregation reads; up to 10 000, and what the buckets allow. */
     readonly pageSize?: number
     /**
+     * The most groups a key over a field holds, as the caller knows them (the states of a country, the kinds of a
+     * catalog): one number for every key over a field, or one per key name. With it, the groups are read as a query
+     * written by hand reads them — a `terms` aggregation per key, nested in the order of the keys, sized to the bound —
+     * instead of the composite aggregation, which is slower (about three times, over hundreds of millions of
+     * documents). The answer is the same: when a key holds more groups than its bound (`sum_other_doc_count`), the
+     * aggregate reads them again by the composite aggregation. A key it does not name is read by the composite one.
+     */
+    readonly groupsPerKey?: number | { readonly [key: string]: number }
+    /**
      * A top-N by a measure in one `terms` aggregation, instead of reading every group: faster over many groups, and
      * approximate — each shard sends its own first groups, so a group may be missing or its measure short, as
      * Elasticsearch's `terms` warns. Only for one key over a field, a `limit`, no `per`, and an order whose first key
@@ -106,6 +117,7 @@ type Metric = { readonly value?: number | null; readonly value_as_string?: strin
 type Composite = { readonly buckets?: readonly Bucket[]; readonly after_key?: { readonly [name: string]: unknown } }
 type Hits = { readonly hits?: { readonly hits?: readonly { readonly fields?: { readonly [f: string]: unknown[] } }[] } }
 type Terms = { readonly buckets?: readonly Bucket[]; readonly sum_other_doc_count?: number }
+type Stats = { readonly count?: number; readonly sum?: number | null }
 
 /** Where the aggregate runs: over the documents, or over the elements of the nested list at `path`. */
 type Scope = string | undefined
@@ -277,9 +289,17 @@ async function exactRows(
     const rows = new Map<string, { [name: string]: AggregateValue }>()
     const rowKey = (keys: { readonly [name: string]: AggregateValue }) =>
         JSON.stringify(groups.map((g) => valueOf(keys[g.name] ?? null)))
+    const levels = nativeLevels(sourced, metrics, options)
     let read = 0
     for (const variant of variantsOf(groups)) {
-        if (sources.length === 0) {
+        const native = levels === undefined ? undefined : await readNative(reading, variant.conditions, levels, aggs)
+        if (native !== undefined) {
+            for (const { keys: own, bucket } of native) {
+                if (++read > maxGroups) throw tooMany(maxGroups)
+                const keys = { ...variant.keys, ...own }
+                rows.set(rowKey(keys), { ...keys, ...readMetrics(metrics, bucket) })
+            }
+        } else if (sources.length === 0) {
             const node = await readOnce(reading, variant.conditions, aggs)
             // over no document: one result without keys, none with
             if (groups.length > 0 && (node?.doc_count ?? 0) === 0) continue
@@ -369,8 +389,8 @@ async function approximateRows(
                 ? '_count'
                 : `f${plan.index}>_count`
             : plan.measure.where === undefined
-              ? `s${plan.index}`
-              : `f${plan.index}>s${plan.index}`
+              ? `s${plan.index}${plan.measure.fn === 'sum' ? '.sum' : ''}`
+              : `f${plan.index}>s${plan.index}${plan.measure.fn === 'sum' ? '.sum' : ''}`
     const node = await readOnce(reading, [], {
         t: {
             terms: {
@@ -691,9 +711,8 @@ function metricAggs(plans: readonly Plan[]): { [name: string]: object } {
             case 'count':
                 break
             case 'sum':
-                own[`s${p.index}`] = { sum: { field } }
-                // the values the sum saw: none is null, not zero, as in SQL
-                own[`n${p.index}`] = { value_count: { field } }
+                // the sum and the values it saw, in one aggregation: none is null, not zero, as in SQL
+                own[`s${p.index}`] = { stats: { field } }
                 break
             case 'avg':
                 own[`s${p.index}`] = { avg: { field } }
@@ -786,11 +805,12 @@ function readMeasure(p: Plan, node: Bucket | undefined): AggregateValue {
         return total
     }
     const metric = node?.[`s${p.index}`] as Metric | undefined
+    let value = metric?.value
     if (p.measure.fn === 'sum') {
-        const seen = (node?.[`n${p.index}`] as Metric | undefined)?.value ?? 0
-        if (seen === 0) return null
+        const stats = node?.[`s${p.index}`] as Stats | undefined
+        if ((stats?.count ?? 0) === 0) return null
+        value = stats?.sum
     }
-    const value = metric?.value
     if (value === null || value === undefined) return null
     if (p.measure.fn === 'min' || p.measure.fn === 'max') {
         // a date reads as the field reads, from the text in its format
@@ -831,6 +851,117 @@ function bucketsOf(aggs: { readonly [name: string]: object } | undefined): numbe
         else if (a.terms !== undefined) n += (a.terms.size ?? 10) * (1 + bucketsOf(a.aggs))
     }
     return n
+}
+
+/** A key read by its own aggregation: a period of a date by `date_histogram`, a field by `terms` up to `bound`. */
+interface Level {
+    readonly group: Group
+    readonly bound?: number
+}
+
+/**
+ * The keys read by the aggregations Elasticsearch has for them, nested key by key, when each answers every group: a
+ * period of a date (`date_histogram` keeps each period that has a document), a field the caller bounds
+ * (`groupsPerKey`). `undefined` when a key needs the composite aggregation: a field without a bound, a map tile, or
+ * bounds whose buckets would not fit in a response.
+ */
+function nativeLevels(
+    sourced: readonly Group[],
+    metrics: readonly Plan[],
+    options: DocAggregateOptions
+): Level[] | undefined {
+    if (sourced.length === 0) return undefined
+    const levels: Level[] = []
+    let buckets = 1 + bucketsOf(metricAggs(metrics))
+    for (const group of sourced) {
+        if (group.time !== undefined) {
+            levels.push({ group })
+            continue
+        }
+        if (group.zoom !== undefined) return undefined
+        const declared = options.groupsPerKey
+        const bound = typeof declared === 'number' ? declared : declared?.[group.name]
+        if (bound === undefined) return undefined
+        if (!Number.isInteger(bound) || bound < 1) {
+            throw new InvalidRequestException(
+                `aggregate: the groups of ${group.name} are bounded by a positive integer, not ${String(bound)}`
+            )
+        }
+        // the groups of the key and its null group, each holding the keys after it
+        buckets *= bound + 1
+        if (buckets > MAX_BUCKETS) return undefined
+        levels.push({ group, bound })
+    }
+    return levels
+}
+
+/**
+ * The groups read by the nested aggregations of `levels`, with the measures in each, in one search: each group's keys
+ * and the bucket holding its measures. `undefined` when the composite aggregation must read them instead: a key that
+ * holds more groups than its bound, or more buckets than a response holds (a period of a date over many years).
+ */
+async function readNative(
+    reading: Reading,
+    conditions: readonly EsQuery[],
+    levels: readonly Level[],
+    aggs: { readonly [name: string]: object }
+): Promise<{ keys: { [name: string]: AggregateValue }; bucket: Bucket }[] | undefined> {
+    const level = (i: number): { [name: string]: object } => {
+        if (i === levels.length) return { ...aggs }
+        const { group, bound } = levels[i]!
+        const field = group.field!
+        const inner = level(i + 1)
+        const sub = Object.keys(inner).length > 0 ? { aggs: inner } : {}
+        const format = field.format ?? 'yyyy-MM-dd'
+        const by =
+            group.time !== undefined
+                ? { date_histogram: { field: field.exact, calendar_interval: group.time.by, format, min_doc_count: 1 } }
+                : {
+                      terms: {
+                          field: field.exact,
+                          size: bound,
+                          // every shard sends every group it has, up to the bound: exact when no group is left over
+                          shard_size: bound,
+                          ...(field.kind === 'date' ? { format } : {})
+                      }
+                  }
+        // the documents without the key: its null group, beside its groups
+        return { [`g${i}`]: { ...by, ...sub }, [`m${i}`]: { missing: { field: field.exact }, ...sub } }
+    }
+    let node: Bucket | undefined
+    try {
+        node = await readOnce(reading, conditions, level(0))
+    } catch (error) {
+        if (tooManyBuckets(error)) return undefined
+        throw error
+    }
+    const out: { keys: { [name: string]: AggregateValue }; bucket: Bucket }[] = []
+    const walk = (bucket: Bucket, i: number, keys: { [name: string]: AggregateValue }): boolean => {
+        if (i === levels.length) {
+            out.push({ keys, bucket })
+            return true
+        }
+        const { group } = levels[i]!
+        const kind = group.field!.kind
+        const groups = bucket[`g${i}`] as Terms | undefined
+        if ((groups?.sum_other_doc_count ?? 0) > 0) return false
+        for (const b of groups?.buckets ?? []) {
+            // a date and a boolean read from the text of their key (`terms` keys them by number)
+            const raw = kind === 'date' || kind === 'bit' ? (b['key_as_string'] ?? b.key) : b.key
+            const key = (readValue(kind, raw) as AggregateValue | undefined) ?? null
+            if (!walk(b, i + 1, { ...keys, [group.name]: key })) return false
+        }
+        const missing = bucket[`m${i}`] as Bucket | undefined
+        if ((missing?.doc_count ?? 0) > 0 && !walk(missing!, i + 1, { ...keys, [group.name]: null })) return false
+        return true
+    }
+    return node === undefined || walk(node, 0, {}) ? out : undefined
+}
+
+/** Whether Elasticsearch refused a search for the buckets it would create (`search.max_buckets`). */
+function tooManyBuckets(error: unknown): boolean {
+    const e = error as { message?: unknown; cause?: { message?: unknown } } | undefined
+    return /too.many.buckets/i.test(`${String(e?.message)} ${String(e?.cause?.message)}`)
 }
 
 /** Reads a composite aggregation to its end, page after page, under the reading's scope. */

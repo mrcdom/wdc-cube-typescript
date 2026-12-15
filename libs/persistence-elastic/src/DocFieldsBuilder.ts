@@ -50,6 +50,12 @@ export interface StrOptions {
     readonly analyzer?: string
     /** The partitions of the values, for an exact distinct count (`Measure.countDistinct`); see {@link Partitions}. */
     readonly partitions?: PartitionsOptions
+    /**
+     * Whether every document has a value in the field (of a nested list: every element): a promise the aggregate keeps
+     * to — a key over the field has no null group to read, and a sum over it is a `sum`, null over no document. The
+     * writes do not check it; a document without the value would be left out of the groups.
+     */
+    readonly required?: boolean
 }
 
 /** The options of a field of another kind. */
@@ -58,6 +64,12 @@ export interface FieldOptions {
     readonly sort?: string
     /** The partitions of the values, for an exact distinct count (`Measure.countDistinct`); see {@link Partitions}. */
     readonly partitions?: PartitionsOptions
+    /**
+     * Whether every document has a value in the field (of a nested list: every element): a promise the aggregate keeps
+     * to — a key over the field has no null group to read, and a sum over it is a `sum`, null over no document. The
+     * writes do not check it; a document without the value would be left out of the groups.
+     */
+    readonly required?: boolean
 }
 
 /** A field as declared: the paths are those of the document (or of the element of a nested list). */
@@ -74,6 +86,7 @@ export interface FieldDecl {
     readonly scale?: number
     readonly analyzer?: string
     readonly partitions?: PartitionsOptions
+    readonly required?: boolean
 }
 
 /** The field of a declaration, with every path under `prefix` (the path of a nested list) when there is one. */
@@ -98,6 +111,7 @@ export function makeField(decl: FieldDecl, prefix?: string): DocField {
         scale: decl.scale,
         analyzer: decl.analyzer,
         partitions: partitionsOf(decl, under),
+        required: decl.required === true,
         asc: () => new DocSort(field, 'asc'),
         desc: () => new DocSort(field, 'desc')
     }

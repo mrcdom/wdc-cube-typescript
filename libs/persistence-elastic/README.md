@@ -353,7 +353,14 @@ const rows = await SALES.aggregate(
   documents. The answer is the same either way: a key with more groups than its bound, or more buckets than a response
   holds (days over many years), is read again by the composite aggregation. A `terms` aggregation ordered by a measure
   is approximate across shards; none of these is. A distinct count is exact: the pairs of a group and a value are read
-  by the composite aggregation and counted, where `cardinality` estimates.
+  by the composite aggregation and counted, where `cardinality` estimates. The aggregations stand at the top of the
+  search, where Elasticsearch optimizes them; only a reading with conditions of its own (a range or case key, the
+  elements of a nested list) wraps them in a `filter`.
+- **Fields in every document:** a field declared `required: true` (`addDate('day', 'day', { required: true })`) is
+  promised in every document, with a value — of a nested list, in every element. A key over it reads no null group (no
+  `missing`), and a `sum` over it is a `sum`, null when its group has no document, instead of a `stats`. With both, an
+  aggregate by month with a sum is the body written by hand, `{ g0: { date_histogram, aggs: { s0: { sum } } } }`. The
+  writes do not check the promise: a document without the value would be left out of the groups.
 - **Ceilings, never a cut:** more than `maxGroups` groups (65 536 by default) or `maxDistinct` pairs of a distinct
   count (1 000 000) is refused with `ResultTooLargeException`. A spec with nothing to select, a name twice, an unknown
   field, a period of a field that is not a date, or a `limit` that is not a positive integer is refused with
@@ -468,7 +475,11 @@ Changed: a `sum` is read as a `stats` (its sum and the values it saw, in one agg
 `value_count`. A period of a date is read by `date_histogram`, and a field whose groups the caller bounds
 (`groupsPerKey`) by `terms`, nested key by key, with a `missing` beside each, instead of the `composite` aggregation;
 the answer is the same, and a key past its bound, or more buckets than a response holds, is read by the composite
-one.
+one. The aggregations stand at the top of the search unless the reading has conditions of its own, instead of inside a
+`filter` of `match_all`.
+
+Added: `required` on a field: in every document. An aggregate reads no null group of a key over it, and sums it by
+`sum`.
 
 Added: `onSearch` in `elasticExecutor`, called with each search as it is sent.
 

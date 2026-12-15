@@ -6,6 +6,7 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
+import { opener, type PendingDatabase } from './opening.js'
 import type { PgliteResult, PgliteSession } from './PgliteTransactionService.js'
 
 /** A message of the server as PGlite parses it (`execProtocolStream`); only what this session reads is typed. */
@@ -203,19 +204,22 @@ function isStale(error: { readonly code?: unknown; readonly message?: unknown })
  * database (one opened lazily, say) gets it by building one over the database, or a promise or function of it.
  */
 export class PreparedPgliteSession implements PgliteSession {
-    readonly #source: () => PgliteProtocol | PromiseLike<PgliteProtocol>
+    readonly #source: () => Promise<PgliteProtocol>
+    /** The database, once open: an opening that succeeded is kept. */
+    #db: PgliteProtocol | undefined
     readonly #max: number
 
-    constructor(
-        database: PgliteProtocol | PromiseLike<PgliteProtocol> | (() => PgliteProtocol | PromiseLike<PgliteProtocol>),
-        options: PreparedPgliteOptions = {}
-    ) {
-        this.#source = typeof database === 'function' ? database : () => database
+    /**
+     * @param database the database, or one not open yet — its promise, or a function that opens it, called once on the
+     *                 first statement (a failure to open is thrown to that statement, and the next one opens again)
+     */
+    constructor(database: PgliteProtocol | PendingDatabase<PgliteProtocol>, options: PreparedPgliteOptions = {}) {
+        this.#source = opener(database)
         this.#max = Math.max(1, Math.floor(options.max ?? DEFAULT_MAX_PREPARED))
     }
 
     async query<R = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<PgliteResult<R>> {
-        const db = await this.#source()
+        const db = this.#db ?? (this.#db = await this.#source())
         if (!PREPARABLE.test(sql)) {
             return (db as unknown as PgliteSession).query<R>(sql, params)
         }

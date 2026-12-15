@@ -22,3 +22,4 @@ export {
     type PgliteProtocol,
     type PreparedPgliteOptions
 } from './PreparedPgliteSession.js'
+export type { PendingDatabase } from './opening.js'

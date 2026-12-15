@@ -179,19 +179,21 @@ const books = await repos.books.fetch(
 1. **The repository** hands the projection, the translation of its criteria (a `WHERE`), the ordering and the slice
    to its mapping, a `JsonQuery`.
 2. **The mapping** builds one statement. It selects only the fields the projection sets. The author goes beyond its
-   key, so it is read through a lateral join:
+   key, so its table is joined, and its object built in the book's projection:
 
    ```sql
    SELECT (SELECT to_json(r) FROM (SELECT
              b1.id AS "id",
              b1.title AS "title",
-             … j4.a_json … AS "author"
+             CASE WHEN b1.author_id IS NULL THEN NULL ELSE coalesce(
+               CASE WHEN a4.id IS NULL THEN NULL
+                    ELSE (SELECT to_json(r) FROM (SELECT a4.id AS "id", a4.name AS "name") AS r) END,
+               (SELECT to_json(r) FROM (SELECT b1.author_id AS "id") AS r)) END AS "author"
            ) AS r)::text AS b_json
    FROM (SELECT b2.id AS _k1, b2.title AS _o1, b2.id AS _o2
-         FROM book b2 ORDER BY _o1, _o2 LIMIT $1) k3        -- the slice, over the keys
+         FROM book b2 ORDER BY _o1, _o2 LIMIT 10) k3        -- the slice, over the keys
    JOIN book b1 ON b1.id = k3._k1
-   LEFT JOIN LATERAL (SELECT (SELECT to_json(r) FROM (SELECT a5.id AS "id", a5.name AS "name") AS r) AS a_json
-                      FROM author a5 WHERE a5.id = b1.author_id) j4 ON TRUE
+   LEFT JOIN author a4 ON a4.id = b1.author_id
    ORDER BY k3._o1, k3._o2
    ```
 
@@ -200,16 +202,17 @@ const books = await repos.books.fetch(
    - **Each row comes back as one JSON text** built by the database, shaped like the projection: a row whose column
      aliases are the keys, converted whole by `to_json`. Why this form, and what it was measured against, is in
      [How the JSON is built, and why](#how-the-json-is-built-and-why).
-   - **A to-one relation** is a lateral join, which PostgreSQL turns into an ordinary join. In a read of one row
-     (`limit: 1`) and inside a collection it is a correlated subquery instead: for one row the joins cost more to plan
-     than they save, and a collection's subquery runs once per parent row, so a join there would be planned once per
-     parent row too. A relation projected by its key alone is built from the foreign key column,
+   - **A to-one relation** is a join of its table, whose JSON the row's projection builds: see
+     [How a relation is read](#how-a-relation-is-read). In a read of one row (`limit: 1`) and inside a collection it
+     is a correlated subquery instead. A relation projected by its key alone is built from the foreign key column,
      with no join.
    - **A collection** is a correlated subselect with its own criteria, ordering and slice, aggregated into a JSON
      array.
-   - **Values are always bound parameters** (`$1`), never inlined, and identifiers are quoted.
+   - **Values are always bound parameters** (`$1`), never inlined, and identifiers are quoted. The one number in the
+     text is the `LIMIT`, the size of the page, and a list of values is one array parameter (`= ANY($1)`): see
+     [Statements are prepared](#statements-are-prepared).
 3. **The executor** sends the statement. `DataGuard` checks it on the way, and the transaction package runs it on the
-   current transaction's session, or on its own when there is none.
+   current transaction's session, or on its own when there is none, as a prepared statement.
 4. **The rows are parsed** into beans of the projection's shape: dates become `Date`, decimals keep their exact text,
    and binary values arrive as Base64 and become `Uint8Array`.
 
@@ -224,6 +227,65 @@ it were written as a correlated subquery. A `JsonJoin` declares such a join once
 ordering asks for it with `ctx.join(t, JOIN)`, and it is added only to the statements that use it, whether that is
 the page, the slice, the count or an aggregate. A list ordered by name never reads the table that a list ordered by
 category needs.
+
+### How a relation is read
+
+A to-one relation asked beyond its key, in the rows of a list or a page, is a join of the related table that brings
+its columns: `LEFT JOIN author a4 ON a4.id = b1.author_id`, the clause with the related entity's conditions
+(`applyConditions`, the criteria of a filtered relation). Its object — its fields, its derived values, its
+collections, and its own relations, joined after it and correlated with its alias — is built in the projection of
+the row that contains it, after the join, once per row returned. The related key tells the cases apart: a null
+foreign key reads the relation as absent, a missing related row reads the key from the row's own columns.
+
+It used to be a lateral subquery that built the JSON: `LEFT JOIN LATERAL (SELECT <json> FROM author … ) ON TRUE`.
+PostgreSQL pulls it up into a plain join, and the JSON, a value of the nullable side, becomes a placeholder computed
+at the scan of the related table — for every row of that table, under a hash join. A month of a clinic's visits (927
+rows, each with its pet and the pet's customer) built the pet's JSON 3600 times, once per pet of the table:
+
+| Form | PostgreSQL 19 | PGlite |
+| --- | --: | --: |
+| Lateral subquery building the JSON | 27.6 ms | 37.1 ms |
+| Join of the columns, JSON in the row's projection | 25.3 ms | 32.6 ms |
+| The same, prepared (see below) | 23.9 ms | 32.0 ms |
+
+Times through the pet shop's API, the means of interleaved runs.
+
+The cost of the lateral form follows the size of the related table; the cost of the join follows the rows returned.
+So the join loses where a list reads most of a small related table: 5000 rows with a relation to 60 units build 5000
+objects instead of 60 — 12.1 → 13.8 ms on PostgreSQL, 19.4 → 21.9 ms on PGlite. A page of 50 ties.
+
+A relation keeps the lateral subquery when its clause asks for joins of the related table (`ctx.join`), which a join's
+`ON` could not reach, or when the related table has no primary key. Two reads keep correlated subqueries, measured
+again with the joins: a read of one row (`limit: 1`, as `fetchById`), where planning the joins costs more than it
+saves (a tie on PostgreSQL, 1.01 → 1.26 ms on PGlite), and the elements of a collection, whose subquery runs once per
+parent row (5000 elements: 13.8 → 18.6 ms on PostgreSQL, 25.3 → 36.5 ms on PGlite as joins).
+
+### Statements are prepared
+
+The statements of a read are the same text every time a screen asks for them, with other values. The executors of
+`wdc-persistence-node` (`PgConnectionPool`) and `wdc-persistence-pglite` (`PgliteTransactionService` given the PGlite
+database, or a `PreparedPgliteSession`) send each query and write as a named prepared statement of the session: parsed
+and analysed once, and planned once where PostgreSQL's generic plan wins — its own choice after five executions
+(`plan_cache_mode = auto`). Nothing changes for the repositories.
+
+- **One cache per session**, at most 200 statements (the least recently used is closed with the protocol's `Close`).
+  A statement whose result type changed under it (`cached plan must not change result type`, after DDL) or that the
+  session lost is prepared anew, outside a transaction; inside one the error aborts it, as any error does.
+- **The text does not depend on the values.** A list of values is one array parameter (`x = ANY($1)`, the form
+  PostgreSQL makes of `IN` anyway), so 1 or 7 ids share a statement. The `LIMIT` is written in the text: bound, the
+  generic plan takes it for a tenth of the rows, and read a page of a thousand sales through nested loops, 6% to 9%
+  slower than its custom plan; written, the generic plan is right, or PostgreSQL keeps the custom one.
+- **The generic plan.** Measured statement by statement on the pet shop, unnamed against prepared: a month of visits
+  19.5 → 16.2 ms (the generic plan; forcing custom plans, 19.7), a week 5.9 → 4.6, reads of one row 0.7 → 0.4 ms
+  (PostgreSQL 19), and 0.5 → 0.1 ms on PGlite. Forcing custom plans kept only the parse: the default stays.
+- **Poolers.** A pooler that hands a client a different session per transaction (PgBouncer in transaction or statement
+  mode) must keep the prepared statements itself — PgBouncer 1.21 and later with `max_prepared_statements` — or the
+  pool is built with `new PgConnectionPool(pool, { preparedStatements: false })`. It is configuration of the
+  infrastructure, not of the repositories.
+
+Through the pet shop's API on PostgreSQL 19, a read of one visit went from 1.40 to 0.94 ms, a week of visits from
+8.8 to 7.0, the dashboard from 26.7 to 24.2; on PGlite, with a prepared session, a read of one visit from 0.96 to 0.29
+ms and the dashboard from 53.3 to 45.7.
 
 ## How the JSON is built, and why
 
@@ -407,6 +469,10 @@ would send them to a server.
 - **Each object is a row converted by `to_json`.** It has no limit on fields, keeps exact values, nests without
   parsing again, and was the fastest form measured, ahead of `json_build_object`, `JSON_OBJECT` and the binary
   `jsonb` forms. See [How the JSON is built, and why](#how-the-json-is-built-and-why).
+- **A relation's JSON is built once per row returned.** Its table is joined for its columns; the object is built
+  after the join, not for every row of the related table. See [How a relation is read](#how-a-relation-is-read).
+- **Statements are prepared.** Each session parses a statement once and reuses its plan where the generic plan wins;
+  the text of a statement depends on its shape only. See [Statements are prepared](#statements-are-prepared).
 - **The slice is cut over the keys.** A costly sort value, such as a subquery or a joined table, is computed for the
   rows the slice reads, and the JSON only for the rows that stay.
 - **The total comes in the same statement.** It is a scalar subquery rather than a window function or a shared CTE.

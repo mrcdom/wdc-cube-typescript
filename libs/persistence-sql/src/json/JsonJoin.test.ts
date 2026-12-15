@@ -178,6 +178,26 @@ describe('joins on demand', () => {
         )
     })
 
+    it('of the row and its joined relations share the FROM: the order by a join, the relation by another', async () => {
+        // ordered by the unit's name through a join on demand, and the unit read as a relation: two joins of CL_UNIT
+        const rows = await CUSTOMERS.fetch({ id: PV.i64, unit: { id: PV.i64, name: PV.str } }, noWhere, {
+            executor,
+            ambient: { locale: 'pt' },
+            orderBy: byUnitName
+        })
+        expect(rows.map((c) => [c.id, c.unit?.name])).toEqual([
+            [1, 'Centro'],
+            [2, 'Centro'],
+            [3, 'Harbor'],
+            [4, undefined],
+            [5, undefined]
+        ])
+        // the relation's join comes with the projection; the order's, asked afterwards, after it: it reads the row
+        expect(log[0]).toMatch(
+            /FROM "CL_CUSTOMER" AS "(c\d+)" LEFT JOIN "CL_UNIT" AS "u\d+" ON "u\d+"\."ID" = "\1"\."UNIT_ID" LEFT JOIN "CL_UNIT" AS "\1_unit" ON "\1_unit"\."ID" = "\1"\."UNIT_ID" ORDER BY/
+        )
+    })
+
     it('asked by the clause of a relation make it a lateral subquery, which reads the same', async () => {
         // the units of the customers whose unit is named: the clause joins the related table to its translated name
         type Named = Customer & { named?: Unit }

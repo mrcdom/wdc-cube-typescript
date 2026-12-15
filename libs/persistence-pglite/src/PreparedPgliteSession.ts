@@ -37,12 +37,17 @@ export interface PgliteProtocol {
     readonly waitReady?: Promise<void>
 }
 
-/** Whether the session is a PGlite database itself (it has the protocol the prepared statements use). */
+/**
+ * Whether the session is a PGlite database of this thread: it has the protocol the prepared statements use, and runs
+ * it here (`execProtocolRawSync`). A `PGliteWorker`, whose calls go to another tab, is left to the caller: wrapped in
+ * a {@link PreparedPgliteSession}, it is prepared too.
+ */
 export function isPgliteProtocol(session: unknown): session is PgliteProtocol & PgliteSession {
-    const s = session as Partial<PgliteProtocol> | null
+    const s = session as (Partial<PgliteProtocol> & { execProtocolRawSync?: unknown }) | null
     return (
         typeof s === 'object' &&
         s !== null &&
+        typeof s.execProtocolRawSync === 'function' &&
         typeof s.execProtocolStream === 'function' &&
         typeof s.runExclusive === 'function' &&
         typeof s.syncToFs === 'function' &&

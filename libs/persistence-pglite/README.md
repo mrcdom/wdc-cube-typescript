@@ -79,6 +79,25 @@ statement of the `executor` runs on it. Two consequences:
   under a transaction, the work runs, but a statement or a new transaction throws the same exception, since on the
   session it would join the suspended transaction. Its message says PGlite is a single session.
 
+## Prepared statements
+
+Given the PGlite database itself, the service runs each query and write as a named prepared statement: PGlite parses
+and describes it once, then each run is one call into the database — `Bind`, `Describe`, `Execute` and `Sync` — where
+PGlite's own `query` makes five, and PostgreSQL plans it once where its generic plan wins (its own choice after five
+executions). Transaction control, settings and DDL go through `query`. Values and rows are converted by PGlite's own
+serializers and parsers, as `query` does.
+
+- At most 200 statements stay prepared (`new PgliteTransactionService(db, { preparedStatements: { max: 500 } })`); the
+  least recently used is closed. `{ preparedStatements: false }` turns them off.
+- A statement whose result type changed under it (DDL) or that the database lost (`DEALLOCATE ALL`) is prepared anew,
+  outside a transaction.
+- A session that wraps the database — opened lazily, say — gets them by being a `PreparedPgliteSession` over it, or
+  over a promise or a function of it: `new PgliteTransactionService(new PreparedPgliteSession(() => open()))`. So does a
+  `PGliteWorker`, which the service leaves unprepared on its own.
+
+Measured through the pet shop's API on PGlite: a read of one visit 0.96 → 0.29 ms, a sale 0.94 → 0.29 ms, the
+dashboard 53.3 → 45.7 ms; in `wdc-persistence-sql`'s bench, a read of one row 0.30 → 0.06 ms.
+
 ## In the browser
 
 - **Download.** PGlite is about 3 MB of WebAssembly, compressed, and takes a few hundred milliseconds to open the first
@@ -103,6 +122,10 @@ transaction.
 ## Changelog
 
 ### Unreleased
+
+Added: prepared statements. Given the PGlite database itself, `PgliteTransactionService` runs the queries and writes
+as named prepared statements (`PreparedPgliteSession`), at most 200 (`preparedStatements: { max }`; `false` turns them
+off). A session that wraps the database builds a `PreparedPgliteSession` over it.
 
 Breaking: `wdc-persistence-domain` is a peer dependency, not a dependency: the application installs it, and every
 library uses that one copy.

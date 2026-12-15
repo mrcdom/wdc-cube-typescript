@@ -9,18 +9,20 @@ without jOOQ. It builds on [`wdc-persistence-domain`](https://github.com/mrcdom/
   (`asc`/`desc`, nulls first/last), and `select` (with `join`/`leftJoin`/`leftJoinLateral`, `groupBy`, `having`),
   `insertInto` (one row with `set`, many with `values`), `update` and `deleteFrom` builders with `returning`, plus
   sequences. Statements render to PostgreSQL text with bound parameters (`$1`, `$2`, …) and quoted identifiers. Values
-  are never inlined.
+  are never inlined; the one number written in the text is a select's `LIMIT`, so that the plan of a prepared statement
+  knows the size of the page. A list of values is one parameter, an array (`x = ANY($1)`): the text does not change
+  with the size of the list.
 - **`JsonQueryBuilder` / `JsonQuery`.** You declare the bean ↔ table mapping once, one line per field (`addI64`,
   `addI32`, `addEnm`, `addStr`, `addBit`, `addOdt`, `addLdt`, `addDate`, `addF64`, `addDec`, `addBin`, `addJson` —
   `addXxx('name', (t) => t.COLUMN)` over the bean property of the same name — and `addScalar`), with
   value lists (`addValueListField`) and relations (`addBeanField`, `addBeanListField`, `addBeanSetField`, and `lazy`
   for mappings that refer to each other). Each row comes back as one JSON text built by the database, shaped by the
   projection bean. The fields that are set are selected. A child collection is a correlated subselect that carries its
-  own criteria, ordering (`setOrdering`) and slice (`ProjectionList.withLimit/withOffset`). A to-one relation is a
-  lateral join; one whose projection asks only for the key is built from the foreign key column (`RelationKey`), with
-  no access to the other table. `setProjectionCheck` refuses projections the model can't deliver. A fetch takes its
-  order, its slice (cut over the key before projecting) and the ambient values of the request (language, reference
-  day…) as options, and `aggregate` groups and measures over the mapping's fields (see [Aggregates](#aggregates) and
+  own criteria, ordering (`setOrdering`) and slice (`ProjectionList.withLimit/withOffset`). A to-one relation of a list
+  is a join of the related table, whose JSON the row's projection builds from its columns; one whose projection asks
+  only for the key is built from the foreign key column (`RelationKey`), with no access to the other table.
+  `setProjectionCheck` refuses projections the model can't deliver. A fetch takes its order, its slice (cut over the
+  key before projecting) and the ambient values of the request (language, reference day…) as options, and `aggregate` groups and measures over the mapping's fields (see [Aggregates](#aggregates) and
   [Semantics](#semantics)).
 - **`diffChildren`.** Writes an owned list position by position (or by each row's key): updates what changed, inserts
   the new tail in one statement, deletes the rest.
@@ -260,17 +262,28 @@ expression a statement needs, and the joined table depends on the request (the a
 - **Key only.** When the relation's projection asks nothing beyond the fields of `key` (`RelationKey`), the object is
   built from this row's columns. A null key column (any of them) reads the relation as absent (JSON `null`: the
   field is not set).
-- **Beyond the key.** The related row is read through `LEFT JOIN LATERAL (SELECT <json> FROM child WHERE <clause>) ON
-  TRUE`, which PostgreSQL pulls up into an ordinary left join (a hash join for a page of rows, instead of one subquery
-  per row). That is for the rows of a list or a page, and for the relations of a relation read that way. Two reads
-  use correlated scalar subqueries instead. A read of one row (`limit: 1`, as a `fetchById` asks): for one row,
-  planning the joins costs more than the subqueries it saves (0.44 → 0.32 ms on PGlite). And the elements of a
-  collection: the collection's subquery runs once per parent row, and a join in it would be planned as a hash join
-  once per parent row too (5000 elements with a relation each: 74 → 13 ms on PostgreSQL 19, 159 → 25 ms on PGlite).
-  A dialect without lateral joins (`supportsLateralJoin()`), or a projection asked outside a query, falls back to the
-  correlated scalar subquery everywhere. The clause must match at most one row. With a key declared, a null key reads
-  as absent, and a missing related row (no foreign key constraint, or left out by the child's conditions) still reads
-  the key from this row's columns.
+- **Beyond the key.** For the rows of a list or a page, the related table is joined — `LEFT JOIN child ON <clause>`,
+  the clause with the child's conditions (`applyConditions`) — and brings only its columns. The relation's JSON, its
+  own relations (further joins, after it), its collections and its derived values, is built in the projection of the
+  row, once per row returned: `CASE WHEN child.<key> IS NULL THEN NULL ELSE (SELECT to_json(r) FROM (…) AS r) END`.
+  Built inside the join, as the lateral subquery it used to be, the JSON was a value of the nullable side, which
+  PostgreSQL computes at the scan of the related table: for every row of that table under a hash join. A month of
+  visits (927 rows, the pet with its customer) went from 27.6 to 25.3 ms on PostgreSQL 19 and from 37.1 to 32.6 ms on
+  PGlite. The other side: a list that reads most rows of a small related table builds its JSON once per row, not once
+  per related row — 5000 rows with a relation to 60 units, 12.1 → 13.8 ms on PostgreSQL. A clause that joins tables
+  of its own (`ctx.join` of the related table), or a related table with no primary key to tell a missing row by,
+  keeps the lateral subquery.
+- **One row, and a collection.** Two reads use correlated scalar subqueries instead. A read of one row (`limit: 1`, as
+  a `fetchById` asks): for one row, planning the joins costs more than the subqueries save (0.44 → 0.32 ms on PGlite;
+  measured again with the column joins and prepared statements: a tie on PostgreSQL, 1.01 → 1.26 ms on PGlite). And
+  the elements of a collection: the collection's subquery runs once per parent row, and a join in it would be planned
+  as a hash join once per parent row too (5000 elements with a relation each: 74 → 13 ms on PostgreSQL 19, 159 → 25
+  ms on PGlite; as column joins, 13.8 → 18.6 ms and 25.3 → 36.5 ms). A dialect without lateral joins
+  (`supportsLateralJoin()`), or a projection asked outside a query, falls back to the correlated scalar subquery
+  everywhere.
+- **Missing rows.** The clause must match at most one row (a join would repeat the parent row). With a key declared, a
+  null key reads as absent, and a missing related row (no foreign key constraint, or left out by the child's
+  conditions) still reads the key from this row's columns.
 - **Filtered.** A projection marked with `ProjectionValues.filtered(bean, criteria)` hands the related entity's criteria
   to the clause (`cq.criteria`, as for a collection's `ProjectionList`), and filters this side by them: only the rows
   whose related row matches are returned (`EXISTS` over the same clause), by `fetch`, by `fetchCount` given the
@@ -552,6 +565,22 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Changed: a to-one relation of the rows of a list or a page is a join of the related table (`LEFT JOIN child ON
+<clause>`) that brings its columns, and the relation's JSON is built in the projection of the row, once per row
+returned; it was a lateral subquery building the JSON, which PostgreSQL computed for every row of the related table
+under a hash join. A month of visits with the pet and its customer: 27.6 → 25.3 ms on PostgreSQL 19, 37.1 → 32.6 ms
+on PGlite (the pet shop's API). A list reading most of a small related table pays one JSON per row instead: 5000 rows
+with a relation to 60 units, 12.1 → 13.8 ms on PostgreSQL, 19.4 → 21.9 ms on PGlite. One-row reads and collections
+keep their correlated subqueries, measured again. Internal API: `JsonQuery.projection` takes `ProjectionJoin[]`
+(`LateralJoin` or `ColumnJoin`), and `selectWith`'s last argument is `joined`.
+
+Changed: `Field.in(values)` binds the values as one array, `x = ANY($1)` — the form PostgreSQL makes of an `IN` list —
+so the text of a statement does not change with the size of the list and one prepared statement serves them all. A
+list holding expressions stays `IN (…)`. A select's `LIMIT` is written in the text (a whole number; anything else
+stays bound): bound, the generic plan of a prepared statement takes it for a tenth of the rows, and read a page of a
+thousand sales through nested loops, 6% to 9% slower than the custom plan; written, the generic plan is right, or
+PostgreSQL keeps the custom one.
 
 Added: `distinctValues` with a `label` (`GROUP BY label, value`, a text looked for in the label).
 

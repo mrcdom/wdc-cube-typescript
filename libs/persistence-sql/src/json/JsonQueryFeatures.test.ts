@@ -599,6 +599,92 @@ describe('fetchAndCount: the slice and the total in one statement', () => {
     })
 })
 
+describe('joined relations on every path of a list', () => {
+    const prj = (): Customer => ({ id: PV.i64, unit: { name: PV.str }, phones: [{ number: PV.str }] })
+
+    it('fetchAndCount: joined after the slice, out of the count', async () => {
+        const { items, totalItems } = await CUSTOMERS.fetchAndCount(prj(), noWhere, {
+            executor,
+            orderBy: (t) => [t.ID.desc()],
+            offset: 1,
+            limit: 3
+        })
+        expect(items.map((c) => [c.id, c.unit?.name, c.phones?.length])).toEqual([
+            [4, undefined, 0],
+            [3, 'Harbor', 3],
+            [2, 'Downtown', 1]
+        ])
+        expect(totalItems).toBe(5)
+        const [statement] = log
+        expect(statement).toMatch(/JOIN "CL_CUSTOMER" AS "c\d+" ON "c\d+"\."ID" = "k\d+"\."_k1" LEFT JOIN "CL_UNIT"/)
+        expect(statement).toMatch(/\(SELECT count\(\*\) AS "count" FROM "CL_CUSTOMER" AS "c\d+"\) AS "_total"/)
+    })
+
+    it('fetchAfter and stream: each step joins them', async () => {
+        const first = await CUSTOMERS.fetchAfter(prj(), noWhere, { executor, orderBy: (t) => [t.NAME.asc()], limit: 2 })
+        const second = await CUSTOMERS.fetchAfter(prj(), noWhere, {
+            executor,
+            orderBy: (t) => [t.NAME.asc()],
+            limit: 2,
+            after: first.next
+        })
+        expect([...first.items, ...second.items].map((c) => [c.id, c.unit?.name])).toEqual([
+            [1, 'Downtown'],
+            [2, 'Downtown'],
+            [3, 'Harbor'],
+            [4, undefined]
+        ])
+        expect(log.every((s) => /LEFT JOIN "CL_UNIT" AS "u\d+" ON "u\d+"\."ID" = "c\d+"\."UNIT_ID"/.test(s))).toBe(true)
+        const streamed: (string | undefined)[] = []
+        for await (const c of CUSTOMERS.stream(prj(), noWhere, { executor, orderBy: (t) => [t.ID.asc()], max: 5 })) {
+            streamed.push(c.unit?.name)
+        }
+        expect(streamed).toEqual(['Downtown', 'Downtown', 'Harbor', undefined, undefined])
+    })
+
+    it('a related key too long for an alias: the related object is written value by value', async () => {
+        const longKey = 'aKeyLongerThanTheSixtyThreeBytesPostgresKeepsWholeInAColumnAliasName'
+        type Long = Record<string, unknown>
+        const LONG = new JsonQueryBuilder<Long, EnUnit>()
+            .setAlias('lu')
+            .setBeanFactory(() => ({}))
+            .setTableFactory((alias) => EN_UNIT.as(alias))
+            .addStr(
+                longKey,
+                (b) => b[longKey] as string | undefined,
+                (b, v) => (b[longKey] = v),
+                (t) => t.NAME
+            )
+            .build()
+        const WITH_LONG = new JsonQueryBuilder<{ id?: number; unit?: Long }, EnCustomer>()
+            .setAlias('wl')
+            .setBeanFactory(() => ({}))
+            .setTableFactory((alias) => EN_CUSTOMER.as(alias))
+            .addI64(
+                'id',
+                (b) => b.id,
+                (b, v) => (b.id = v),
+                (t) => t.ID
+            )
+            .addBeanField(
+                'unit',
+                (b) => b.unit,
+                (b, v) => (b.unit = v),
+                LONG,
+                (cq) => cq.where(cq.child.ID.eq(cq.parent.UNIT_ID))
+            )
+            .build()
+        const rows = await WITH_LONG.fetch({ id: PV.i64, unit: { [longKey]: PV.str } }, noWhere, {
+            executor,
+            orderBy: (t) => [t.ID.asc()],
+            limit: 3
+        })
+        expect(rows.map((r) => r.unit?.[longKey])).toEqual(['Downtown', 'Downtown', 'Harbor'])
+        expect(log[0]).toMatch(/LEFT JOIN "CL_UNIT"/)
+        expect(log[0]).toContain('array_to_string')
+    })
+})
+
 describe('the JSON object of a row', () => {
     type Named = Record<string, unknown>
     const longKey = 'aKeyLongerThanTheSixtyThreeBytesPostgresKeepsWholeInAColumnAliasName'

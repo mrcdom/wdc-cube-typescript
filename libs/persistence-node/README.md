@@ -74,6 +74,31 @@ await storeTransactions.required(async (tx) => {
 })
 ```
 
+## Prepared statements
+
+`PgConnectionPool` runs each query and write that has parameters as a named prepared statement of the session: `pg`
+sends `Parse` the first time a text is used on a session, and only `Bind`/`Execute` afterwards. PostgreSQL parses and
+analyses the statement once, and plans it once where its generic plan wins (its own choice after five executions,
+`plan_cache_mode = auto`). A text without parameters goes as before (the simple protocol, where it may hold several
+commands), and so do `BEGIN`, `SET` and DDL.
+
+- **Bounded.** Each session keeps at most 200 statements; the least recently used is closed with the protocol's
+  `Close`, which is no error for a name the session lost and runs even inside an aborted transaction. One cache per
+  session, whatever `PgConnectionPool` lends it.
+- **Invalidation.** A statement whose result type changed under it (`cached plan must not change result type`, after
+  a migration) or that the session lost (`26000`, a pooler that reset it) is closed and run again, prepared anew, once,
+  outside a transaction. Inside one, PostgreSQL has aborted the transaction with the error; the next statement after
+  the rollback prepares a new name.
+- **Configuration.** `new PgConnectionPool(pool, { preparedStatements: { max: 500 } })` changes the bound;
+  `{ preparedStatements: false }` sends every statement unnamed. Turn it off behind a pooler that hands a client
+  another session per transaction without keeping the prepared statements — PgBouncer in transaction or statement mode
+  before 1.21, or with `max_prepared_statements = 0`. PgBouncer 1.21 and later with `max_prepared_statements` keeps
+  them, `Close` included.
+
+Measured through the pet shop's API on PostgreSQL 19: a read of one visit 1.40 → 0.94 ms, a week of visits 8.8 → 7.0
+ms, the dashboard 26.7 → 24.2 ms. Statement by statement, the generic plan won everywhere once the `LIMIT` of a page
+was written in the text (`wdc-persistence-sql`); forcing custom plans kept only the parse.
+
 ## Differences from Java
 
 - Everything is async, and one method per propagation replaces the Java `xxx`/`xxxCall` pairs.
@@ -93,6 +118,10 @@ await storeTransactions.required(async (tx) => {
 ## Changelog
 
 ### Unreleased
+
+Added: prepared statements. `PgConnectionPool` runs the queries and writes with parameters as named prepared
+statements of the session, at most 200 per session (`preparedStatements: { max }`; `false` turns them off). A statement
+whose result type changed, or that the session lost, is prepared anew outside a transaction.
 
 Breaking: `wdc-persistence-domain` is a peer dependency, not a dependency: the application installs it, and every
 library uses that one copy (an exception the library throws is the class the application catches).

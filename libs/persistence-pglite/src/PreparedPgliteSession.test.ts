@@ -18,8 +18,8 @@ async function prepared(): Promise<{ name: string; runs: number; statement: stri
 
 beforeEach(async () => {
     await db.exec(
-        'DEALLOCATE ALL; DROP TABLE IF EXISTS pet; ' +
-            'CREATE TABLE pet (id int PRIMARY KEY, name text NOT NULL, born timestamptz, weight numeric(6, 2), tags jsonb)'
+        'DEALLOCATE ALL; DROP TABLE IF EXISTS pet; CREATE TABLE pet ' +
+            '(id int PRIMARY KEY, name text NOT NULL, born timestamptz, weight numeric(6, 2), tags jsonb)'
     )
     await db.query(`INSERT INTO pet (id, name) SELECT i, 'pet ' || i FROM generate_series(1, 20) AS i`)
 })
@@ -86,7 +86,7 @@ describe('PreparedPgliteSession', () => {
         expect((await session.query(c, [10])).rows).toEqual([{ n: 9 }])
     })
 
-    it('prepares again a statement whose result type changed, or that the database lost, outside a transaction', async () => {
+    it('prepares anew a statement whose result type changed, or that the database lost', async () => {
         const tx = new PgliteTransactionService(db)
         const one = 'SELECT * FROM pet WHERE id = $1'
         expect((await tx.executor.query(one, [1])).rows).toEqual([

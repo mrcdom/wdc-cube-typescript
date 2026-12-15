@@ -204,6 +204,11 @@ export interface ElasticExecutorOptions {
     readonly resolveIndex?: (key: string) => string
     /** Sends `request_cache` with every search (filter-only searches are cached by the shards). */
     readonly requestCache?: boolean
+    /**
+     * Called with each search as it is sent — the physical index, the query, the aggregations — before the server
+     * answers: to log it, or to compare what a query or an aggregate builds with a search written by hand.
+     */
+    readonly onSearch?: (request: { readonly [key: string]: unknown }) => void
 }
 
 /**
@@ -246,6 +251,7 @@ export function elasticExecutor(client: EsSearchClient, options: ElasticExecutor
                           ...(options.requestCache === undefined ? {} : { request_cache: options.requestCache })
                       }
                     : { ...rest, pit }
+            options.onSearch?.(sent)
             return translated(async () => (await search(sent)) as EsSearchResponse)
         },
         ...(open === undefined || close === undefined

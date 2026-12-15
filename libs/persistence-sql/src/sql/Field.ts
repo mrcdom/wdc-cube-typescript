@@ -6,7 +6,7 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { Param, quoteName, quoteText, RawSql, SqlTemplate, type RenderContext, type SqlNode } from './Sql.js'
+import { isSqlNode, Param, quoteName, quoteText, RawSql, SqlTemplate, type RenderContext, type SqlNode } from './Sql.js'
 
 /** A value or an expression of the same type (a nullable column included: comparing with `NULL` is never true). */
 export type FieldOrValue<T> = T | Field<T | null>
@@ -240,6 +240,10 @@ export abstract class Field<T = unknown> implements SqlNode {
 
     /**
      * `this IN (values)`, or `this IN (subquery)`. An empty list is `FALSE`: in nothing, no row is.
+     *
+     * A list of values is one parameter, an array — `this = ANY($1)`, which PostgreSQL makes of an `IN` list anyway —
+     * so the statement's text does not change with the size of the list, and one prepared statement serves them all.
+     * A list holding expressions stays `IN (…)`.
      */
     in(values: readonly FieldOrValue<T>[] | SqlNode): Condition {
         if (!Array.isArray(values)) {
@@ -248,6 +252,10 @@ export abstract class Field<T = unknown> implements SqlNode {
         }
         if (values.length === 0) {
             return FALSE_CONDITION
+        }
+        if (!values.some(isSqlNode)) {
+            const list = [...values]
+            return new TemplateCondition({ render: (ctx) => `${this.render(ctx)} = ANY(${ctx.bind(list)})` })
         }
         const args = values.map(arg)
         return new TemplateCondition({

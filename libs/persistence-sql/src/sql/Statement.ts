@@ -266,7 +266,12 @@ export class Select extends Statement {
             out += ' ORDER BY ' + this.#orderBy.map((s) => s.render(ctx)).join(', ')
         }
         if (this.#limit !== undefined) {
-            out += ' LIMIT ' + ctx.bind(this.#limit)
+            // The limit is written in the text — an integer, the size of a page — so that the plan of a prepared
+            // statement knows it: bound, PostgreSQL's generic plan takes an unknown limit for a tenth of the rows, and
+            // chooses nested loops for a page of a thousand. The offset, of many values, stays bound.
+            out +=
+                ' LIMIT ' +
+                (Number.isSafeInteger(this.#limit) && this.#limit >= 0 ? String(this.#limit) : ctx.bind(this.#limit))
         }
         if (this.#offset !== undefined) {
             out += ' OFFSET ' + ctx.bind(this.#offset)

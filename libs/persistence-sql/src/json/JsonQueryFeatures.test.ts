@@ -323,7 +323,7 @@ describe('root slice', () => {
         )
         expect(page.map((c) => c.name)).toEqual(['Dee', 'Cid'])
         expect(log[0]).toMatch(
-            /FROM \(SELECT "c\d+"\."ID" AS "_k1", "c\d+"\."NAME" AS "_o1", "c\d+"\."ID" AS "_o2" FROM "CL_CUSTOMER" AS "c\d+" ORDER BY "_o1" DESC, "_o2" ASC LIMIT \$\d+ OFFSET \$\d+\) AS "k\d+" JOIN "CL_CUSTOMER" AS "c\d+" ON "c\d+"\."ID" = "k\d+"\."_k1"/
+            /FROM \(SELECT "c\d+"\."ID" AS "_k1", "c\d+"\."NAME" AS "_o1", "c\d+"\."ID" AS "_o2" FROM "CL_CUSTOMER" AS "c\d+" ORDER BY "_o1" DESC, "_o2" ASC LIMIT 2 OFFSET \$\d+\) AS "k\d+" JOIN "CL_CUSTOMER" AS "c\d+" ON "c\d+"\."ID" = "k\d+"\."_k1"/
         )
         // the page is ordered by the values the slice was ordered by
         expect(log[0]).toMatch(/ORDER BY "k\d+"\."_o1" DESC, "k\d+"\."_o2" ASC$/)

@@ -40,10 +40,42 @@ describe('Select', () => {
         const { sql: text, params } = q.toSql()
         expect(text).toBe(
             'SELECT "p"."ID", "p"."NAME" AS "n" FROM "EN_PRODUCT" AS "p" WHERE ("p"."NAME" ILIKE $1 ESCAPE \'\\\' AND ' +
-                '"p"."PRICE" BETWEEN $2 AND $3 AND "p"."ID" IN ($4, $5, $6)) ORDER BY "p"."NAME" ASC, "p"."ID" DESC NULLS LAST ' +
-                'LIMIT $7 OFFSET $8'
+                '"p"."PRICE" BETWEEN $2 AND $3 AND "p"."ID" = ANY($4)) ORDER BY "p"."NAME" ASC, "p"."ID" DESC NULLS LAST ' +
+                'LIMIT 5 OFFSET $5'
         )
-        expect(params).toEqual(['caf%', 1, 10, 1, 2, 3, 5, 10])
+        // the limit in the text (the plan knows the page's size); the offset bound
+        expect(params).toEqual(['caf%', 1, 10, [1, 2, 3], 10])
+    })
+
+    it('binds a limit that is not a whole number, for the database to refuse', () => {
+        const p = EN_PRODUCT.as('p')
+        const { sql: text, params } = select(p.ID).from(p).limit(2.5).toSql()
+        expect(text).toBe('SELECT "p"."ID" FROM "EN_PRODUCT" AS "p" LIMIT $1')
+        expect(params).toEqual([2.5])
+    })
+
+    it('binds a list of values as one array, whatever its size; a list with expressions stays IN', () => {
+        const p = EN_PRODUCT.as('p')
+        const one = select(p.ID)
+            .from(p)
+            .where(p.ID.in([7]))
+            .toSql()
+        const many = select(p.ID)
+            .from(p)
+            .where(p.ID.in([7, 8, 9, 10]))
+            .toSql()
+        expect(one.sql).toBe(many.sql)
+        expect(many.sql).toBe('SELECT "p"."ID" FROM "EN_PRODUCT" AS "p" WHERE "p"."ID" = ANY($1)')
+        expect(many.params).toEqual([[7, 8, 9, 10]])
+        expect(
+            select(p.ID)
+                .from(p)
+                .where(p.ID.in([7, p.PRICE]))
+                .toSql().sql
+        ).toBe('SELECT "p"."ID" FROM "EN_PRODUCT" AS "p" WHERE "p"."ID" IN ($1, "p"."PRICE")')
+        expect(select(p.ID).from(p).where(p.ID.in([])).toSql().sql).toBe(
+            'SELECT "p"."ID" FROM "EN_PRODUCT" AS "p" WHERE FALSE'
+        )
     })
 
     it('leaves the WHERE out for no condition', () => {

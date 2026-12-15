@@ -11,5 +11,15 @@ export {
     type PgliteExecutor,
     type PgliteQueryResult,
     type PgliteResult,
-    type PgliteSession
+    type PgliteSession,
+    type PgliteTransactionOptions
 } from './PgliteTransactionService.js'
+export {
+    DEFAULT_MAX_PREPARED,
+    isPgliteProtocol,
+    PreparedPgliteSession,
+    type PgliteBackendMessage,
+    type PgliteProtocol,
+    type PreparedPgliteOptions
+} from './PreparedPgliteSession.js'
+export type { PendingDatabase } from './opening.js'

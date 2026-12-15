@@ -56,7 +56,7 @@ describe('CriterionTranslator', () => {
             ['LT', [1], '"EN_PRODUCT"."PRICE" < 1'],
             ['LE', [1], '"EN_PRODUCT"."PRICE" <= 1'],
             ['BETWEEN', [1, 2], '"EN_PRODUCT"."PRICE" BETWEEN 1 AND 2'],
-            ['IN', [1, 2], '"EN_PRODUCT"."PRICE" IN (1, 2)'],
+            ['IN', [1, 2], '"EN_PRODUCT"."PRICE" = ANY([1,2])'],
             ['IS_NULL', [], '"EN_PRODUCT"."PRICE" IS NULL'],
             ['IS_NOT_NULL', [], '"EN_PRODUCT"."PRICE" IS NOT NULL']
         ]
@@ -85,7 +85,7 @@ describe('CriterionTranslator', () => {
         const c = new Criterion<Search, number>(s, 'n')
         c.in([1, 2])
         expect(text(CriterionTranslator.translate(EN_USER.NAME, c, (v) => `#${v}`))).toBe(
-            '"EN_USER"."NAME" IN ("#1", "#2")'
+            '"EN_USER"."NAME" = ANY(["#1","#2"])'
         )
     })
 
@@ -182,7 +182,7 @@ describe('CriterionTranslator', () => {
 
     it('in a list holding nothing matches the values, or nothing', () => {
         expect(text(CriterionTranslator.translate(name, restored('IN', 'a', null).term))).toBe(
-            '("EN_USER"."NAME" IN ("a") OR "EN_USER"."NAME" IS NULL)'
+            '("EN_USER"."NAME" = ANY(["a"]) OR "EN_USER"."NAME" IS NULL)'
         )
         expect(text(CriterionTranslator.translate(name, restored('IN', null).term))).toBe('"EN_USER"."NAME" IS NULL')
         expect(text(CriterionTranslator.translate(name, restored('IN').term))).toBe('FALSE')

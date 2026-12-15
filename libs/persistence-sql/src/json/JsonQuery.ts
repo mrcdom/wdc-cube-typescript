@@ -8,7 +8,7 @@
 
 import type { Condition, Field, SortField } from '../sql/Field.js'
 import type { Select, SqlExecutor } from '../sql/Statement.js'
-import type { Table } from '../sql/Table.js'
+import type { Table, TableLike } from '../sql/Table.js'
 import type { AggregateRow, AggregateSpec } from './JsonAggregate.js'
 import type { JsonText } from './JsonText.js'
 import type {
@@ -97,6 +97,18 @@ export interface LateralJoin {
 }
 
 /**
+ * A to-one relation joined as a table — `LEFT JOIN <table> ON <on>` — whose columns the projection of the row reads
+ * (internal use).
+ */
+export interface ColumnJoin {
+    readonly table: TableLike
+    readonly on: Condition
+}
+
+/** A join a projection asks the query that reads its rows to put in its `FROM` (internal use). */
+export type ProjectionJoin = LateralJoin | ColumnJoin
+
+/**
  * Built instance of a {@link JsonQueryBuilder}, ready for use.
  *
  * @typeParam B bean type
@@ -126,15 +138,15 @@ export interface JsonQuery<B, T extends Table> {
     select(prjBean: B | null | undefined, whereClause: WhereClause<T>, options?: FetchOptions<T>): Select
 
     /**
-     * Builds the SELECT query with a context and an aggregation flag (internal use). With `lateral`, the to-one
-     * relations of its rows may be read through lateral joins; without, through correlated subqueries.
+     * Builds the SELECT query with a context and an aggregation flag (internal use). With `joined`, the to-one
+     * relations of its rows are joined (see {@link projection}); without, they are correlated subqueries.
      */
     selectWith(
         ctx: QueryContext,
         prjBean: B | null | undefined,
         whereClause: WhereClause<T>,
         isAgg: boolean,
-        lateral?: boolean
+        joined?: boolean
     ): Select
 
     /**
@@ -181,10 +193,10 @@ export interface JsonQuery<B, T extends Table> {
 
     /**
      * Generates the JSON projection field for the table. With `joins`, the to-one relations that need the other side
-     * are read through lateral joins, added to the list for the caller to put in its `FROM`; without, through
-     * correlated scalar subqueries.
+     * are joined — their tables, whose columns the projection reads, or lateral subqueries — and the joins are added
+     * to the list, in order, for the caller to put in its `FROM`; without, they are correlated scalar subqueries.
      */
-    projection(ctx: QueryContext, table: T, prjBean: B | null | undefined, joins?: LateralJoin[]): Field<string>
+    projection(ctx: QueryContext, table: T, prjBean: B | null | undefined, joins?: ProjectionJoin[]): Field<string>
 
     /**
      * Whether the projection asks for any field outside the given list.

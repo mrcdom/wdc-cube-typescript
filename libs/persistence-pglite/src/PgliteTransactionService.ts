@@ -14,6 +14,9 @@ import {
 } from 'wdc-persistence-domain'
 import type { AfterCommitTask, TransactionContext, TransactionService, TransactionWork } from 'wdc-persistence-domain'
 
+import { isPending, opener, type PendingDatabase } from './opening.js'
+import { isPgliteProtocol, PreparedPgliteSession, type PreparedPgliteOptions } from './PreparedPgliteSession.js'
+
 /**
  * The part of a PGlite database this service uses. `PGlite` and `PGliteWorker` (`@electric-sql/pglite`) both fit it,
  * so this package needs neither their code nor their types.
@@ -40,6 +43,17 @@ export interface PgliteQueryResult<R = Record<string, unknown>> {
  */
 export interface PgliteExecutor {
     query<R = Record<string, unknown>>(sql: string, params?: readonly unknown[]): Promise<PgliteQueryResult<R>>
+}
+
+/** Options of a {@link PgliteTransactionService}. */
+export interface PgliteTransactionOptions {
+    /**
+     * Named prepared statements, when the session is the PGlite database itself, or a database not open yet that
+     * turns out to be one (on by default): each query or write is prepared once and its plan reused (see
+     * {@link PreparedPgliteSession}). `{ max }` bounds how many stay prepared; `false` runs every statement through
+     * PGlite's `query`. A session that wraps the database gets them by being a `PreparedPgliteSession`.
+     */
+    readonly preparedStatements?: boolean | PreparedPgliteOptions
 }
 
 /** Message of the `TransactionSystemException` thrown to the opener of a transaction a failed call doomed. */
@@ -108,8 +122,32 @@ export class PgliteTransactionService implements TransactionService {
     /** Runs the repositories' statements: in the current transaction, or on their own (autocommit). */
     readonly executor: PgliteExecutor
 
-    constructor(session: PgliteSession) {
-        this.#session = session
+    /**
+     * @param session the PGlite database (or any session with its `query`), or one not open yet: the promise of it, or
+     *                a function that opens it (`() => PGlite.create(…)`). A pending database is opened on the first
+     *                statement — once, however many ask at the same time — and kept; a failure to open is thrown to
+     *                the statements that waited for it, and the next statement opens again (a function is called
+     *                again). Once open, it is prepared as the database given directly would be.
+     */
+    constructor(session: PgliteSession | PendingDatabase<PgliteSession>, options: PgliteTransactionOptions = {}) {
+        const preparedOption = options.preparedStatements ?? true
+        const prepared = (db: PgliteSession): PgliteSession =>
+            preparedOption !== false && isPgliteProtocol(db)
+                ? new PreparedPgliteSession(db, preparedOption === true ? {} : preparedOption)
+                : db
+        if (isPending(session)) {
+            const open = opener(session)
+            // an opening that succeeded is kept: from then on, the statements go straight to the session
+            let opened: PgliteSession | undefined
+            this.#session = {
+                query<R>(sql: string, params?: unknown[]): Promise<PgliteResult<R>> {
+                    if (opened !== undefined) return opened.query<R>(sql, params)
+                    return open().then((db) => (opened ??= prepared(db)).query<R>(sql, params))
+                }
+            }
+        } else {
+            this.#session = prepared(session)
+        }
         const current = () => this.#current()
         this.#handle = Object.freeze({
             setRollbackOnly(): void {

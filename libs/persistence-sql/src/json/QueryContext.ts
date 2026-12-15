@@ -131,6 +131,14 @@ export class QueryContext {
     }
 
     /**
+     * Forgets the select that read the table: the joins asked for it from now on wait for the next {@link attachJoins}
+     * (internal use: a select made only to gather conditions, whose table another select then reads).
+     */
+    detachJoins(table: TableLike): void {
+        this.#readers.delete(table.qualifier)
+    }
+
+    /**
      * Refuses a statement with a join asked for a table that no select of it reads: its columns would refer to an
      * alias the statement does not declare.
      *

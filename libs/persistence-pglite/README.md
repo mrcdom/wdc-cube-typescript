@@ -54,6 +54,24 @@ await transactions.required(async (tx) => {
 })
 ```
 
+### A database opened later
+
+The service also takes a database that is not open yet: the promise of it, or a function that opens it. A ready
+image loaded asynchronously, or a database opened in the browser on the first request, needs no wrapper:
+
+```ts
+// opened on the first statement: the ready image, fetched only then
+const transactions = new PgliteTransactionService(async () => PGlite.create({ loadDataDir: await image() }))
+// or: new PgliteTransactionService(PGlite.create('idb://my-app'))
+```
+
+- The database is opened on the first statement (a `BEGIN` included), once; the statements that come meanwhile wait
+  for that same opening, and then run on the database it gave.
+- A failure to open is thrown to the statement that asked for it, and not kept: the next statement opens again (the
+  function is called again). A promise cannot be opened again: a rejected one answers its error to every statement.
+- Once open, the database is prepared as one given directly is (see [Prepared statements](#prepared-statements)); a
+  session that is not a PGlite of this thread runs as it is.
+
 ## One session
 
 PGlite is a single PostgreSQL session, and the service owns it: it sends `BEGIN`, `COMMIT` and `ROLLBACK`, and every
@@ -79,6 +97,25 @@ statement of the `executor` runs on it. Two consequences:
   under a transaction, the work runs, but a statement or a new transaction throws the same exception, since on the
   session it would join the suspended transaction. Its message says PGlite is a single session.
 
+## Prepared statements
+
+Given the PGlite database itself, the service runs each query and write as a named prepared statement: PGlite parses
+and describes it once, then each run is one call into the database — `Bind`, `Describe`, `Execute` and `Sync` — where
+PGlite's own `query` makes five, and PostgreSQL plans it once where its generic plan wins (its own choice after five
+executions). Transaction control, settings and DDL go through `query`. Values and rows are converted by PGlite's own
+serializers and parsers, as `query` does.
+
+- At most 200 statements stay prepared (`new PgliteTransactionService(db, { preparedStatements: { max: 500 } })`); the
+  least recently used is closed. `{ preparedStatements: false }` turns them off.
+- A statement whose result type changed under it (DDL) or that the database lost (`DEALLOCATE ALL`) is prepared anew,
+  outside a transaction.
+- A database opened later — its promise, or a function that opens it — gets them too, once it is open (see
+  [A database opened later](#a-database-opened-later)). A session that wraps the database gets them by being a
+  `PreparedPgliteSession` over it, and so does a `PGliteWorker`, which the service leaves unprepared on its own.
+
+Measured through the pet shop's API on PGlite: a read of one visit 0.96 → 0.29 ms, a sale 0.94 → 0.29 ms, the
+dashboard 53.3 → 45.7 ms; in `wdc-persistence-sql`'s bench, a read of one row 0.30 → 0.06 ms.
+
 ## In the browser
 
 - **Download.** PGlite is about 3 MB of WebAssembly, compressed, and takes a few hundred milliseconds to open the first
@@ -103,6 +140,14 @@ transaction.
 ## Changelog
 
 ### Unreleased
+
+Added: a database opened later. `PgliteTransactionService` and `PreparedPgliteSession` take the promise of the
+database, or a function that opens it (`PendingDatabase`): opened once on the first statement, a failure thrown to it
+and opened again on the next; once open, prepared as the database given directly.
+
+Added: prepared statements. Given the PGlite database itself, `PgliteTransactionService` runs the queries and writes
+as named prepared statements (`PreparedPgliteSession`), at most 200 (`preparedStatements: { max }`; `false` turns them
+off). A session that wraps the database builds a `PreparedPgliteSession` over it.
 
 Breaking: `wdc-persistence-domain` is a peer dependency, not a dependency: the application installs it, and every
 library uses that one copy.

@@ -2,6 +2,8 @@ import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ProjectionValues } from 'wdc-persistence-domain'
+import { PgConnectionPool } from 'wdc-persistence-node/pg'
+import { PreparedPgliteSession } from 'wdc-persistence-pglite'
 
 import type { SqlExecutor, SqlRow } from '../sql/Statement.js'
 import { Table } from '../sql/Table.js'
@@ -11,9 +13,10 @@ import { JsonQueryBuilder } from './JsonQueryBuilder.js'
 import { parseJsonText } from './JsonText.js'
 import { PostgresJsonDialect } from './PostgresJsonDialect.js'
 
-// Measurements of the query shapes, on 5000 rows: to-one relations through lateral joins against correlated
-// subqueries, the root slice cut over the key against LIMIT/OFFSET on the projected query, and the native JSON.parse
-// against the exact parser. Run with WDC_BENCH=1 (PGlite) and WDC_PG_URL (PostgreSQL); the numbers go to the console.
+// Measurements of the query shapes, on 5000 rows: to-one relations joined (their columns, the JSON built in the row's
+// projection) against correlated subqueries, the root slice cut over the key against LIMIT/OFFSET on the projected
+// query, the native JSON.parse against the exact parser, and statements sent unnamed against prepared (their plans
+// reused). Run with WDC_BENCH=1 (PGlite) and WDC_PG_URL (PostgreSQL), --silent=false; the numbers go to the console.
 
 const PV = ProjectionValues.INSTANCE
 const ROWS = 5000
@@ -147,16 +150,24 @@ async function median(runs: number, work: () => Promise<unknown>): Promise<numbe
     return Math.round(times[Math.floor(times.length / 2)] * 100) / 100
 }
 
-function bench(name: string, connect: () => Promise<{ executor: SqlExecutor; close: () => Promise<void> }>) {
+/** The executors of a database: statements sent unnamed, and prepared (named, their plans reused). */
+interface Connected {
+    readonly executor: SqlExecutor
+    readonly prepared: SqlExecutor
+    close(): Promise<void>
+}
+
+function bench(name: string, connect: () => Promise<Connected>) {
     describe(name, () => {
         let executor: SqlExecutor
+        let prepared: SqlExecutor
         let close: () => Promise<void>
         beforeAll(async () => {
-            ;({ executor, close } = await connect())
+            ;({ executor, prepared, close } = await connect())
         }, 60_000)
         afterAll(() => close?.())
 
-        it('to-one relations: lateral join against correlated subquery', async () => {
+        it('to-one relations: joined against correlated subquery', async () => {
             const lateral = mappings(PostgresJsonDialect.INSTANCE, () => executor).customers
             const scalar = mappings(noLateral, () => executor).customers
             const prj = (): BenchCustomer => ({
@@ -174,7 +185,7 @@ function bench(name: string, connect: () => Promise<{ executor: SqlExecutor; clo
             const timeScalar = await median(9, () => all(scalar))
             const timeLateral = await median(9, () => all(lateral))
             console.log(
-                `[${name}] ${ROWS} rows, 2 to-one relations (3 joins): subquery ${timeScalar} ms, lateral ${timeLateral} ms`
+                `[${name}] ${ROWS} rows, 2 to-one relations (3 joins): subquery ${timeScalar} ms, joined ${timeLateral} ms`
             )
         }, 300_000)
 
@@ -188,7 +199,7 @@ function bench(name: string, connect: () => Promise<{ executor: SqlExecutor; clo
                 referrer: { id: PV.i64, name: PV.str, unit: { name: PV.str } }
             })
             type Q = JsonQuery<BenchCustomer, EnBenchCustomer>
-            // one row: without a limit the root keeps its lateral joins; with limit 1 (fetchById) they are subqueries
+            // one row: without a limit the root joins its relations; with limit 1 (fetchById) they are subqueries
             const one = (q: Q) => q.fetch(prj(), (t, s) => s.where(t.ID.eq(4001)))
             const oneById = (q: Q) => q.fetch(prj(), (t, s) => s.where(t.ID.eq(4001)), { limit: 1 })
             expect(await oneById(lateral.customers)).toEqual(await one(lateral.customers))
@@ -196,7 +207,7 @@ function bench(name: string, connect: () => Promise<{ executor: SqlExecutor; clo
             const timeOne = await median(51, () => one(lateral.customers))
             const timeById = await median(51, () => oneById(lateral.customers))
             console.log(
-                `[${name}] one row by id: subquery ${timeSub} ms, lateral ${timeOne} ms; ` +
+                `[${name}] one row by id: subquery ${timeSub} ms, joined ${timeOne} ms; ` +
                     `limit 1 as fetchById (subquery) ${timeById} ms`
             )
             const page = (q: Q) => q.fetch(prj(), () => undefined, { orderBy: (t) => [t.ID.asc()], limit: 50 })
@@ -209,7 +220,7 @@ function bench(name: string, connect: () => Promise<{ executor: SqlExecutor; clo
                 expect(await work(lateral.customers)).toEqual(await work(scalar.customers))
                 const timeScalar = await median(runs, () => work(scalar.customers))
                 const timeLateral = await median(runs, () => work(lateral.customers))
-                console.log(`[${name}] ${label}: subquery ${timeScalar} ms, lateral ${timeLateral} ms`)
+                console.log(`[${name}] ${label}: subquery ${timeScalar} ms, joined ${timeLateral} ms`)
             }
             // a collection whose elements have to-one relations: the units with their customers and referrers
             const list = (units: number) => () =>
@@ -222,6 +233,38 @@ function bench(name: string, connect: () => Promise<{ executor: SqlExecutor; clo
                 const elements = rows.reduce((n, u) => n + (u.customers?.length ?? 0), 0)
                 const time = await median(15, list(units))
                 console.log(`[${name}] ${units} units, ${elements} customers with a referrer each: ${time} ms`)
+            }
+        }, 300_000)
+
+        it('statements: unnamed against prepared, their plans reused', async () => {
+            const unnamed = mappings(PostgresJsonDialect.INSTANCE, () => executor).customers
+            const named = mappings(PostgresJsonDialect.INSTANCE, () => prepared).customers
+            const prj = (): BenchCustomer => ({
+                id: PV.i64,
+                name: PV.str,
+                unit: { id: PV.i64, name: PV.str },
+                referrer: { id: PV.i64, name: PV.str, unit: { name: PV.str } }
+            })
+            type Q = JsonQuery<BenchCustomer, EnBenchCustomer>
+            let id = 0
+            // a different row each time: the same text, other values
+            const byId = (q: Q) => q.fetch(prj(), (t, s) => s.where(t.ID.eq(1 + (id++ % ROWS))), { limit: 1 })
+            const page = (q: Q) =>
+                q.fetch(prj(), (t, s) => s.where(t.ID.gt(id++ % 4000)), { orderBy: (t) => [t.ID.asc()], limit: 50 })
+            const ids = (q: Q) =>
+                q.fetch(prj(), (t, s) => s.where(t.ID.in([1, 2, 3, 4, 5, 6, 7].slice(0, 1 + (id++ % 7)))))
+            for (const [label, work, runs] of [
+                ['one row by id', byId, 101],
+                ['a page of 50', page, 51],
+                ['1 to 7 rows by an id list', ids, 101]
+            ] as const) {
+                id = 0
+                const read = await work(named)
+                id = 0
+                expect(read).toEqual(await work(unnamed))
+                const timeUnnamed = await median(runs, () => work(unnamed))
+                const timeNamed = await median(runs, () => work(named))
+                console.log(`[${name}] ${label}: unnamed ${timeUnnamed} ms, prepared ${timeNamed} ms`)
             }
         }, 300_000)
 
@@ -268,10 +311,17 @@ describe.skipIf(!BENCH)('bench', () => {
     bench('PGlite', async () => {
         const db = new PGlite()
         await db.exec(DDL)
+        const session = new PreparedPgliteSession(db)
         return {
             executor: {
                 async query(text, params) {
                     const result = await db.query<SqlRow>(text, params as unknown[])
+                    return { rows: result.rows, rowCount: result.affectedRows }
+                }
+            },
+            prepared: {
+                async query(text, params) {
+                    const result = await session.query<SqlRow>(text, params as unknown[])
                     return { rows: result.rows, rowCount: result.affectedRows }
                 }
             },
@@ -288,8 +338,19 @@ describe.skipIf(!BENCH || !PG_URL)('bench', () => {
         await admin.query(`CREATE SCHEMA "${schema}"`)
         const pool = new pg.Pool({ connectionString: PG_URL, options: `-c search_path="${schema}"`, max: 2 })
         await pool.query(DDL)
+        const named = new PgConnectionPool(pool)
         return {
             executor: pool as unknown as SqlExecutor,
+            prepared: {
+                async query(text, params) {
+                    const connection = await named.acquire()
+                    try {
+                        return await connection.query(text, params)
+                    } finally {
+                        connection.release()
+                    }
+                }
+            },
             close: async () => {
                 await pool.end()
                 await admin.query(`DROP SCHEMA "${schema}" CASCADE`)

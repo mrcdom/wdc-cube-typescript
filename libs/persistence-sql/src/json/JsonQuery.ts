@@ -125,8 +125,17 @@ export interface JsonQuery<B, T extends Table> {
      */
     select(prjBean: B | null | undefined, whereClause: WhereClause<T>, options?: FetchOptions<T>): Select
 
-    /** Builds the SELECT query with a context and an aggregation flag (internal use). */
-    selectWith(ctx: QueryContext, prjBean: B | null | undefined, whereClause: WhereClause<T>, isAgg: boolean): Select
+    /**
+     * Builds the SELECT query with a context and an aggregation flag (internal use). With `lateral`, the to-one
+     * relations of its rows may be read through lateral joins; without, through correlated subqueries.
+     */
+    selectWith(
+        ctx: QueryContext,
+        prjBean: B | null | undefined,
+        whereClause: WhereClause<T>,
+        isAgg: boolean,
+        lateral?: boolean
+    ): Select
 
     /**
      * `SELECT 1 FROM table WHERE …`, with the filters of the projection's relations: the body of an `EXISTS` over this

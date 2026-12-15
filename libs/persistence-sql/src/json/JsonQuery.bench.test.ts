@@ -40,6 +40,7 @@ class EnBenchCustomer extends Table {
 interface BenchUnit {
     id?: number
     name?: string
+    customers?: BenchCustomer[]
 }
 interface BenchCustomer {
     id?: number
@@ -62,10 +63,13 @@ ANALYZE "BENCH_UNIT"; ANALYZE "BENCH_CUSTOMER";
 `
 
 function mappings(dialect: JsonDialect, executor: () => SqlExecutor) {
-    const units = new JsonQueryBuilder<BenchUnit, EnBenchUnit>()
+    const units: JsonQuery<BenchUnit, EnBenchUnit> = new JsonQueryBuilder<BenchUnit, EnBenchUnit>()
         .setAlias('u')
         .setBeanFactory(() => ({}))
         .setTableFactory((alias) => new EnBenchUnit(alias))
+        .setExecutor(executor)
+        .setDialect(dialect)
+        .setOrdering((t) => [t.ID.asc()])
         .addI64(
             'id',
             (b) => b.id,
@@ -78,6 +82,7 @@ function mappings(dialect: JsonDialect, executor: () => SqlExecutor) {
             (b, v) => (b.name = v),
             (t) => t.NAME
         )
+        .lazy((qb) => qb.addBeanListField('customers', customers, (cq) => cq.child.UNIT_ID.eq(cq.parent.ID)))
         .build()
     const customers: JsonQuery<BenchCustomer, EnBenchCustomer> = new JsonQueryBuilder<BenchCustomer, EnBenchCustomer>()
         .setAlias('c')
@@ -121,8 +126,9 @@ function mappings(dialect: JsonDialect, executor: () => SqlExecutor) {
                 (key) => key.addI64('id', (t) => t.REFERRER_ID)
             )
         })
+        .setOrdering((t) => [t.ID.asc()])
         .build()
-    return customers
+    return { customers, units }
 }
 
 const noLateral: JsonDialect = Object.assign(Object.create(PostgresJsonDialect.INSTANCE) as JsonDialect, {
@@ -138,7 +144,7 @@ async function median(runs: number, work: () => Promise<unknown>): Promise<numbe
         times.push(performance.now() - start)
     }
     times.sort((a, b) => a - b)
-    return Math.round(times[Math.floor(times.length / 2)] * 10) / 10
+    return Math.round(times[Math.floor(times.length / 2)] * 100) / 100
 }
 
 function bench(name: string, connect: () => Promise<{ executor: SqlExecutor; close: () => Promise<void> }>) {
@@ -151,8 +157,8 @@ function bench(name: string, connect: () => Promise<{ executor: SqlExecutor; clo
         afterAll(() => close?.())
 
         it('to-one relations: lateral join against correlated subquery', async () => {
-            const lateral = mappings(PostgresJsonDialect.INSTANCE, () => executor)
-            const scalar = mappings(noLateral, () => executor)
+            const lateral = mappings(PostgresJsonDialect.INSTANCE, () => executor).customers
+            const scalar = mappings(noLateral, () => executor).customers
             const prj = (): BenchCustomer => ({
                 id: PV.i64,
                 name: PV.str,
@@ -172,8 +178,55 @@ function bench(name: string, connect: () => Promise<{ executor: SqlExecutor; clo
             )
         }, 300_000)
 
+        it('to-one relations at the root: one row, a page, and inside a collection', async () => {
+            const lateral = mappings(PostgresJsonDialect.INSTANCE, () => executor)
+            const scalar = mappings(noLateral, () => executor)
+            const prj = (): BenchCustomer => ({
+                id: PV.i64,
+                name: PV.str,
+                unit: { id: PV.i64, name: PV.str },
+                referrer: { id: PV.i64, name: PV.str, unit: { name: PV.str } }
+            })
+            type Q = JsonQuery<BenchCustomer, EnBenchCustomer>
+            // one row: without a limit the root keeps its lateral joins; with limit 1 (fetchById) they are subqueries
+            const one = (q: Q) => q.fetch(prj(), (t, s) => s.where(t.ID.eq(4001)))
+            const oneById = (q: Q) => q.fetch(prj(), (t, s) => s.where(t.ID.eq(4001)), { limit: 1 })
+            expect(await oneById(lateral.customers)).toEqual(await one(lateral.customers))
+            const timeSub = await median(51, () => one(scalar.customers))
+            const timeOne = await median(51, () => one(lateral.customers))
+            const timeById = await median(51, () => oneById(lateral.customers))
+            console.log(
+                `[${name}] one row by id: subquery ${timeSub} ms, lateral ${timeOne} ms; ` +
+                    `limit 1 as fetchById (subquery) ${timeById} ms`
+            )
+            const page = (q: Q) => q.fetch(prj(), () => undefined, { orderBy: (t) => [t.ID.asc()], limit: 50 })
+            const deep = (q: Q) =>
+                q.fetch(prj(), () => undefined, { orderBy: (t) => [t.NAME.asc(), t.ID.asc()], offset: 4000, limit: 50 })
+            for (const [label, work, runs] of [
+                ['a page of 50 by id', page, 31],
+                ['a page of 50 at offset 4000 by name', deep, 31]
+            ] as const) {
+                expect(await work(lateral.customers)).toEqual(await work(scalar.customers))
+                const timeScalar = await median(runs, () => work(scalar.customers))
+                const timeLateral = await median(runs, () => work(lateral.customers))
+                console.log(`[${name}] ${label}: subquery ${timeScalar} ms, lateral ${timeLateral} ms`)
+            }
+            // a collection whose elements have to-one relations: the units with their customers and referrers
+            const list = (units: number) => () =>
+                lateral.units.fetch(
+                    { id: PV.i64, customers: [{ id: PV.i64, name: PV.str, referrer: { name: PV.str } }] },
+                    (t, s) => s.where(t.ID.le(units))
+                )
+            for (const units of [6, 60]) {
+                const rows = await list(units)()
+                const elements = rows.reduce((n, u) => n + (u.customers?.length ?? 0), 0)
+                const time = await median(15, list(units))
+                console.log(`[${name}] ${units} units, ${elements} customers with a referrer each: ${time} ms`)
+            }
+        }, 300_000)
+
         it('root slice: cut over the key against LIMIT/OFFSET on the projected query', async () => {
-            const q = mappings(PostgresJsonDialect.INSTANCE, () => executor)
+            const q = mappings(PostgresJsonDialect.INSTANCE, () => executor).customers
             const prj = (): BenchCustomer => ({ id: PV.i64, name: PV.str, unit: { name: PV.str } })
             const old = () => q.fetch(prj(), (t, s) => s.orderBy(t.NAME.asc(), t.ID.asc()).limit(50).offset(4000))
             const sliced = () =>
@@ -191,7 +244,7 @@ function bench(name: string, connect: () => Promise<{ executor: SqlExecutor; clo
         }, 300_000)
 
         it('parsing: JSON.parse against the exact parser', async () => {
-            const q = mappings(PostgresJsonDialect.INSTANCE, () => executor)
+            const q = mappings(PostgresJsonDialect.INSTANCE, () => executor).customers
             const query = q.select({ id: PV.i64, name: PV.str, unit: { id: PV.i64, name: PV.str } }, () => undefined)
             const rows = await query.fetch(executor)
             const texts = rows.map((r) => String(r['c_json']))

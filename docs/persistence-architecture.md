@@ -200,8 +200,11 @@ const books = await repos.books.fetch(
    - **Each row comes back as one JSON text** built by the database, shaped like the projection: a row whose column
      aliases are the keys, converted whole by `to_json`. Why this form, and what it was measured against, is in
      [How the JSON is built, and why](#how-the-json-is-built-and-why).
-   - **A to-one relation** is a lateral join, which PostgreSQL turns into an ordinary join. A relation projected by
-     its key alone is built from the foreign key column, with no join.
+   - **A to-one relation** is a lateral join, which PostgreSQL turns into an ordinary join. In a read of one row
+     (`limit: 1`) and inside a collection it is a correlated subquery instead: for one row the joins cost more to plan
+     than they save, and a collection's subquery runs once per parent row, so a join there would be planned once per
+     parent row too. A relation projected by its key alone is built from the foreign key column,
+     with no join.
    - **A collection** is a correlated subselect with its own criteria, ordering and slice, aggregated into a JSON
      array.
    - **Values are always bound parameters** (`$1`), never inlined, and identifiers are quoted.

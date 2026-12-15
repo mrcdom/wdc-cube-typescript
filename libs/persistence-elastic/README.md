@@ -316,12 +316,13 @@ const rows = await SALES.aggregate(
 - **Ranges and named conditions:** `Group.ranges` and `Group.cases` have no source in the `composite` aggregation, so
   each of their groups is read apart: with its condition (a case's without those before it, so a document is in the
   first it meets) and one reading more for the null group. Several such keys read every combination, up to 256.
-- **Measures:** `count`, `countDistinct`, `sum`, `avg`, `min`, `max`, `first`, `last`, and
-  `Measure.filtered(measure, condition)`, a measure over the documents of the group that match a query too (SQL's
-  `FILTER (WHERE …)`). As in SQL, a `sum` over no values is `null`, a count over none is 0 (a `sum` is read as a
-  `stats`, its sum with the values it saw, in one aggregation); a `sum` of a `dec` field
-  keeps its scale as text; `scale` rounds half away from zero. `first(over, by)` is a `top_hits` of one document,
-  sorted by `by`, among those that have it, reading `over` from its doc values.
+- **Measures:** `count`, `countDistinct`, `sum`, `avg`, `min`, `max`, `first`, `last`, and `Measure.filtered(measure,
+  condition)`, a measure over the documents of the group that match a query too (SQL's `FILTER (WHERE …)`); the measures
+  filtered by the same condition (the same query) share one `filter`, so a group tests it once, and a filtered count is
+  that filter's documents. As in SQL, a `sum` over no values is `null`, a count over none is 0 (a `sum` is read as a
+  `stats`, its sum with the values it saw, in one aggregation); a `sum` of a `dec` field keeps its scale as text;
+  `scale` rounds half away from zero. `first(over, by)` is a `top_hits` of one document, sorted by `by`, among those
+  that have it, reading `over` from its doc values.
 - **A top-N per group:** `per: ['region']` with a `limit` keeps the first `limit` groups of each region, in the
   order asked for — over every group read, so exact.
 - **Over the elements of a nested list:** a name `list.field` is a field of the elements of a nested list. The
@@ -477,6 +478,8 @@ Changed: a `sum` is read as a `stats` (its sum and the values it saw, in one agg
 the answer is the same, and a key past its bound, or more buckets than a response holds, is read by the composite
 one. The aggregations stand at the top of the search unless the reading has conditions of its own, instead of inside a
 `filter` of `match_all`.
+
+Changed: the measures filtered by the same condition share one `filter` aggregation.
 
 Added: `required` on a field: in every document. An aggregate reads no null group of a key over it, and sums it by
 `sum`.

@@ -323,8 +323,9 @@ async function exactRows(
                 { _d: { terms: { field: field.exact } } } // no missing_bucket: a null value is no value
             ]
             const filters: { [name: string]: object } = {}
+            const named = filterNames(ofField)
             for (const p of ofField) {
-                if (p.measure.where !== undefined) filters[`f${p.index}`] = { filter: p.measure.where }
+                if (p.measure.where !== undefined) filters[named.get(p.index)!] = { filter: p.measure.where }
             }
             let readPairs = 0
             await drain(reading, variant.conditions, pairs, filters, (bucket) => {
@@ -334,7 +335,8 @@ async function exactRows(
                 const key = rowKey({ ...variant.keys, ...keysOf(sourced, bucket) })
                 const tally = counts.get(key) ?? ofField.map(() => 0)
                 ofField.forEach((p, i) => {
-                    const node = p.measure.where === undefined ? bucket : (bucket[`f${p.index}`] as Bucket | undefined)
+                    const node =
+                        p.measure.where === undefined ? bucket : (bucket[named.get(p.index)!] as Bucket | undefined)
                     if ((node?.doc_count ?? 0) > 0) tally[i]!++
                 })
                 counts.set(key, tally)
@@ -384,12 +386,13 @@ async function approximateRows(
     }
     const field = group.field!
     const aggs = metricAggs(plans)
+    const filter = filterNames(plans).get(plan.index)
     const metric =
         plan.measure.fn === 'count'
-            ? plan.measure.where === undefined
+            ? filter === undefined
                 ? '_count'
-                : `f${plan.index}>_count`
-            : `${plan.measure.where === undefined ? '' : `f${plan.index}>`}s${plan.index}${
+                : `${filter}>_count`
+            : `${filter === undefined ? '' : `${filter}>`}s${plan.index}${
                   plan.measure.fn === 'sum' && plan.field?.required !== true ? '.sum' : ''
               }`
     const node = await readOnce(reading, [], {
@@ -717,9 +720,27 @@ function keysOf(groups: readonly Group[], bucket: Bucket): { [name: string]: Agg
     return keys
 }
 
-/** The aggregations of the measures that a bucket computes; a filtered one inside a `filter`. */
+/**
+ * The `filter` of each filtered measure, by its index: one per condition (the same query, as JSON), named after the
+ * first measure with it — so that a bucket tests a condition once, however many measures it filters.
+ */
+function filterNames(plans: readonly Plan[]): Map<number, string> {
+    const byCondition = new Map<string, string>()
+    const names = new Map<number, string>()
+    for (const p of plans) {
+        if (p.measure.where === undefined) continue
+        const key = JSON.stringify(p.measure.where)
+        const name = byCondition.get(key) ?? `f${p.index}`
+        byCondition.set(key, name)
+        names.set(p.index, name)
+    }
+    return names
+}
+
+/** The aggregations of the measures that a bucket computes; the filtered ones inside a `filter` per condition. */
 function metricAggs(plans: readonly Plan[]): { [name: string]: object } {
     const aggs: { [name: string]: object } = {}
+    const named = filterNames(plans)
     for (const p of plans) {
         const own: { [name: string]: object } = {}
         const field = p.field?.exact
@@ -776,7 +797,12 @@ function metricAggs(plans: readonly Plan[]): { [name: string]: object } {
         if (p.measure.where === undefined) {
             Object.assign(aggs, own)
         } else {
-            aggs[`f${p.index}`] = { filter: p.measure.where, aggs: own }
+            // a filtered count is the `filter`'s documents: it adds nothing to it
+            const name = named.get(p.index)!
+            const filter = (aggs[name] ??= { filter: p.measure.where, aggs: {} }) as {
+                aggs: { [name: string]: object }
+            }
+            Object.assign(filter.aggs, own)
         }
     }
     return aggs
@@ -784,8 +810,9 @@ function metricAggs(plans: readonly Plan[]): { [name: string]: object } {
 
 function readMetrics(plans: readonly Plan[], bucket: Bucket): { [name: string]: AggregateValue } {
     const values: { [name: string]: AggregateValue } = {}
+    const named = filterNames(plans)
     for (const p of plans) {
-        const node = (p.measure.where === undefined ? bucket : bucket[`f${p.index}`]) as Bucket | undefined
+        const node = (p.measure.where === undefined ? bucket : bucket[named.get(p.index)!]) as Bucket | undefined
         values[p.name] = readMeasure(p, node)
     }
     return values

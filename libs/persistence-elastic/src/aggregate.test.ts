@@ -274,6 +274,27 @@ describe.skipIf(!ES_URL)('aggregate — Elasticsearch (WDC_ES_URL)', () => {
             )
         }
 
+        // measures filtered by one condition share a filter: the same answers as the condition written apart for each
+        const shared = { range: { amount: { gte: 50 } } }
+        const apart = (n: number) => ({
+            bool: { filter: [shared], must: Array.from({ length: n }, () => ({ match_all: {} })) }
+        })
+        const filtered = (c: (n: number) => object) => ({
+            n: Measure.filtered(Measure.count(), c(1)),
+            total: Measure.filtered(Measure.sum('amount', { scale: 2 }), c(2)),
+            low: Measure.filtered(Measure.min('amount'), c(3)),
+            customers: Measure.filtered(Measure.countDistinct('customer'), c(4)),
+            last: Measure.filtered(Measure.last('amount', 'day'), c(5))
+        })
+        for (const groupBy of [{ month: Group.month('day') }, { region: 'region' }, {}]) {
+            sent.length = 0
+            const one = await SALES.aggregate({ groupBy, measures: filtered(() => shared) } as never)
+            // one filter, f0, wherever the measures are (a group and its null group): none of the others
+            expect(JSON.stringify(sent[0]!.aggs)).toContain('"f0":')
+            expect(JSON.stringify(sent[0]!.aggs)).not.toMatch(/"f[1-4]":/)
+            expect(one).toEqual(await SALES.aggregate({ groupBy, measures: filtered(apart) } as never))
+        }
+
         // a key past its bound: read again by the composite aggregation, the same answer
         const spec = { groupBy: { region: 'region', customer: 'customer' }, measures }
         sent.length = 0

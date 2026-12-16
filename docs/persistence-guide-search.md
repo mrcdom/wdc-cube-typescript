@@ -5,7 +5,7 @@ searched by the words of their titles, a listing pages through them without a to
 values each field still has. It uses `wdc-persistence-elastic`, on [Elasticsearch](https://www.elastic.co/elasticsearch)
 9 on a Node server, or on [Orama](https://github.com/oramasearch/orama) in the browser with `wdc-persistence-orama`.
 The code is the same; only the executor changes. The
-[architecture document](persistence-architecture.md#a-search-step-by-step) follows a search through the library, and
+[architecture document](persistence-architecture-search.md#a-search-step-by-step) follows a search through the library, and
 the lab's [search track](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=search) runs
 every feature with the requests it sends.
 

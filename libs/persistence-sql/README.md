@@ -496,7 +496,7 @@ An object is a row whose column aliases are its keys, and `to_json` converts the
   row of an aggregate, where `count(*)` inside the row would count one row.
 
 The requirements, the alternatives, the measurements and why each alternative lost are in
-[How the JSON is built, and why](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-architecture.md#how-the-json-is-built-and-why).
+[How the JSON is built, and why](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-architecture-sql.md#how-the-json-is-built-and-why).
 
 ## Declaring a mapping
 

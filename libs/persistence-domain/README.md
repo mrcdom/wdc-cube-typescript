@@ -190,6 +190,9 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 
 ### Unreleased
 
+Changed: the limit of `distinctValues` goes from 1 to `DistinctValuesRule.MAX_LIMIT` (10 000), above `RowCap.MAX_ROWS`,
+so a whole domain comes in one call; `more` still tells when it does not.
+
 Added: `DistinctValuesRule.answer` takes the text of a candidate a text is looked for in, when it is not the whole
 label (the first part of a label of several fields).
 

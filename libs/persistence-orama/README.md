@@ -59,7 +59,8 @@ runs in a modern browser and on Node 20.19 or later.
   `wdc_sort` normalizer (a `sort` or `fold` subfield), compared with the value folded as the normalizer folds it. So
   `startingWithFolded` and `containingFolded` work on a field with such a subfield; on one without, the `regexp` they
   become is refused, and so is the autocomplete of `distinctValues` on such a field. The distinct values of a nested
-  list, and those labelled by several fields (`nested`, `multi_terms`), are refused too.
+  list, those labelled by several fields (`nested`, `multi_terms`), and those labelled from a document (`top_hits`),
+  are refused too.
 - **Streams:** a point in time is an id over the index. Orama keeps no snapshot, so a write to the index during the
   reading refuses the next step with `ConcurrentUpdateException`, rather than answering from a changed index.
 - **Writes:** `insert`, `save`, `update` (the partial document merged as Elasticsearch merges it), the deletes and

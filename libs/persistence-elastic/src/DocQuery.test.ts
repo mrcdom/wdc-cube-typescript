@@ -1326,4 +1326,77 @@ describe('DocQuery — distinctValues of nested lists, of several fields, labell
         )
         expect(sent).toEqual([])
     })
+
+    it('a label from a document: a top_hits of one among the documents with a label, each value once', async () => {
+        const { sent, docs } = places({
+            values: {
+                buckets: [
+                    {
+                        key: 1302603,
+                        doc_count: 1,
+                        labelled: { doc_count: 0, doc: { hits: { hits: [] } } }
+                    },
+                    {
+                        key: 3550308,
+                        doc_count: 3,
+                        labelled: {
+                            doc_count: 2,
+                            doc: { hits: { hits: [{ _source: { code: 3550308, city: 'São Paulo', state: 'SP' } }] } }
+                        }
+                    }
+                ]
+            }
+        })
+        const answer = await docs.distinctValues('code', null, {
+            limit: 10,
+            blank: false,
+            label: ['city', 'state'],
+            labelFrom: 'document'
+        })
+        expect(sent[0]!.aggs).toEqual({
+            values: {
+                terms: { field: 'code', size: 300, order: { _key: 'asc' } },
+                aggs: {
+                    labelled: {
+                        filter: {
+                            bool: {
+                                should: [{ exists: { field: 'city' } }, { exists: { field: 'state' } }],
+                                minimum_should_match: 1
+                            }
+                        },
+                        aggs: { doc: { top_hits: { size: 1, _source: { includes: ['code', 'city', 'state'] } } } }
+                    }
+                }
+            }
+        })
+        expect(answer).toEqual({
+            values: [
+                { value: 3550308, count: 3, label: 'São Paulo - SP', labelParts: ['São Paulo', 'SP'] },
+                { value: 1302603, count: 1, label: null, labelParts: [null, null] }
+            ],
+            more: false
+        })
+    })
+
+    it('refuses a document label with none, another source, more buckets than one search holds', async () => {
+        const { sent, docs } = places({})
+        await expect(docs.distinctValues('code', null, { limit: 5, labelFrom: 'document' })).rejects.toThrow(
+            'read a label from a document, but have none'
+        )
+        await expect(
+            docs.distinctValues('code', null, { limit: 5, label: 'city', labelFrom: 'terms' as never })
+        ).rejects.toThrow("read a label from 'field' or 'document'")
+        await expect(
+            // 10 001 candidates each, twice with a label: 70 007 buckets
+            docs.distinctValuesOf(
+                [{ field: 'id', label: 'city' }, { field: 'code', label: 'state' }, 'city', 'state', 'visits.reason'],
+                null,
+                { limit: 10_000, blank: false }
+            )
+        ).rejects.toThrow('more than the 65535 of one search')
+        expect(sent).toEqual([])
+        // a whole domain in one field fits
+        await expect(docs.distinctValues('code', null, { limit: 10_000 })).resolves.toEqual({ values: [], more: false })
+        expect(sent[0]!.aggs!['values']).toMatchObject({ terms: { size: 10_001 } })
+    })
 })

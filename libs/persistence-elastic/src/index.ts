@@ -56,6 +56,7 @@ export {
     type DocDistinctValues,
     type DocDistinctValuesOptions,
     type DocDistinctValuesOfOptions,
+    type DocLabelFrom,
     type StrOptions,
     type FieldOptions,
     type IndexDefinition

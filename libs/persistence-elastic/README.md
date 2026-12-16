@@ -271,7 +271,8 @@ a child's gives its parent's. A nested list maps to `{ "type": "nested" }` with 
 match, with their counts, the blank first — what a filter panel offers. One search: a `terms` by key, of up to 300
 candidates or one more than the limit, and a `missing` for the blank; the values are then put in the domain's order
 (`DistinctValuesRule`), the same on SQL and Orama, not the bytes of the `terms`. A text field declared
-`blank: 'absentOrEmpty'` counts its `''` as blank.
+`blank: 'absentOrEmpty'` counts its `''` as blank. The limit goes up to `DistinctValuesRule.MAX_LIMIT` (10 000), above
+the 1000 rows of a page, so a whole domain (the cities of a country) comes in one call, with `more` when there are more.
 
 With a `text`, an autocomplete: the values that start with it, and, if they do not fill the list, those that have it
 elsewhere (the first left out) — two searches, since in a `terms` by bytes the first could fall beyond the candidates.
@@ -309,6 +310,22 @@ With several fields, each value also brings `labelParts`: the parts in the order
 the document lacks one (`['Centro', null, 'SP']` beside `'Centro - SP'`), to build the name another way or read a part
 apart. A value without a label, and the blank, have every part `null`.
 
+With `labelFrom: 'document'`, the label is read from the `_source` of one document that holds the value — a `top_hits`
+of one under the value's bucket, among the documents that have a label — so each value comes once, with that
+document's label. It is for a label that varies by document when one is enough, and for a list of objects that is not
+nested: there a `terms` of the label would pair the code of one element with the name of another of the same document,
+and from the document the label is the one of the element that holds the value. The label's field may then be a list
+of texts. A value whose documents have no label comes with `null`.
+
+```ts
+// documents { items: [{ code: 'A', name: 'Alfa' }, { code: 'B', name: 'Beta' }] }, not nested
+.addStrList('sku', 'items.code')
+.addStrList('item', 'items.name')
+
+await ORDERS.distinctValues('sku', where, { limit: 20, label: 'item', labelFrom: 'document' })
+// { values: [{ value: 'A', label: 'Alfa', count: 2 }, { value: 'B', label: 'Beta', count: 2 }], more: false }
+```
+
 A field of a nested list is named `list.field`: its `terms` inside a `nested` aggregation, each value counted by its
 documents (`reverse_nested`), not its elements, and the blank the documents with no element that holds a value. The
 `where` is still over the document. It takes no label.
@@ -320,7 +337,9 @@ await ORDERS.distinctValues('items.sku', where, { limit: 20 })
 
 `distinctValuesOf(fields, where, options)` reads several fields in one search, for a panel: the answer of
 `distinctValues` for each, by its name, each field's aggregations named apart and the fields of one nested list in one
-`nested`. A field may carry its own `limit`, `blank` and `label`; a text is for one field, so none is taken.
+`nested`. A field may carry its own `limit`, `blank`, `label` and `labelFrom`; a text is for one field, so none is
+taken. One search holds at most `search.max_buckets` (65 535): fields whose candidates pass it, a labelled one counted
+twice, are refused with `InvalidRequestException`, to be read in more than one call.
 
 ```ts
 const fields = ['state', { field: 'items.sku', limit: 50 }, { field: 'city', blank: false }] as const
@@ -515,6 +534,11 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: `labelFrom: 'document'` in `distinctValues` and `distinctValuesOf`, the label read from one document that holds
+the value (a `top_hits` of one): each value once, and in a list of objects that is not nested, the label of the element
+that holds the value. The limit of distinct values goes up to 10 000 (`DistinctValuesRule.MAX_LIMIT`);
+`distinctValuesOf` refuses, rather than fails in the engine, fields that pass the buckets of one search.
 
 Added: with a label of several fields, each distinct value brings `labelParts`, `null` where a part is missing. The
 package now exports the types of `distinctValues` and `distinctValuesOf` (`DocDistinctValuesOptions`,

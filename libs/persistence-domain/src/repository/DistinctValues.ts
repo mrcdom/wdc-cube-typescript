@@ -128,12 +128,15 @@ export const DistinctValuesRule = {
      * @param more whether the backend left values out of the candidates
      * @param labelled whether the candidates carry labels ({@link DistinctValuesOptions.label}): they order, and a text
      *   is looked for in them
+     * @param searched the text of a candidate a text is looked for in, when it is not the whole label: the first part
+     *   of a label made of several fields
      */
     answer(
         candidates: readonly DistinctValue[],
         checked: { limit: number; text: string | undefined },
         more: boolean,
-        labelled = false
+        labelled = false,
+        searched?: (candidate: DistinctValue) => string
     ): DistinctValues {
         if (checked.text === '') return { values: [], more: false }
         // by the label, when there is one: a value with none after the labelled ones; then by the value
@@ -153,7 +156,10 @@ export const DistinctValuesRule = {
             const asked = checked.text
             values = candidates
                 .filter((v) => v.value !== null && (!labelled || v.label != null))
-                .map((v) => ({ v, rank: rankOf(Words.fold(String(labelled ? v.label : v.value)), asked) }))
+                .map((v) => {
+                    const text = searched !== undefined ? searched(v) : String(labelled ? v.label : v.value)
+                    return { v, rank: rankOf(Words.fold(text), asked) }
+                })
                 .filter((r) => r.rank < 3)
                 .sort((a, b) => a.rank - b.rank || compare(a.v, b.v))
                 .map((r) => r.v)

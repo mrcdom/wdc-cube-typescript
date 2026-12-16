@@ -273,10 +273,13 @@ candidates or one more than the limit, and a `missing` for the blank; the values
 (`DistinctValuesRule`), the same on SQL and Orama, not the bytes of the `terms`. A text field declared
 `blank: 'absentOrEmpty'` counts its `''` as blank.
 
-With a `text`, an autocomplete: the values that start with it (`prefix`), and, if they do not fill the list, those
-that have it elsewhere (`wildcard` `*text*`, the first left out) — two searches, since in a `terms` by bytes the first
-could fall beyond the candidates. Both read a keyword subfield that holds the value folded: a `sort` subfield, or a
-`fold` one when the order should read the value as it is.
+With a `text`, an autocomplete: the values that start with it, and, if they do not fill the list, those that have it
+elsewhere (the first left out) — two searches, since in a `terms` by bytes the first could fall beyond the candidates.
+The text is compared as `FLIKE` compares it: on a keyword subfield that holds the value folded (a `sort` subfield, or
+a `fold` one when the order should read the value as it is), a `prefix` and a `wildcard` `*text*`; on a keyword with
+no such subfield (an index loaded by someone else, with no normalizer), a `regexp` with every form of each letter, and
+past `index.max_regex_length` the forms of the text, case-insensitive. The subfield is the cheaper way. A value found by
+both searches, in a list that holds two values with the text, comes once, its counts summed.
 
 ```ts
 .addStr('city', 'city', { fold: 'city.fold' })   // a subfield with the wdc_sort normalizer, for distinctValues
@@ -285,16 +288,40 @@ await CITIES.distinctValues('city', conditions(Criteria.without(criteria, 'city'
 // { values: [{ value: 'São Paulo', count: 12 }, { value: 'São Carlos', count: 3 }, …], more: true }
 ```
 
-A text on a field with no folded subfield, or of another kind, is refused with `InvalidRequestException`, and so is a
-JSON or date-time field.
+A text on a field that is not a text, without a label, is refused with `InvalidRequestException`, and so is a JSON or
+date-time field.
 
 With `label`, another text field labels each value — a code and its name. The search is then a `terms` by the label,
 in its order, with the values of each label below it (up to 10), and a `missing` on the label for the values without
-one; a `text` is looked for in the label's folded subfield, so the value may be a number or a code.
+one; a `text` is looked for in the label, so the value may be a number or a code. With several fields, a
+`multi_terms` of them, their texts joined by `labelSeparator` (`' - '` by default) — a part a document lacks is left
+out, and a document with none has no label; a text is looked for in the first.
 
 ```ts
 await CITIES.distinctValues('code', null, { limit: 5, label: 'name', text: 'sao' })
 // { values: [{ value: '3550308', label: 'São Paulo - SP', count: 12 }, …], more: true }
+
+await CITIES.distinctValues('code', null, { limit: 5, label: ['city', 'state'], labelSeparator: '/' })
+// { values: [{ value: 3550308, label: 'São Paulo/SP', count: 12 }, …], more: true }
+```
+
+A field of a nested list is named `list.field`: its `terms` inside a `nested` aggregation, each value counted by its
+documents (`reverse_nested`), not its elements, and the blank the documents with no element that holds a value. The
+`where` is still over the document. It takes no label.
+
+```ts
+await ORDERS.distinctValues('items.sku', where, { limit: 20 })
+// { values: [{ value: null, count: 40 }, { value: 'A-1001', count: 812 }, …], more: true }
+```
+
+`distinctValuesOf(fields, where, options)` reads several fields in one search, for a panel: the answer of
+`distinctValues` for each, by its name, each field's aggregations named apart and the fields of one nested list in one
+`nested`. A field may carry its own `limit`, `blank` and `label`; a text is for one field, so none is taken.
+
+```ts
+const fields = ['state', { field: 'items.sku', limit: 50 }, { field: 'city', blank: false }] as const
+await ORDERS.distinctValuesOf(fields, where, { limit: 20 })
+// { state: { values: […], more: false }, 'items.sku': { … }, city: { … } }
 ```
 
 ## Aggregates
@@ -484,6 +511,11 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: `distinctValues` by a text on a keyword with no folded subfield, by a `regexp` of the forms of each letter (as
+`FLIKE`); of a field of a nested list (`list.field`), counting documents; with a label of several fields
+(`label: ['city', 'state']`, `labelSeparator`), by a `multi_terms`. `distinctValuesOf` reads several fields in one
+search. A value found by both searches of a text comes once, its counts summed, where it came twice.
 
 Added: `not()` and `either()` before a request (`wdc-persistence-domain`): the field's requests are one `bool`, the
 required ones in `filter`, the alternatives in `should` (`minimum_should_match: 1`), the excluded ones in `must_not`,

@@ -99,8 +99,14 @@ export interface DocFetchOptions extends DocQueryOptions {
 /** The options of a step of a cursor ({@link DocQuery.fetchAfter}). */
 export interface DocCursorOptions extends DocQueryOptions {
     readonly orderBy?: readonly DocSort[]
-    /** 1 to `RowCap.MAX_ROWS`. */
+    /** 1 to `RowCap.MAX_ROWS`; with `largeStep`, up to `RowCap.MAX_BATCH` and the index's window. */
     readonly limit: number
+    /**
+     * A step that does not reach a client a row at a time (an export that resumes from a cursor): its `limit` goes up
+     * to `RowCap.MAX_BATCH` and the index's window, in one search. A step of the whole window cannot ask the document
+     * past it, so a full step always answers a `next`, which may lead to an empty step.
+     */
+    readonly largeStep?: boolean
     /** The `next` of the previous step; none: from the first document. */
     readonly after?: string | null
 }
@@ -574,9 +580,9 @@ function totalOf(total: number | { readonly value: number } | undefined): number
     return typeof total === 'number' ? total : (total?.value ?? 0)
 }
 
-function checkStep(limit: number): void {
-    if (!Number.isInteger(limit) || limit < 1 || limit > RowCap.MAX_ROWS) {
-        throw new InvalidRequestException(`a step of a cursor takes 1 to ${RowCap.MAX_ROWS} rows, not ${String(limit)}`)
+function checkStep(limit: number, largest: number): void {
+    if (!Number.isInteger(limit) || limit < 1 || limit > largest) {
+        throw new InvalidRequestException(`a step of a cursor takes 1 to ${largest} rows, not ${String(limit)}`)
     }
 }
 
@@ -1052,8 +1058,10 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         total: boolean
     ): Promise<Slice<B> & { readonly totalItems?: number }> {
         const limit = options.limit
-        checkStep(limit)
+        checkStep(limit, options.largeStep === true ? Math.min(RowCap.MAX_BATCH, this.#spec.window) : RowCap.MAX_ROWS)
         this.#checkPaging()
+        // one past the step tells whether more follow; a step of the whole window has no room for it
+        const size = Math.min(limit + 1, this.#spec.window)
         const sort = this.#sort(options.orderBy)
         const d = this.#spec.discriminator
         const signature = Cursor.signature(JSON.stringify({ index: this.#spec.index, d, sort }))
@@ -1062,7 +1070,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         const response = await this.#executor(options).search({
             index: this.#spec.index,
             query: this.#query(where, plan),
-            size: limit + 1,
+            size,
             sort,
             ...(after === null ? {} : { search_after: after }),
             ...(total ? { track_total_hits: true } : {}),
@@ -1072,10 +1080,8 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         const hits = response.hits.hits
         const page = hits.slice(0, limit)
         const last = page[page.length - 1]
-        const next =
-            hits.length > limit && last?.sort !== undefined
-                ? Cursor.encode(signature, last.sort as CursorValue[])
-                : null
+        const more = size > limit ? hits.length > limit : hits.length === limit
+        const next = more && last?.sort !== undefined ? Cursor.encode(signature, last.sort as CursorValue[]) : null
         const items = await this.#beans(plan, page, options)
         return total ? { items, next, totalItems: totalOf(response.hits.total) } : { items, next }
     }

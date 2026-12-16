@@ -755,6 +755,32 @@ describe('stream: steps past the cap of a cursor', () => {
         await expect(CUSTOMERS.fetchAfter({ id: PV.i64 }, noWhere, { executor, limit: 1200 })).rejects.toThrow(
             /1 to 1000 rows/
         )
+        // largeStep: the same rows and cursor as steps of 1000, in one statement
+        log.length = 0
+        const large = await CUSTOMERS.fetchAfter({ id: PV.i64 }, noWhere, {
+            executor,
+            orderBy: (t) => [t.NAME.desc()],
+            limit: 2000,
+            largeStep: true
+        })
+        expect(log.filter((s) => s.includes('LIMIT'))).toHaveLength(1)
+        let after: string | null = null
+        const stepped: number[] = []
+        for (let i = 0; i < 2; ++i) {
+            const step = await CUSTOMERS.fetchAfter({ id: PV.i64 }, noWhere, {
+                executor,
+                orderBy: (t) => [t.NAME.desc()],
+                limit: 1000,
+                after
+            })
+            stepped.push(...step.items.map((c) => c.id!))
+            after = step.next
+        }
+        expect(large.items.map((c) => c.id!)).toEqual(stepped)
+        expect(large.next).toBe(after)
+        await expect(
+            CUSTOMERS.fetchAfter({ id: PV.i64 }, noWhere, { executor, limit: 10_001, largeStep: true })
+        ).rejects.toThrow(/1 to 10000 rows/)
         const tooBig = CUSTOMERS.stream({ id: PV.i64 }, noWhere, { executor, first: 5, batch: 10_001 })
         await expect(tooBig[Symbol.asyncIterator]().next()).rejects.toThrow(/1 to 10000 rows/)
     })

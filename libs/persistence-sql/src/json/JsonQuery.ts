@@ -64,8 +64,10 @@ export interface FetchOptions<T> extends QueryOptions {
 export interface CursorOptions<T> extends QueryOptions {
     /** The order of the rows; the key is added after it, so every row has one place. */
     readonly orderBy?: OrderFunction<T>
-    /** How many rows the step brings: 1 to `RowCap.MAX_ROWS`. */
+    /** How many rows the step brings: 1 to `RowCap.MAX_ROWS`; with `largeStep`, up to `RowCap.MAX_BATCH`. */
     readonly limit: number
+    /** A step that does not reach a client a row at a time (an export that resumes from a cursor): a larger `limit`. */
+    readonly largeStep?: boolean
     /** The cursor a step answered as `next`; none: from the first row. */
     readonly after?: string | null
     /** The columns that identify a row: the table's primary key by default (composite included). */

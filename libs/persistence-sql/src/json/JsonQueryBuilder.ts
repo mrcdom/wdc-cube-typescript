@@ -1535,7 +1535,12 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
         whereClause: WhereClause<T>,
         options: CursorOptions<T>
     ): Promise<Slice<B>> {
-        return this.#after(prjBean, whereClause, options, RowCap.MAX_ROWS)
+        return this.#after(
+            prjBean,
+            whereClause,
+            options,
+            options.largeStep === true ? RowCap.MAX_BATCH : RowCap.MAX_ROWS
+        )
     }
 
     stream(prjBean: B | null | undefined, whereClause: WhereClause<T>, options: SqlStreamOptions<T>): AsyncIterable<B> {

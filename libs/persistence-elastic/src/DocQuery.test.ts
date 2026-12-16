@@ -1009,6 +1009,35 @@ describe('aggregate: the requests', () => {
         expect(await docs.aggregate({ measures: { n: Measure.count() } })).toEqual([{ n: 4 }])
     })
 
+    it('sumOf: a stats of a script that adds up the fields, none with a value no value; read as a sum', async () => {
+        const { sent, docs } = answering(
+            { s0: { count: 2, sum: 9 }, f1: { doc_count: 1, s1: { count: 0, sum: 0 } } },
+            { s0: { count: 0, sum: 0 } }
+        )
+        const where = { term: { title: 'a' } }
+        const measures = {
+            v: Measure.sumOf(['views', 'views']),
+            w: Measure.filtered(Measure.sumOf(['views']), where)
+        }
+        expect(await docs.aggregate({ measures })).toEqual([{ v: 9, w: null }])
+        const script = {
+            source: expect.stringContaining('return any ? t : null'),
+            params: { fields: ['stats.views', 'stats.views'] }
+        }
+        expect(sent[0]!.aggs).toEqual({
+            s0: { stats: { script } },
+            f1: {
+                filter: where,
+                aggs: { s1: { stats: { script: { ...script, params: { fields: ['stats.views'] } } } } }
+            }
+        })
+        expect(await docs.aggregate({ measures: { v: measures.v } })).toEqual([{ v: null }])
+        await expect(docs.aggregate({ measures: { v: Measure.sumOf(['views', 'title']) } })).rejects.toThrow(
+            'sumOf adds up numbers, and title is a field of kind str'
+        )
+        expect(() => Measure.sumOf([])).toThrow(InvalidRequestException)
+    })
+
     it('approximate with per: a terms per key, nested, ordered by the measure, the outer by its limit', async () => {
         const { sent, docs } = answering({
             t0: {

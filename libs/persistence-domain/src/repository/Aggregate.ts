@@ -9,11 +9,11 @@
 import { InvalidRequestException } from '../exception/BusinessException.js'
 
 /** The functions a {@link Measure} computes over the rows of a group. */
-export type AggregateFunction = 'count' | 'countDistinct' | 'sum' | 'avg' | 'min' | 'max' | 'first' | 'last'
+export type AggregateFunction = 'count' | 'countDistinct' | 'sum' | 'sumOf' | 'avg' | 'min' | 'max' | 'first' | 'last'
 
 /** How a measure answers. */
 export interface MeasureOptions {
-    /** Rounds a `sum`/`avg` to this many decimal places. */
+    /** Rounds a `sum`, `sumOf` or `avg` to this many decimal places. */
     readonly scale?: number
 }
 
@@ -28,8 +28,10 @@ export interface MeasureOptions {
  */
 export interface Measure<O = string, W = unknown> {
     readonly fn: AggregateFunction
-    /** The field; absent for `count()`. */
+    /** The field; absent for `count()` and `sumOf`. */
     readonly over?: O
+    /** The fields a `sumOf` adds up. */
+    readonly of?: readonly O[]
     /** The decimal places a `sum`/`avg` is rounded to. */
     readonly scale?: number
     /**
@@ -47,6 +49,8 @@ export interface Measure<O = string, W = unknown> {
  * - `count()`: the rows of the group;
  * - `countDistinct(f)`: the distinct values of `f` in the group, nulls aside;
  * - `sum(f)`, `avg(f)`, `min(f)`, `max(f)`: over the values of `f`, nulls aside, and `null` when there is none.
+ * - `sumOf([f, g])`: the sum of the fields of each row, a field without a value counting 0 — the sum of `sum(f)` and
+ *   `sum(g)`, as one measure that orders the groups; `null` when no row has a value in any of them.
  *   `avg` is a number; `sum` of a decimal field keeps the exact text; `min`/`max` read as the field reads;
  * - `first(f, by)`, `last(f, by)`: the value of `f` in the row with the lowest (highest) `by` — the rows with no `by`
  *   aside, `null` when none has one. A tie on `by` answers the value of any of the tied rows.
@@ -60,6 +64,11 @@ export const Measure = {
     },
     sum<O = string>(over: O, options?: MeasureOptions): Measure<O, never> {
         return { fn: 'sum', over, scale: options?.scale }
+    },
+    /** The sum of several fields of each row, as one measure; see {@link Measure}. */
+    sumOf<O = string>(of: readonly O[], options?: MeasureOptions): Measure<O, never> {
+        if (of.length === 0) throw new InvalidRequestException('aggregate: sumOf needs at least one field')
+        return { fn: 'sumOf', of: [...of], scale: options?.scale }
     },
     avg<O = string>(over: O, options?: MeasureOptions): Measure<O, never> {
         return { fn: 'avg', over, scale: options?.scale }

@@ -714,3 +714,103 @@ describe.skipIf(!ES_URL)('aggregate — a key past the buckets of a response, by
         expect(partitioned).toEqual(composite)
     }, 120_000)
 })
+
+interface Visit {
+    id?: string
+    area?: string
+    young?: number
+    old?: number
+}
+
+describe.skipIf(!ES_URL)('aggregate — the sum of several fields as one measure (WDC_ES_URL)', () => {
+    const index = `wdc_visits_${process.pid}_${Date.now()}`
+    const sent: EsSearchRequest[] = []
+    let client: Client
+    let VISITS: DocQuery<Visit>
+    // 60 areas; each visit counts by age band, a band without a value often, both now and then
+    const visits: Visit[] = Array.from({ length: 1200 }, (_, i) => ({
+        id: String(i),
+        area: `a${String(i % 60).padStart(2, '0')}`,
+        ...(i % 3 === 0 ? {} : { young: (i * 7) % 23 }),
+        ...(i % 5 === 0 ? {} : { old: (i * 11) % 17 })
+    }))
+    // an area whose visits have neither band
+    visits.push({ id: 'x1', area: 'empty' }, { id: 'x2', area: 'empty' })
+
+    beforeAll(async () => {
+        client = esTestClient(ES_URL)
+        const base = elasticExecutor(client)
+        const executor: EsExecutor = {
+            ...base,
+            search(request) {
+                sent.push(request)
+                return base.search(request)
+            }
+        }
+        VISITS = new DocMappingBuilder<Visit>()
+            .setIndex(index)
+            .setBeanFactory(() => ({}))
+            .setExecutor(() => executor)
+            .setId('id')
+            .addStr('id')
+            .addStr('area')
+            .addI32('young')
+            .addI32('old')
+            .build()
+        await VISITS.createIndex()
+        await VISITS.bulk(
+            visits.map((insert) => ({ insert })),
+            { refresh: 'wait_for' }
+        )
+    }, 120_000)
+    afterAll(async () => {
+        await client?.indices.delete({ index, ignore_unavailable: true })
+        await client?.close()
+    })
+
+    it('sumOf ordered, approximate: one search, a terms ordered by it, the same as adding the two sums', async () => {
+        const spec = {
+            groupBy: { area: 'area' },
+            measures: { ps: Measure.sumOf(['young', 'old']) },
+            orderBy: [{ by: 'ps', desc: true }],
+            limit: 15
+        } as const
+        sent.length = 0
+        const rows = await VISITS.aggregate(spec, { approximate: true })
+        expect(sent).toHaveLength(1)
+        expect(sent[0]!.aggs!['t0']).toMatchObject({
+            terms: { field: 'area', size: 15, order: [{ 's0.sum': 'desc' }, { _key: 'asc' }] }
+        })
+        // the two sums, added by the caller
+        const apart = await VISITS.aggregate({
+            groupBy: { area: 'area' },
+            measures: { y: Measure.sum('young'), o: Measure.sum('old') }
+        })
+        const added = apart.map((r) => ({
+            area: r.area,
+            ps: r.y === null && r.o === null ? null : Number(r.y ?? 0) + Number(r.o ?? 0)
+        }))
+        // the terms ranks a group with no value as a sum of 0: the 15 largest, then by the key
+        const largest = added
+            .filter((r) => r.ps !== null)
+            .sort((a, b) => b.ps! - a.ps! || (String(a.area) < String(b.area) ? -1 : 1))
+            .slice(0, 15)
+        expect(rows).toEqual(largest)
+        // read exactly, the groups with no value come first, as in SQL; past them, the same
+        const exact = await VISITS.aggregate({ ...spec, limit: 20 })
+        expect(exact.slice(0, 5)).toEqual(['a00', 'a15', 'a30', 'a45', 'empty'].map((area) => ({ area, ps: null })))
+        expect(exact.slice(5)).toEqual(largest)
+        // filtered: only the visits that meet the condition, the same as the two filtered sums
+        const odd = { range: { young: { gte: 10 } } }
+        const [one] = await VISITS.aggregate({
+            measures: { ps: Measure.filtered(Measure.sumOf(['young', 'old']), odd) }
+        })
+        const [two] = await VISITS.aggregate({
+            measures: {
+                y: Measure.filtered(Measure.sum('young'), odd),
+                o: Measure.filtered(Measure.sum('old'), odd)
+            }
+        })
+        expect(one!.ps).toBe(Number(two!.y) + Number(two!.o))
+    })
+})

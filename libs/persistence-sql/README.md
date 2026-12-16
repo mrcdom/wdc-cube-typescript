@@ -349,6 +349,8 @@ trigram index takes 514 ms, and takes 12 MB against 41 MB.
 - `measures`: `Measure.count()`, `countDistinct(over)`, `sum`, `avg`, `min`, `max(over, { kind, scale })` over a field by
   name or an expression. `sum` of a decimal field (or `kind: 'dec'`) keeps the exact text, `avg` is a number,
   `min`/`max` read as the field (a date stays a `Date`); `scale` rounds a `sum`/`avg` (`round(…, scale)`).
+  `sumOf([a, b])` adds up several fields of each row as one measure:
+  `sum(coalesce(a, 0) + coalesce(b, 0)) FILTER (WHERE a IS NOT NULL OR b IS NOT NULL)`, `null` over no value.
   `Measure.filtered(measure, (t, ctx) => condition)` computes it over the rows of the group that match the condition
   too (`FILTER (WHERE …)`). `Measure.first(over, by)` and `last` are the value of the row with the lowest (highest) `by`:
   `(array_agg(over ORDER BY by) FILTER (WHERE by IS NOT NULL))[1]`.
@@ -569,6 +571,9 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: `Measure.sumOf([a, b])` (`wdc-persistence-domain`), the sum of several fields of each row as one measure, by
+`sum(coalesce(a, 0) + coalesce(b, 0))` over the rows with a value in any.
 
 Added: `not()` and `either()` before a request (`wdc-persistence-domain`): `(condition) IS NOT TRUE` for an excluded
 one, so a row where the column is null passes; the alternatives joined with `OR`. And the `FLIKE` operator,

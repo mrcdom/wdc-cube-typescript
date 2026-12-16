@@ -30,9 +30,9 @@ options)` reads the rows a step at a time, for an export on the server: with `{ 
   row instead (`wdc-persistence-sql` does). `Cursor` writes and checks the cursors: a cursor of another order, or edited,
   is refused with `InvalidRequestException`.
 - **Aggregates**: `AggregatingRepository.aggregate(criteria, spec)`, a capability a repository declares by implementing
-  it, takes an `AggregateSpec` — group keys and `Measure`s (`count`, `countDistinct`, `sum`, `avg`, `min`, `max`,
-  `first`, `last`) over the bean's fields by name, an order and a `limit` (a top-N, or with `per` a top-N inside each
-  group of outer keys) — and answers one flat row per group. A group key is a field, a period of a date field
+  it, takes an `AggregateSpec` — group keys and `Measure`s (`count`, `countDistinct`, `sum`, `sumOf`, `avg`, `min`,
+  `max`, `first`, `last`) over the bean's fields by name, an order and a `limit` (a top-N, or with `per` a top-N inside
+  each group of outer keys) — and answers one flat row per group. A group key is a field, a period of a date field
   (`Group.day`, `Group.month`, `Group.year`), ranges of a value (`Group.ranges`), named criteria (`Group.cases`, the
   first a row meets) or the map tile of a point (`Group.tile`, where a backend has points). `Measure.first(f, by)` is
   the value of `f` in the row with the lowest `by`; `Measure.filtered(measure, criteria)` computes a measure over the
@@ -189,6 +189,11 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 ## Changelog
 
 ### Unreleased
+
+Added: `Measure.sumOf([f, g])`, the sum of several fields of each row as one measure — the sum of their sums, a field
+without a value counting 0, `null` when no row has a value in any — so that it orders the groups, as the sum of two
+measures cannot. A new `AggregateFunction`, `'sumOf'`, over `Measure.of`: a backend that does not know it fails to
+compile rather than sum one field.
 
 Changed: the limit of `distinctValues` goes from 1 to `DistinctValuesRule.MAX_LIMIT` (10 000), above `RowCap.MAX_ROWS`,
 so a whole domain comes in one call; `more` still tells when it does not.

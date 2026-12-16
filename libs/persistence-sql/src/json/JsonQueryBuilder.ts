@@ -1861,9 +1861,10 @@ class BuiltJsonQuery<B, T extends Table> implements JsonQuery<B, T> {
             const source = measure.over === undefined ? undefined : sourceOf(measure.over)
             const filter = measure.where === undefined ? undefined : measure.where(table, ctx)
             const by = measure.by === undefined ? undefined : sourceOf(measure.by).expr
+            const of = measure.of?.map((o) => sourceOf(o))
             return {
                 name: name as string,
-                ...measureSql(measure as Measure<unknown>, source?.expr, source?.kind, filter, by)
+                ...measureSql(measure as Measure<unknown>, source?.expr, source?.kind, filter, by, of)
             }
         })
         if (groups.length === 0 && measures.length === 0) {

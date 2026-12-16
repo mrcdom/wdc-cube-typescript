@@ -65,6 +65,14 @@ export const Measure = {
     sum<T = never>(over: string | NoInfer<MeasureExpression<T>>, options?: MeasureOptions): Measure<T> {
         return { fn: 'sum', over, kind: options?.kind, scale: options?.scale }
     },
+    /**
+     * `sum(coalesce(x, 0) + coalesce(y, 0))` over the rows with a value in any: the sum of several fields of each row
+     * as one measure, the sum of their `sum`s. A decimal if any of them is; `null` when no row has a value in any.
+     */
+    sumOf<T = never>(of: readonly (string | NoInfer<MeasureExpression<T>>)[], options?: MeasureOptions): Measure<T> {
+        if (of.length === 0) throw new InvalidRequestException('aggregate: sumOf needs at least one field')
+        return { fn: 'sumOf', of: [...of], kind: options?.kind, scale: options?.scale }
+    },
     /** `avg(x)`, as a number. `null` over no row. */
     avg<T = never>(over: string | NoInfer<MeasureExpression<T>>, options?: MeasureOptions): Measure<T> {
         return { fn: 'avg', over, scale: options?.scale }
@@ -171,7 +179,8 @@ export function measureSql(
     field: Field<unknown> | undefined,
     fieldKind: JsonValueKind<unknown> | undefined,
     filter?: Condition | null,
-    by?: Field<unknown>
+    by?: Field<unknown>,
+    of?: readonly { readonly expr: Field<unknown>; readonly kind?: JsonValueKind<unknown> | undefined }[]
 ): { expr: Field<unknown>; kind: JsonValueKind<unknown> } {
     const need = (): Field<unknown> => {
         if (field === undefined)
@@ -199,6 +208,25 @@ export function measureSql(
             return { expr: filtered(sql`count(DISTINCT ${need()})`), kind: JsonValueKinds.i64 }
         case 'sum':
             return { expr: rounded(filtered(sql`sum(${need()})`)), kind: numeric() }
+        case 'sumOf': {
+            if (of === undefined || of.length === 0) {
+                throw new InvalidRequestException('aggregate: sumOf needs at least one field')
+            }
+            const total = of.map((f) => sql`coalesce(${f.expr}, 0)`).reduce((a, b) => sql`${a} + ${b}`)
+            // the rows with a value in some field: none, and the sum is null, not zero
+            const some = of.map((f) => sql`${f.expr} IS NOT NULL`).reduce((a, b) => sql`${a} OR ${b}`)
+            const where = filter == null ? sql`(${some})` : sql`(${some}) AND (${filter})`
+            const kinds = of.map((f) => f.kind)
+            const kind =
+                measure.kind !== undefined
+                    ? JsonValueKinds[measure.kind]
+                    : kinds.some((k) => k?.exact === true)
+                      ? JsonValueKinds.dec
+                      : kinds.every((k) => k === JsonValueKinds.i32 || k === JsonValueKinds.i64)
+                        ? JsonValueKinds.i64
+                        : JsonValueKinds.f64
+            return { expr: rounded(sql`sum(${total}) FILTER (WHERE ${where})`), kind }
+        }
         case 'avg':
             return { expr: rounded(filtered(sql`avg(${need()})`)), kind: JsonValueKinds.f64 }
         case 'min':

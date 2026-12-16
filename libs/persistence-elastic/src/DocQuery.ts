@@ -148,6 +148,20 @@ export type DocDistinctValuesOptions = Omit<DistinctValuesOptions, 'label'> &
         readonly labelSeparator?: string
     }
 
+/**
+ * A value of {@link DocQuery.distinctValues}: with a label of several fields, also its parts, in the order of the
+ * label's fields, `null` where the document lacks one — to build the name another way, or read a part apart. A value
+ * without a label, and the blank, have every part `null`.
+ */
+export interface DocDistinctValue extends DistinctValue {
+    readonly labelParts?: readonly (string | null)[]
+}
+
+/** The values of {@link DocQuery.distinctValues}. */
+export interface DocDistinctValues extends DistinctValues {
+    readonly values: readonly DocDistinctValue[]
+}
+
 /** A field of {@link DocQuery.distinctValuesOf}, with its own limit, blank and label over the shared ones. */
 export interface DocDistinctField<B> {
     readonly field: DocDistinctName<B>
@@ -246,7 +260,7 @@ export interface DocQuery<B> {
         name: DocDistinctName<B>,
         where: EsQuery | null | undefined,
         options: DocDistinctValuesOptions
-    ): Promise<DistinctValues>
+    ): Promise<DocDistinctValues>
     /**
      * The domains of several fields in one search, for a filter panel: the same answer, field by field, as
      * {@link distinctValues}, by the field's name. The fields of one nested list share one `nested` aggregation.
@@ -255,7 +269,7 @@ export interface DocQuery<B> {
         fields: readonly (DocDistinctName<B> | DocDistinctField<B>)[],
         where: EsQuery | null | undefined,
         options: DocDistinctValuesOfOptions
-    ): Promise<Record<string, DistinctValues>>
+    ): Promise<Record<string, DocDistinctValues>>
     /**
      * The documents in the order, a step of `search_after` at a time over a point in time — for an export: every step
      * reads the index as it was when the reading began, so no document repeats or is lost when the index changes
@@ -1178,14 +1192,14 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         name: DocDistinctName<B>,
         where: EsQuery | null | undefined,
         options: DocDistinctValuesOptions
-    ): Promise<DistinctValues> {
+    ): Promise<DocDistinctValues> {
         const plan = this.#distinctPlan(name, options)
         const checked = plan.checked
         if (checked.text === '') return { values: [], more: false }
         const executor = this.#executor(options)
         const labelled = plan.labels.length > 0
-        const answer = (values: readonly DistinctValue[], more: boolean) =>
-            DistinctValuesRule.answer(values, checked, more, labelled, plan.searched)
+        const answer = (values: readonly DocDistinctValue[], more: boolean): DocDistinctValues =>
+            DistinctValuesRule.answer(values, checked, more, labelled, plan.searched) as DocDistinctValues
         const read = async (clause?: EsQuery, out?: EsQuery, blank = false) => {
             const aggs = distinctAggs([{ plan, prefix: '', blank }])
             const response = await this.#distinctSearch(executor, where, aggs, clause, out)
@@ -1214,7 +1228,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         fields: readonly (DocDistinctName<B> | DocDistinctField<B>)[],
         where: EsQuery | null | undefined,
         options: DocDistinctValuesOfOptions
-    ): Promise<Record<string, DistinctValues>> {
+    ): Promise<Record<string, DocDistinctValues>> {
         if ((options as { text?: unknown }).text !== undefined) {
             throw new InvalidRequestException(
                 'distinct values of several fields take no text: an autocomplete reads one field (distinctValues)'
@@ -1239,7 +1253,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         }
         if (reads.length === 0) return {}
         const response = await this.#distinctSearch(this.#executor(options), where, distinctAggs(reads))
-        const out: Record<string, DistinctValues> = {}
+        const out: Record<string, DocDistinctValues> = {}
         for (const r of reads) {
             const read = readDistinct(r.plan, r.prefix, r.blank, response.aggregations)
             out[r.plan.name] = DistinctValuesRule.answer(
@@ -1248,7 +1262,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
                 read.more,
                 r.plan.labels.length > 0,
                 r.plan.searched
-            )
+            ) as DocDistinctValues
         }
         return out
     }
@@ -1308,7 +1322,6 @@ class BuiltDocQuery<B> implements DocQuery<B> {
             throw new InvalidRequestException(`distinct values of ${what} by a text need a text field, or a label`)
         }
         const separator = options.labelSeparator ?? ' - '
-        const firsts = new Map<string, string>()
         return {
             name,
             what,
@@ -1318,11 +1331,8 @@ class BuiltDocQuery<B> implements DocQuery<B> {
             separator,
             checked,
             blankEmpty: text && field.blank === 'absentOrEmpty',
-            firsts,
             // a label of several fields: a text is looked for in its first part
-            ...(labels.length > 1
-                ? { searched: (v: DistinctValue) => firsts.get(String(v.label)) ?? String(v.label) }
-                : {})
+            ...(labels.length > 1 ? { searched: (v: DocDistinctValue) => v.labelParts?.[0] ?? '' } : {})
         }
     }
 
@@ -1643,9 +1653,7 @@ type DistinctPlan = {
     readonly checked: { limit: number; text: string | undefined; blank: boolean }
     /** A text written `''` counts as the blank (`absentOrEmpty`). */
     readonly blankEmpty: boolean
-    /** The first part of each label of several fields, as they are read. */
-    readonly firsts: Map<string, string>
-    readonly searched?: (candidate: DistinctValue) => string
+    readonly searched?: (candidate: DocDistinctValue) => string
 }
 
 type DistinctRead = { readonly plan: DistinctPlan; readonly prefix: string; readonly blank: boolean }
@@ -1723,13 +1731,20 @@ function readDistinct(
     p: string,
     blank: boolean,
     aggregations: { readonly [name: string]: unknown } | undefined
-): { values: DistinctValue[]; more: boolean } {
+): { values: DocDistinctValue[]; more: boolean } {
     const aggs = aggregations ?? {}
     const labelled = plan.labels.length > 0
-    const values: DistinctValue[] = []
+    const values: DocDistinctValue[] = []
     let more = false
     let blankCount = blank ? ((aggs[`${p}blank`] as { doc_count?: number } | undefined)?.doc_count ?? 0) : 0
-    const take = (terms: DistinctTerms | undefined, label?: string | null, nested = false) => {
+    // a label of several fields: its parts, a missing one null
+    const none = plan.labels.length > 1 ? { labelParts: plan.labels.map(() => null) } : {}
+    const take = (
+        terms: DistinctTerms | undefined,
+        label?: string | null,
+        nested = false,
+        parts: { labelParts?: readonly (string | null)[] } = none
+    ) => {
         more ||= (terms?.sum_other_doc_count ?? 0) > 0
         for (const b of terms?.buckets ?? []) {
             const value = distinctValueOf(plan.field, b)
@@ -1738,7 +1753,7 @@ function readDistinct(
                 if (!nested) blankCount += b.doc_count
             } else {
                 const count = nested ? (b.docs?.doc_count ?? 0) : b.doc_count
-                values.push({ value, count, ...(label === undefined ? {} : { label }) })
+                values.push({ value, count, ...(label === undefined ? {} : { label }), ...parts })
             }
         }
     }
@@ -1764,23 +1779,23 @@ function readDistinct(
             const present = parts.filter((part) => part !== '')
             // no part: the documents without a label, read apart
             if (present.length === 0) continue
-            const label = present.join(plan.separator)
-            plan.firsts.set(label, parts[0]!)
-            take(b.values, label)
+            take(b.values, present.join(plan.separator), false, {
+                labelParts: parts.map((part) => (part === '' ? null : part))
+            })
         }
         take((aggs[`${p}unlabelled`] as { values?: DistinctTerms } | undefined)?.values, null)
     }
     if (blank && blankCount > 0) {
-        values.unshift({ value: null, count: blankCount, ...(labelled ? { label: null } : {}) })
+        values.unshift({ value: null, count: blankCount, ...(labelled ? { label: null } : {}), ...none })
     }
     return { values, more }
 }
 
 /** The candidates of two reads over documents apart: a value in both, its counts summed. */
-function mergeDistinct(first: readonly DistinctValue[], rest: readonly DistinctValue[]): DistinctValue[] {
-    const merged = new Map<string, DistinctValue>()
+function mergeDistinct(first: readonly DocDistinctValue[], rest: readonly DocDistinctValue[]): DocDistinctValue[] {
+    const merged = new Map<string, DocDistinctValue>()
     for (const v of [...first, ...rest]) {
-        const key = JSON.stringify([v.value, v.label])
+        const key = JSON.stringify([v.value, v.label, v.labelParts])
         const seen = merged.get(key)
         merged.set(key, seen === undefined ? v : { ...seen, count: seen.count + v.count })
     }

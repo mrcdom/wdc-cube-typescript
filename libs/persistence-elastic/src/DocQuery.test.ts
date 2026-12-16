@@ -1296,11 +1296,16 @@ describe('DocQuery — distinctValues of nested lists, of several fields, labell
             }
         })
         expect(all.values).toEqual([
-            { value: 1302603, count: 1, label: 'Manaus' },
+            { value: 1302603, count: 1, label: 'Manaus', labelParts: ['Manaus', null] },
             // by the whole label, folded: a space before the separator
-            { value: 1303908, count: 1, label: 'São Paulo de Olivença/AM' },
-            { value: 3550308, count: 2, label: 'São Paulo/SP' },
-            { value: 9999999, count: 1, label: null }
+            {
+                value: 1303908,
+                count: 1,
+                label: 'São Paulo de Olivença/AM',
+                labelParts: ['São Paulo de Olivença', 'AM']
+            },
+            { value: 3550308, count: 2, label: 'São Paulo/SP', labelParts: ['São Paulo', 'SP'] },
+            { value: 9999999, count: 1, label: null, labelParts: [null, null] }
         ])
         // the text is looked for in the city: São Paulo is the exact one, before the one that starts with it
         const found = await docs.distinctValues('code', null, { ...options, text: 'sao paulo' })

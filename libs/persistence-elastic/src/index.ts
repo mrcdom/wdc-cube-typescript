@@ -50,6 +50,12 @@ export {
     type DocStreamOptions,
     type DocValuesOptions,
     type DocValuesMemo,
+    type DocDistinctName,
+    type DocDistinctField,
+    type DocDistinctValue,
+    type DocDistinctValues,
+    type DocDistinctValuesOptions,
+    type DocDistinctValuesOfOptions,
     type StrOptions,
     type FieldOptions,
     type IndexDefinition

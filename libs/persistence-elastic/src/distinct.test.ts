@@ -25,6 +25,7 @@ interface Place {
     id?: string
     code?: number
     name?: string
+    district?: string
     city?: string
     state?: string
     visits?: Visit[]
@@ -44,7 +45,8 @@ const places: Place[] = [
     { id: '4', code: 3304557, name: 'Lagoa São João', city: 'Rio de Janeiro', state: 'RJ', visits: [{}] },
     { id: '5', code: 4106902, name: 'Curitiba', city: 'Curitiba', state: 'PR', visits: [{ reason: 'tosse' }] },
     { id: '6', code: 9999999, name: 'Santos' },
-    { id: '7', code: 1302603, name: 'Ribeirão', city: 'Manaus' }
+    { id: '7', code: 1302603, name: 'Ribeirão', city: 'Manaus' },
+    { id: '8', code: 3500000, name: 'Centro', district: 'Centro', state: 'SP' }
 ]
 
 describe.skipIf(!ES_URL)('distinctValues for panels — Elasticsearch (WDC_ES_URL)', () => {
@@ -78,6 +80,7 @@ describe.skipIf(!ES_URL)('distinctValues for panels — Elasticsearch (WDC_ES_UR
                 .addStr('id')
                 .addI32('code')
                 .addStr('name', 'name', fold ? { fold: 'name.fold' } : {})
+                .addStr('district')
                 .addStr('city')
                 .addStr('state')
                 .addNestedList('visits', { QUERY: VISIT, conditions: () => null })
@@ -116,8 +119,8 @@ describe.skipIf(!ES_URL)('distinctValues for panels — Elasticsearch (WDC_ES_UR
     it('a field of a nested list: documents counted, the blank the documents with no reason', async () => {
         expect(await PLACES.distinctValues('visits.reason', null, { limit: 10 })).toEqual({
             values: [
-                // 3 has no visit, 4 a visit with no reason, 6 and 7 no list
-                { value: null, count: 4 },
+                // 3 has no visit, 4 a visit with no reason, 6, 7 and 8 no list
+                { value: null, count: 5 },
                 { value: 'dor', count: 1 },
                 // twice in 1: one document
                 { value: 'febre', count: 1 },
@@ -128,7 +131,7 @@ describe.skipIf(!ES_URL)('distinctValues for panels — Elasticsearch (WDC_ES_UR
         // the condition is over the document
         expect(await PLACES.distinctValues('visits.reason', { term: { state: 'SP' } }, { limit: 10 })).toEqual({
             values: [
-                { value: null, count: 1 },
+                { value: null, count: 2 },
                 { value: 'dor', count: 1 },
                 { value: 'febre', count: 1 },
                 { value: 'tosse', count: 1 }
@@ -162,17 +165,30 @@ describe.skipIf(!ES_URL)('distinctValues for panels — Elasticsearch (WDC_ES_UR
         const options = { limit: 10, label: ['city', 'state'], labelSeparator: '/' }
         expect(await PLACES.distinctValues('code', null, { ...options, blank: false })).toEqual({
             values: [
-                { value: 4106902, count: 1, label: 'Curitiba/PR' },
-                { value: 1302603, count: 1, label: 'Manaus' },
-                { value: 3304557, count: 1, label: 'Rio de Janeiro/RJ' },
-                { value: 3548906, count: 1, label: 'São Carlos/SP' },
-                { value: 3550308, count: 2, label: 'São Paulo/SP' },
-                { value: 9999999, count: 1, label: null }
+                { value: 4106902, count: 1, label: 'Curitiba/PR', labelParts: ['Curitiba', 'PR'] },
+                { value: 1302603, count: 1, label: 'Manaus', labelParts: ['Manaus', null] },
+                { value: 3304557, count: 1, label: 'Rio de Janeiro/RJ', labelParts: ['Rio de Janeiro', 'RJ'] },
+                { value: 3548906, count: 1, label: 'São Carlos/SP', labelParts: ['São Carlos', 'SP'] },
+                { value: 3550308, count: 2, label: 'São Paulo/SP', labelParts: ['São Paulo', 'SP'] },
+                { value: 3500000, count: 1, label: 'SP', labelParts: [null, 'SP'] },
+                { value: 9999999, count: 1, label: null, labelParts: [null, null] }
             ],
             more: false
         })
         expect((await PLACES.distinctValues('code', null, { ...options, text: 'são paulo' })).values).toEqual([
-            { value: 3550308, count: 2, label: 'São Paulo/SP' }
+            { value: 3550308, count: 2, label: 'São Paulo/SP', labelParts: ['São Paulo', 'SP'] }
         ])
+    })
+
+    it('the parts of a label of three fields: a document with no city', async () => {
+        const label = ['district', 'city', 'state']
+        const where = { term: { id: '8' } }
+        const expected = { value: 3500000, count: 1, label: 'Centro - SP', labelParts: ['Centro', null, 'SP'] }
+        expect((await PLACES.distinctValues('code', where, { limit: 10, label })).values).toEqual([expected])
+        expect((await PLACES.distinctValues('code', null, { limit: 10, label, text: 'centro' })).values).toEqual([
+            expected
+        ])
+        const all = await PLACES.distinctValuesOf([{ field: 'code', label }], where, { limit: 10 })
+        expect(all['code']!.values).toEqual([expected])
     })
 })

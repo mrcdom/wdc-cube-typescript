@@ -905,7 +905,7 @@ difference: under a point in time, Elasticsearch adds its own tie-breaker to the
   [`wdc-persistence-pglite`](../libs/persistence-pglite/README.md).
 - **Searching further**: relations between documents (nested lists, parent-child, references and semi-joins),
   aggregates and the index mapping, in the [README of `wdc-persistence-elastic`](../libs/persistence-elastic/README.md),
-  and the lab's [Search](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=search) chapter.
+  and the lab's [search track](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=search).
 - **A complete application**: the lab's [model](../apps/persistence-lab/model/src) and
   [back end](../apps/persistence-lab/backend/src), with six tables and a mapping of every field kind, and the store in
   `libs/persistence-sql/src/test-fixtures`.

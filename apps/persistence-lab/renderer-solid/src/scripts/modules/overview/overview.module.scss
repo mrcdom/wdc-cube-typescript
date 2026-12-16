@@ -159,3 +159,14 @@
     font-size: 12px;
     color: var(--text-faint);
 }
+
+.trackSummary {
+    max-width: 780px;
+    color: var(--text-muted);
+}
+
+.trackLibraries {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}

@@ -1,11 +1,11 @@
 import { CubePresenter, FlipIntent, Logger } from 'wdc-cube'
 
-import { CHAPTERS, LIBRARIES } from '../../catalog'
+import { LIBRARIES, TRACKS, chaptersOf, type TrackId } from '../../catalog'
 import { LabService } from '../../services'
 import { ChapterKeys } from '../chapter/chapter.key'
 import type { RootPresenter } from '../root.presenter'
 import { OverviewKeys } from './overview.key'
-import { ChapterCardScope, OverviewScope, TableRowScope } from './overview.scope'
+import { ChapterCardScope, OverviewScope, OverviewTrackScope, TableRowScope } from './overview.scope'
 
 const LOG = Logger.get('Lab.OverviewPresenter')
 
@@ -26,6 +26,16 @@ const PURPOSES: Readonly<Record<string, string>> = {
     stock_move: 'Enough rows to cross the row cap, to sum into a stock and to group by month.'
 }
 
+/** What each index of the search track is there to show. */
+const INDEXES: Readonly<Record<string, string>> = {
+    products:
+        'One document per product, written from the rows: the category’s and the tags’ names copied in, both ' +
+        'languages side by side, the notes as a nested list.',
+    stock: 'The goods and their stock moves as parents and children of one index, each move in its product’s shard.',
+    ledger: 'The stock moves as the facts of a dashboard, and the categories as a catalog in the same index.',
+    stock_summary: 'A summary per product, keyed by the document’s id alone: a cache, with a validity.'
+}
+
 export class OverviewPresenter extends CubePresenter<RootPresenter, OverviewScope> {
     /** Which request is still allowed to speak. Never put back by a failed flip. */
     private pending = 0
@@ -39,22 +49,30 @@ export class OverviewPresenter extends CubePresenter<RootPresenter, OverviewScop
 
         if (initialization) {
             this.scope.onRefresh = this.action(this.load)
-            this.scope.chapters = CHAPTERS.map((chapter) => {
-                const card = new ChapterCardScope()
-                card.identity = chapter.id
-                card.title = chapter.title
-                card.summary = chapter.summary
-                card.icon = chapter.icon
-                card.libraries = chapter.libraries.map((library) => LIBRARIES[library])
-                card.scenarios = chapter.scenarios.length
-                card.onOpen = this.action(async () => {
-                    const target = new ChapterKeys(this.app)
-                    target.chapter = chapter.id
-                    target.scenario = undefined
-                    await target.flip()
+            this.scope.tracks = TRACKS.map((track) => {
+                const scope = new OverviewTrackScope()
+                scope.title = track.title
+                scope.summary = track.summary
+                scope.libraries = track.libraries.map((library) => LIBRARIES[library])
+                scope.chapters = chaptersOf(track.id).map((chapter) => {
+                    const card = new ChapterCardScope()
+                    card.identity = chapter.id
+                    card.title = chapter.title
+                    card.summary = chapter.summary
+                    card.icon = chapter.icon
+                    card.libraries = chapter.libraries.map((library) => LIBRARIES[library])
+                    card.scenarios = chapter.scenarios.length
+                    card.onOpen = this.action(async () => {
+                        const target = new ChapterKeys(this.app)
+                        target.chapter = chapter.id
+                        target.scenario = undefined
+                        await target.flip()
+                    })
+                    card.update = this.update
+                    return card
                 })
-                card.update = this.update
-                return card
+                scope.update = this.update
+                return scope
             })
             LOG.info('Initialized')
         }
@@ -79,7 +97,7 @@ export class OverviewPresenter extends CubePresenter<RootPresenter, OverviewScop
             this.scope.version = info.version
             this.scope.searchEngine = info.search.engine
             this.scope.searchVersion = info.search.version
-            const row = (name: string, rows: number, purpose: string) => {
+            const row = (name: string, rows: number | undefined, purpose: string) => {
                 const scope = new TableRowScope()
                 scope.identity = name
                 scope.name = name
@@ -88,17 +106,16 @@ export class OverviewPresenter extends CubePresenter<RootPresenter, OverviewScop
                 scope.update = this.update
                 return scope
             }
-            this.scope.tables = [
-                ...info.tables.map((table) => row(table.name, table.rows, PURPOSES[table.name] ?? '')),
-                ...info.search.indexes.map((index) =>
-                    row(
-                        `${index.name} (${info.search.engine} index)`,
-                        index.rows,
-                        'One document per product, written from the rows: the category’s and the tags’ names copied ' +
-                            'in, both languages side by side, the notes as a nested list.'
-                    )
-                )
-            ]
+            const counted = new Map(info.search.indexes.map((index) => [index.name, index.rows]))
+            const rows: Record<TrackId, TableRowScope[]> = {
+                sql: info.tables.map((table) => row(table.name, table.rows, PURPOSES[table.name] ?? '')),
+                search: Object.entries(INDEXES).map(([name, purpose]) => row(name, counted.get(name), purpose))
+            }
+            // The scopes were built from TRACKS, in its order.
+            TRACKS.forEach((spec, t) => {
+                const track = this.scope.tracks[t]
+                if (track) track.tables = rows[spec.id]
+            })
         } catch (caught) {
             this.scope.error = caught instanceof Error ? caught.message : 'Could not reach the lab’s back end.'
         } finally {

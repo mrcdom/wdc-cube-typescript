@@ -49,7 +49,7 @@ export class StatementScope extends Scope {
 /** What the run of the scenario did. */
 @Observable
 export class RunScope extends Scope {
-    /** Where it ran: `SQL · PGlite · search · Orama`. */
+    /** Where it ran: `SQL · PGlite`, or `search · Orama · SQL · PGlite` in the search track. */
     @observe() backend = ''
     @observe() ok = true
     @observe() errorType?: string

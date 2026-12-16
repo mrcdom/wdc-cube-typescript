@@ -190,6 +190,9 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 
 ### Unreleased
 
+Added: `DistinctValuesRule.answer` takes the text of a candidate a text is looked for in, when it is not the whole
+label (the first part of a label of several fields).
+
 Added: `Criterion.not()` and `Criterion.either()`, which mark the next request of a field: excluded (a row that
 matches it is left out, and a row without the field passes, where `ne` leaves it out), or one of the field's
 alternatives. A field holds when every unmarked request holds, at least one alternative holds (if there is one), and no

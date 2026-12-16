@@ -154,7 +154,7 @@ function regexpChar(ch: string): string {
  *   `[sśŝşšS…][aàáâãä…][oòóôõö…]`; past `index.max_regex_length`, the forms of the typed text (as typed, upper case,
  *   lower case, folded, folded in upper case), each a case-insensitive `wildcard`, one of them.
  */
-function foldedLike(field: DocField, op: Operator, value: unknown): EsQuery {
+export function foldedLike(field: DocField, op: Operator, value: unknown): EsQuery {
     const parts = likeParts(op, value)
     if (field.fold !== undefined) {
         const [first, second] = parts

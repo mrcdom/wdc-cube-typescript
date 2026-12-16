@@ -21,6 +21,7 @@ import {
 } from 'wdc-persistence-domain'
 
 import { DocMappingBuilder } from './DocQuery.js'
+import { DocElementBuilder } from './DocRelation.js'
 import { EsCriterionTranslator as T } from './EsCriterionTranslator.js'
 import {
     EsErrors,
@@ -1072,13 +1073,252 @@ describe('DocQuery — distinctValues', () => {
         })
     })
 
-    it('refuses a text on a field with no folded subfield, or of another kind; a blank text asks nothing', async () => {
+    it('a text on a field with no folded subfield: a regexp of every form of each letter, as FLIKE', async () => {
+        const { sent, docs } = answering({ values: { buckets: [] } })
+        await docs.distinctValues('id', null, { limit: 5, text: 'Sã' })
+        const [starts, rest] = sent.map((r) => r.query as { bool: { filter: object[]; must_not?: object[] } })
+        const s = (starts!.bool.filter[1] as { regexp: { id: { value: string } } }).regexp.id.value
+        const c = (rest!.bool.filter[1] as { regexp: { id: { value: string } } }).regexp.id.value
+        expect(s.endsWith('.*') && !s.startsWith('.*')).toBe(true)
+        expect(c.startsWith('.*') && c.endsWith('.*')).toBe(true)
+        expect(new RegExp(`^${s}$`, 'u').test('SÃO PAULO')).toBe(true)
+        expect(new RegExp(`^${c}$`, 'u').test('Lagoa São João')).toBe(true)
+        expect(rest!.bool.must_not).toEqual([starts!.bool.filter[1]])
+    })
+
+    it('refuses a text on a field of another kind; a blank text asks nothing', async () => {
         const { sent, docs } = answering({})
-        await expect(docs.distinctValues('id', null, { limit: 5, text: 'a' })).rejects.toThrow(InvalidRequestException)
         await expect(docs.distinctValues('views', null, { limit: 5, text: '1' })).rejects.toThrow(
             InvalidRequestException
         )
         expect(await docs.distinctValues('title', null, { limit: 5, text: '   ' })).toEqual({ values: [], more: false })
+        expect(sent).toEqual([])
+    })
+
+    it('a value found by both reads of a text, in documents apart, comes once with the counts summed', async () => {
+        let n = 0
+        const executor = {
+            search(): Promise<EsSearchResponse> {
+                n++
+                const buckets =
+                    n === 1
+                        ? [
+                              { key: 'São Paulo', doc_count: 2 },
+                              { key: 'Lagoa São', doc_count: 1 }
+                          ]
+                        : [{ key: 'Lagoa São', doc_count: 3 }]
+                return Promise.resolve({
+                    hits: { total: { value: 0, relation: 'eq' }, hits: [] },
+                    aggregations: { values: { buckets } }
+                })
+            }
+        }
+        const answer = await newsDocs(executor).distinctValues('tags', null, { limit: 5, text: 'sao' })
+        expect(answer.values).toEqual([
+            { value: 'São Paulo', count: 2 },
+            { value: 'Lagoa São', count: 4 }
+        ])
+    })
+})
+
+describe('DocQuery — distinctValues of nested lists, of several fields, labelled by several', () => {
+    interface Visit {
+        reason?: string
+    }
+    interface Place {
+        id?: string
+        code?: number
+        city?: string
+        state?: string
+        visits?: Visit[]
+    }
+    function places(aggregations: object) {
+        const sent: EsSearchRequest[] = []
+        const executor = {
+            search(request: EsSearchRequest): Promise<EsSearchResponse> {
+                sent.push(request)
+                return Promise.resolve({ hits: { total: { value: 0, relation: 'eq' }, hits: [] }, aggregations })
+            }
+        }
+        // prettier-ignore
+        const VISIT = new DocElementBuilder<Visit>()
+            .setBeanFactory(() => ({}))
+            .addStr('reason', 'reason', { blank: 'absentOrEmpty' })
+            .build()
+        // prettier-ignore
+        const docs = new DocMappingBuilder<Place>()
+            .setIndex('places')
+            .setBeanFactory(() => ({}))
+            .setExecutor(() => executor)
+            .setId('id')
+            .addStr       ('id')
+            .addI32       ('code')
+            .addStr       ('city')
+            .addStr       ('state')
+            .addNestedList('visits', { QUERY: VISIT, conditions: () => null })
+            .build()
+        return { sent, docs }
+    }
+
+    it('a field of a nested list: its terms in a nested, documents counted, the blank by documents', async () => {
+        const { sent, docs } = places({
+            nested: {
+                doc_count: 9,
+                values: {
+                    buckets: [
+                        { key: '', doc_count: 2, docs: { doc_count: 2 } },
+                        { key: 'febre', doc_count: 3, docs: { doc_count: 1 } },
+                        { key: 'dor', doc_count: 1, docs: { doc_count: 1 } }
+                    ]
+                }
+            },
+            blank: { doc_count: 4 }
+        })
+        const answer = await docs.distinctValues('visits.reason', { term: { state: 'SP' } }, { limit: 10 })
+        expect(sent[0]!.query).toEqual({ bool: { filter: [{ term: { state: 'SP' } }] } })
+        expect(sent[0]!.aggs).toEqual({
+            nested: {
+                nested: { path: 'visits' },
+                aggs: {
+                    values: {
+                        terms: { field: 'visits.reason', size: 300, order: { _key: 'asc' } },
+                        aggs: { docs: { reverse_nested: {} } }
+                    }
+                }
+            },
+            blank: {
+                filter: {
+                    bool: {
+                        must_not: [
+                            {
+                                nested: {
+                                    path: 'visits',
+                                    query: {
+                                        bool: {
+                                            filter: [{ exists: { field: 'visits.reason' } }],
+                                            must_not: [{ term: { 'visits.reason': '' } }]
+                                        }
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        })
+        // the '' of an element is no value: the blank is read whole by its filter
+        expect(answer).toEqual({
+            values: [
+                { value: null, count: 4 },
+                { value: 'dor', count: 1 },
+                { value: 'febre', count: 1 }
+            ],
+            more: false
+        })
+    })
+
+    it('a text on a field of a nested list: the clause inside a nested query', async () => {
+        const { sent, docs } = places({ nested: { values: { buckets: [] } } })
+        await docs.distinctValues('visits.reason', null, { limit: 5, text: 'fe' })
+        const filter = (sent[0]!.query as { bool: { filter: object[] } }).bool.filter
+        expect(filter).toEqual([{ nested: { path: 'visits', query: { regexp: expect.any(Object) as object } } }])
+    })
+
+    it('several fields: one search, the aggregations of each by a prefix, a list in one nested', async () => {
+        const { sent, docs } = places({
+            d0_values: { buckets: [{ key: 'SP', doc_count: 3 }] },
+            d0_blank: { doc_count: 1 },
+            n0_nested: {
+                d1_values: { buckets: [{ key: 'tosse', doc_count: 2, docs: { doc_count: 2 } }] },
+                d2_values: { buckets: [{ key: 'febre', doc_count: 1, docs: { doc_count: 1 } }] }
+            },
+            d1_blank: { doc_count: 0 }
+        })
+        const answer = await docs
+            .distinctValuesOf(['state', 'visits.reason', { field: 'visits.reason' as never, blank: false }], null, {
+                limit: 10
+            })
+            .catch((e: unknown) => e)
+        // the same field twice is refused
+        expect(answer).toBeInstanceOf(InvalidRequestException)
+        const two = await docs.distinctValuesOf(['state', { field: 'visits.reason', limit: 1 }], null, { limit: 10 })
+        expect(sent).toHaveLength(1)
+        expect(Object.keys(sent[0]!.aggs!)).toEqual(['d0_values', 'd0_blank', 'n0_nested', 'd1_blank'])
+        expect((sent[0]!.aggs!['n0_nested'] as { aggs: object }).aggs).toHaveProperty('d1_values')
+        expect(two).toEqual({
+            state: {
+                values: [
+                    { value: null, count: 1 },
+                    { value: 'SP', count: 3 }
+                ],
+                more: false
+            },
+            'visits.reason': { values: [{ value: 'tosse', count: 2 }], more: false }
+        })
+        await expect(docs.distinctValuesOf(['state'], null, { limit: 5, text: 'a' } as never)).rejects.toThrow(
+            InvalidRequestException
+        )
+    })
+
+    it('a label of several fields: a multi_terms, the parts joined, a text ranked by the first part', async () => {
+        const { sent, docs } = places({
+            labels: {
+                buckets: [
+                    { key: ['', ''], doc_count: 1, values: { buckets: [{ key: 1, doc_count: 1 }] } },
+                    { key: ['Manaus', ''], doc_count: 1, values: { buckets: [{ key: 1302603, doc_count: 1 }] } },
+                    { key: ['São Paulo', 'SP'], doc_count: 2, values: { buckets: [{ key: 3550308, doc_count: 2 }] } },
+                    {
+                        key: ['São Paulo de Olivença', 'AM'],
+                        doc_count: 1,
+                        values: { buckets: [{ key: 1303908, doc_count: 1 }] }
+                    }
+                ]
+            },
+            unlabelled: { values: { buckets: [{ key: 9999999, doc_count: 1 }] } }
+        })
+        const options = { limit: 10, label: ['city', 'state'], labelSeparator: '/' }
+        const all = await docs.distinctValues('code', null, { ...options, blank: false })
+        expect(sent[0]!.aggs).toEqual({
+            labels: {
+                multi_terms: {
+                    terms: [
+                        { field: 'city', missing: '' },
+                        { field: 'state', missing: '' }
+                    ],
+                    size: 300,
+                    order: { _key: 'asc' }
+                },
+                aggs: { values: { terms: { field: 'code', size: 10 } } }
+            },
+            unlabelled: {
+                filter: { bool: { must_not: [{ exists: { field: 'city' } }, { exists: { field: 'state' } }] } },
+                aggs: { values: { terms: { field: 'code', size: 300, order: { _key: 'asc' } } } }
+            }
+        })
+        expect(all.values).toEqual([
+            { value: 1302603, count: 1, label: 'Manaus' },
+            // by the whole label, folded: a space before the separator
+            { value: 1303908, count: 1, label: 'São Paulo de Olivença/AM' },
+            { value: 3550308, count: 2, label: 'São Paulo/SP' },
+            { value: 9999999, count: 1, label: null }
+        ])
+        // the text is looked for in the city: São Paulo is the exact one, before the one that starts with it
+        const found = await docs.distinctValues('code', null, { ...options, text: 'sao paulo' })
+        expect(found.values.map((v) => v.label)).toEqual(['São Paulo/SP', 'São Paulo de Olivença/AM'])
+        expect((sent[1]!.query as { bool: { filter: object[] } }).bool.filter[0]).toHaveProperty('regexp.city')
+    })
+
+    it('refuses a label on a field of a nested list, and a label of no field or of the same one twice', async () => {
+        const { sent, docs } = places({})
+        await expect(docs.distinctValues('visits.reason', null, { limit: 5, label: 'city' })).rejects.toThrow(
+            InvalidRequestException
+        )
+        await expect(docs.distinctValues('code', null, { limit: 5, label: [] })).rejects.toThrow(
+            InvalidRequestException
+        )
+        await expect(docs.distinctValues('code', null, { limit: 5, label: ['city', 'city'] })).rejects.toThrow(
+            InvalidRequestException
+        )
         expect(sent).toEqual([])
     })
 })

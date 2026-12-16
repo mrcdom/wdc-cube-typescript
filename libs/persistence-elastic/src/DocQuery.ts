@@ -16,6 +16,7 @@ import {
     ReadOnlyRepository,
     ResultTooLargeException,
     RowCap,
+    TextCriterion,
     type AggregateRow,
     type Counted,
     type DistinctValue,
@@ -52,8 +53,10 @@ import type {
     EsHit,
     EsQuery,
     EsSearchRequest,
+    EsSearchResponse,
     EsVersion
 } from './EsExecutor.js'
+import { foldedLike } from './EsCriterionTranslator.js'
 import {
     BulkWriteException,
     documentOf,
@@ -125,6 +128,37 @@ export interface DocValuesOptions extends DocQueryOptions {
     readonly max: number
     readonly memo?: DocValuesMemo
 }
+
+/**
+ * A field of {@link DocQuery.distinctValues}: one of the document, or one of the elements of a nested list, as
+ * `list.field`.
+ */
+export type DocDistinctName<B> = (keyof B & string) | `${keyof B & string}.${string}`
+
+/** The options of {@link DocQuery.distinctValues}: the domain's, with a label of several fields. */
+export type DocDistinctValuesOptions = Omit<DistinctValuesOptions, 'label'> &
+    DocQueryOptions & {
+        /**
+         * The field that labels each value, or several, whose texts are joined by {@link labelSeparator}: a code and
+         * its city and state, `'São Paulo/SP'`. A text is looked for in the first; a document with none of them has
+         * no label.
+         */
+        readonly label?: string | readonly string[]
+        /** Between the parts of a label of several fields; `' - '` by default. */
+        readonly labelSeparator?: string
+    }
+
+/** A field of {@link DocQuery.distinctValuesOf}, with its own limit, blank and label over the shared ones. */
+export interface DocDistinctField<B> {
+    readonly field: DocDistinctName<B>
+    readonly limit?: number
+    readonly blank?: boolean
+    readonly label?: string | readonly string[]
+    readonly labelSeparator?: string
+}
+
+/** The options of {@link DocQuery.distinctValuesOf}, shared by its fields: no text (an autocomplete is one field). */
+export type DocDistinctValuesOfOptions = Pick<DistinctValuesOptions, 'limit' | 'blank'> & DocQueryOptions
 
 /** The definition of an index for the fields of a mapping: settings (the analyzers) and mappings. */
 export interface IndexDefinition {
@@ -202,13 +236,26 @@ export interface DocQuery<B> {
      * The domain of a field over the documents that match: its values with their counts, the blank first, for a filter
      * panel; or, with a `text`, the values that have it, accents and case aside, for an autocomplete — the exact one,
      * then those that start with it, then the rest. The order is the domain's (`DistinctValuesRule`), not the bytes of a
-     * `terms`. A text needs a subfield that holds the value folded: a `sort` one, or `fold`.
+     * `terms`. A text is looked for on the field's folded subfield (a `sort` one, or `fold`) when it has one; without
+     * one, by a `regexp` of every form of each letter, as `FLIKE`.
+     *
+     * A field of a nested list (`list.field`) counts documents, not elements, and its blank is the documents with no
+     * element that holds a value; `where` is still over the document.
      */
     distinctValues(
-        name: keyof B & string,
+        name: DocDistinctName<B>,
         where: EsQuery | null | undefined,
-        options: DistinctValuesOptions & DocQueryOptions
+        options: DocDistinctValuesOptions
     ): Promise<DistinctValues>
+    /**
+     * The domains of several fields in one search, for a filter panel: the same answer, field by field, as
+     * {@link distinctValues}, by the field's name. The fields of one nested list share one `nested` aggregation.
+     */
+    distinctValuesOf(
+        fields: readonly (DocDistinctName<B> | DocDistinctField<B>)[],
+        where: EsQuery | null | undefined,
+        options: DocDistinctValuesOfOptions
+    ): Promise<Record<string, DistinctValues>>
     /**
      * The documents in the order, a step of `search_after` at a time over a point in time — for an export: every step
      * reads the index as it was when the reading began, so no document repeats or is lost when the index changes
@@ -1128,113 +1175,178 @@ class BuiltDocQuery<B> implements DocQuery<B> {
     }
 
     async distinctValues(
-        name: keyof B & string,
+        name: DocDistinctName<B>,
         where: EsQuery | null | undefined,
-        options: DistinctValuesOptions & DocQueryOptions
+        options: DocDistinctValuesOptions
     ): Promise<DistinctValues> {
-        const field = this.field(name)
-        const checked = DistinctValuesRule.check(options)
+        const plan = this.#distinctPlan(name, options)
+        const checked = plan.checked
+        if (checked.text === '') return { values: [], more: false }
+        const executor = this.#executor(options)
+        const labelled = plan.labels.length > 0
+        const answer = (values: readonly DistinctValue[], more: boolean) =>
+            DistinctValuesRule.answer(values, checked, more, labelled, plan.searched)
+        const read = async (clause?: EsQuery, out?: EsQuery, blank = false) => {
+            const aggs = distinctAggs([{ plan, prefix: '', blank }])
+            const response = await this.#distinctSearch(executor, where, aggs, clause, out)
+            return readDistinct(plan, '', blank, response.aggregations)
+        }
+        if (checked.text === undefined) {
+            const all = await read(undefined, undefined, checked.blank)
+            return answer(all.values, all.more)
+        }
+        // the values that start with the text are read first; those that have it elsewhere, if the first do not fill
+        // the list, apart, or the first could fall beyond the candidates of a terms by bytes. A folded subfield is
+        // the cheap way; without one, a regexp of every form of each letter (FLIKE)
+        const searched = plan.labels[0] ?? plan.field
+        const scoped = (clause: EsQuery): EsQuery =>
+            plan.path === undefined ? clause : { nested: { path: plan.path, query: clause } }
+        const text = TextCriterion.escape(checked.text)
+        const starts = scoped(foldedLike(searched, 'FLIKE', `${text}%`))
+        const first = await read(starts)
+        if (first.values.length > checked.limit) return answer(first.values, true)
+        const rest = await read(scoped(foldedLike(searched, 'FLIKE', `%${text}%`)), starts)
+        // the documents of the two are apart, so a value in both (a list with two that have the text) sums
+        return answer(mergeDistinct(first.values, rest.values), first.more || rest.more)
+    }
+
+    async distinctValuesOf(
+        fields: readonly (DocDistinctName<B> | DocDistinctField<B>)[],
+        where: EsQuery | null | undefined,
+        options: DocDistinctValuesOfOptions
+    ): Promise<Record<string, DistinctValues>> {
+        if ((options as { text?: unknown }).text !== undefined) {
+            throw new InvalidRequestException(
+                'distinct values of several fields take no text: an autocomplete reads one field (distinctValues)'
+            )
+        }
+        const reads = fields.map((f, i) => {
+            const spec: DocDistinctField<B> = typeof f === 'string' ? { field: f } : f
+            const plan = this.#distinctPlan(spec.field, {
+                limit: spec.limit ?? options.limit,
+                ...((spec.blank ?? options.blank) !== undefined ? { blank: spec.blank ?? options.blank } : {}),
+                ...(spec.label === undefined ? {} : { label: spec.label }),
+                ...(spec.labelSeparator === undefined ? {} : { labelSeparator: spec.labelSeparator })
+            })
+            return { plan, prefix: `d${i}_`, blank: plan.checked.blank }
+        })
+        const names = new Set<string>()
+        for (const { plan } of reads) {
+            if (names.has(plan.name)) {
+                throw new InvalidRequestException(`distinct values of several fields name ${plan.what} twice`)
+            }
+            names.add(plan.name)
+        }
+        if (reads.length === 0) return {}
+        const response = await this.#distinctSearch(this.#executor(options), where, distinctAggs(reads))
+        const out: Record<string, DistinctValues> = {}
+        for (const r of reads) {
+            const read = readDistinct(r.plan, r.prefix, r.blank, response.aggregations)
+            out[r.plan.name] = DistinctValuesRule.answer(
+                read.values,
+                r.plan.checked,
+                read.more,
+                r.plan.labels.length > 0,
+                r.plan.searched
+            )
+        }
+        return out
+    }
+
+    /** The field of `distinctValues`: one of the document, or of the elements of a nested list (`list.field`). */
+    #distinctField(name: string): { field: DocField; path: string | undefined } {
+        const top = this.#byName.get(name)
+        if (top !== undefined) return { field: top, path: undefined }
+        const dot = name.indexOf('.')
+        const relation = dot > 0 ? this.#spec.relations.find((r) => r.name === name.slice(0, dot)) : undefined
+        if (relation?.type === 'nested') {
+            const scope = elementScope(resolveTarget(relation.target).QUERY, relation.path)
+            const field = scope.fields.find((f) => f.name === name.slice(dot + 1))
+            if (field !== undefined) return { field, path: relation.path }
+        }
+        throw new Error(`DocQuery: ${name} is not a field of ${this.#spec.index}`)
+    }
+
+    /** What `distinctValues` reads for a field, its options checked. */
+    #distinctPlan(name: string, options: DocDistinctValuesOptions): DistinctPlan {
+        const { field, path } = this.#distinctField(name)
         const what = `${this.#spec.index}.${name}`
+        const labelNames =
+            options.label === undefined ? [] : typeof options.label === 'string' ? [options.label] : [...options.label]
+        if (Array.isArray(options.label) && labelNames.length === 0) {
+            throw new InvalidRequestException(`distinct values of ${what} take a label of one field or more, not none`)
+        }
+        const checked = DistinctValuesRule.check({
+            limit: options.limit,
+            ...(options.text === undefined ? {} : { text: options.text }),
+            ...(options.blank === undefined ? {} : { blank: options.blank }),
+            ...(labelNames.find((n) => n.length === 0) === undefined
+                ? labelNames.length === 0
+                    ? {}
+                    : { label: labelNames[0]! }
+                : { label: '' })
+        })
         if (field.kind === 'odt' || field.kind === 'json' || field.kind === 'geo') {
             throw new InvalidRequestException(`distinct values of ${what}, a field of kind ${field.kind}`)
         }
-        const label = options.label === undefined ? undefined : this.field(options.label as keyof B & string)
-        if (label !== undefined && (label.kind !== 'str' || options.label === name)) {
+        const labels = labelNames.map((n) => this.field(n as keyof B & string))
+        if (
+            labels.some(
+                (l, i) => l.kind !== 'str' || labelNames[i] === name || labelNames.indexOf(labelNames[i]!) !== i
+            )
+        ) {
             throw new InvalidRequestException(
-                `distinct values of ${what} labelled by ${options.label}, which is not another text field of the mapping`
+                `distinct values of ${what} labelled by ${labelNames.join(', ')}, ` +
+                    'which are not other text fields of the mapping, each once'
             )
         }
-        if (checked.text === '') return { values: [], more: false }
+        if (path !== undefined && labels.length > 0) {
+            throw new InvalidRequestException(`distinct values of ${what}, a field of a nested list, take no label`)
+        }
         const text = field.kind === 'str' || field.kind === 'strList'
-        // a text is looked for in the label, when there is one
-        const searched = label ?? field
-        if (checked.text !== undefined && ((label === undefined && !text) || searched.fold === undefined)) {
-            throw new InvalidRequestException(
-                `distinct values of ${what} by a text need a text field with a folded subfield (a sort subfield, or fold)`
-            )
+        if (checked.text !== undefined && labels.length === 0 && !text) {
+            throw new InvalidRequestException(`distinct values of ${what} by a text need a text field, or a label`)
         }
-        const size = DistinctValuesRule.candidates(checked.limit)
-        const blankEmpty = text && field.blank === 'absentOrEmpty'
-        const executor = this.#executor(options)
-        const read = async (clause?: EsQuery, out?: EsQuery, blank = false) => {
-            const query = this.#query(where)
-            // the base's filters join the clause's, rather than a bool inside a bool
-            const base = query === MATCH_ALL ? [] : filtersOf(query)
-            const filter = [...base, ...(clause === undefined ? [] : [clause])]
-            const response = await executor.search({
-                index: this.#spec.index,
-                query:
-                    filter.length === 0 && out === undefined
-                        ? MATCH_ALL
-                        : { bool: { filter, ...(out === undefined ? {} : { must_not: [out] }) } },
-                size: 0,
-                aggs:
-                    label === undefined
-                        ? {
-                              values: { terms: { field: field.exact, size, order: { _key: 'asc' } } },
-                              ...(blank ? { blank: { missing: { field: field.exact } } } : {})
-                          }
-                        : {
-                              // by the label, each with its values; the values without a label apart
-                              labels: {
-                                  terms: { field: label.exact, size, order: { _key: 'asc' } },
-                                  aggs: { values: { terms: { field: field.exact, size: LABEL_VALUES } } }
-                              },
-                              unlabelled: {
-                                  missing: { field: label.exact },
-                                  aggs: { values: { terms: { field: field.exact, size, order: { _key: 'asc' } } } }
-                              },
-                              ...(blank ? { blank: { missing: { field: field.exact } } } : {})
-                          }
-            })
-            type Terms = { buckets?: readonly (Bucket & { doc_count: number })[]; sum_other_doc_count?: number }
-            const values: DistinctValue[] = []
-            let more = false
-            let blankCount = blank
-                ? ((response.aggregations?.['blank'] as { doc_count?: number } | undefined)?.doc_count ?? 0)
-                : 0
-            const take = (terms: Terms | undefined, labelled?: string | null) => {
-                more ||= (terms?.sum_other_doc_count ?? 0) > 0
-                for (const b of terms?.buckets ?? []) {
-                    const value = distinctValueOf(field, b)
-                    if (blankEmpty && value === '') blankCount += b.doc_count
-                    else
-                        values.push({
-                            value,
-                            count: b.doc_count,
-                            ...(labelled === undefined ? {} : { label: labelled })
-                        })
-                }
-            }
-            if (label === undefined) {
-                take(response.aggregations?.['values'] as Terms | undefined)
-            } else {
-                const labels = response.aggregations?.['labels'] as
-                    (Terms & { buckets?: readonly (Bucket & { doc_count: number; values?: Terms })[] }) | undefined
-                more ||= (labels?.sum_other_doc_count ?? 0) > 0
-                for (const b of labels?.buckets ?? []) take(b.values, String(distinctValueOf(label, b)))
-                take((response.aggregations?.['unlabelled'] as { values?: Terms } | undefined)?.values, null)
-            }
-            if (blank && blankCount > 0) {
-                values.unshift({ value: null, count: blankCount, ...(label === undefined ? {} : { label: null }) })
-            }
-            return { values, more }
+        const separator = options.labelSeparator ?? ' - '
+        const firsts = new Map<string, string>()
+        return {
+            name,
+            what,
+            field,
+            path,
+            labels,
+            separator,
+            checked,
+            blankEmpty: text && field.blank === 'absentOrEmpty',
+            firsts,
+            // a label of several fields: a text is looked for in its first part
+            ...(labels.length > 1
+                ? { searched: (v: DistinctValue) => firsts.get(String(v.label)) ?? String(v.label) }
+                : {})
         }
-        const labelled = label !== undefined
-        if (checked.text === undefined) {
-            const all = await read(undefined, undefined, checked.blank)
-            return DistinctValuesRule.answer(all.values, checked, all.more, labelled)
-        }
-        // the values that start with the text read the start of the terms; those that have it elsewhere, if the first
-        // do not fill the list, are read apart, or the first could fall beyond the candidates of a terms by bytes
-        const folded = searched.fold!
-        const starts: EsQuery = { prefix: { [folded]: { value: checked.text } } }
-        const first = await read(starts)
-        if (first.values.length > checked.limit) {
-            return DistinctValuesRule.answer(first.values, checked, true, labelled)
-        }
-        const rest = await read({ wildcard: { [folded]: { value: `*${wildcardText(checked.text)}*` } } }, starts)
-        return DistinctValuesRule.answer([...first.values, ...rest.values], checked, first.more || rest.more, labelled)
+    }
+
+    /** One search of `distinctValues`: the documents `where` selects, and a clause on the text, with these aggs. */
+    #distinctSearch(
+        executor: EsExecutor,
+        where: EsQuery | null | undefined,
+        aggs: { readonly [name: string]: object },
+        clause?: EsQuery,
+        out?: EsQuery
+    ): Promise<EsSearchResponse> {
+        const query = this.#query(where)
+        // the base's filters join the clause's, rather than a bool inside a bool
+        const base = query === MATCH_ALL ? [] : filtersOf(query)
+        const filter = [...base, ...(clause === undefined ? [] : [clause])]
+        return executor.search({
+            index: this.#spec.index,
+            query:
+                filter.length === 0 && out === undefined
+                    ? MATCH_ALL
+                    : { bool: { filter, ...(out === undefined ? {} : { must_not: [out] }) } },
+            size: 0,
+            aggs
+        })
     }
 
     // :: Writes
@@ -1519,6 +1631,162 @@ function filtersOf(query: EsQuery): EsQuery[] {
     return filter.flatMap(filtersOf)
 }
 
+/** What `distinctValues` reads for one field. */
+type DistinctPlan = {
+    readonly name: string
+    readonly what: string
+    readonly field: DocField
+    /** The path of the nested list the field is in. */
+    readonly path: string | undefined
+    readonly labels: readonly DocField[]
+    readonly separator: string
+    readonly checked: { limit: number; text: string | undefined; blank: boolean }
+    /** A text written `''` counts as the blank (`absentOrEmpty`). */
+    readonly blankEmpty: boolean
+    /** The first part of each label of several fields, as they are read. */
+    readonly firsts: Map<string, string>
+    readonly searched?: (candidate: DistinctValue) => string
+}
+
+type DistinctRead = { readonly plan: DistinctPlan; readonly prefix: string; readonly blank: boolean }
+
+/**
+ * The aggregations of the fields of one search, each named with its prefix: the values by key, and the blank.
+ *
+ * - A field of the document: a `terms`, and a `missing` for the blank.
+ * - Labelled by a field: a `terms` of the labels with the values of each, and the values without a label apart; by
+ *   several, a `multi_terms` of them, each part missing as `''`.
+ * - A field of a nested list: its `terms` inside a `nested` (one for the fields of the same list), counting documents
+ *   (`reverse_nested`), not elements; the blank is the documents with no element that holds a value.
+ */
+function distinctAggs(reads: readonly DistinctRead[]): { [name: string]: object } {
+    const aggs: { [name: string]: object } = {}
+    const lists = new Map<string, { [name: string]: object }>()
+    for (const { plan, prefix: p, blank } of reads) {
+        const exact = plan.field.exact
+        const size = DistinctValuesRule.candidates(plan.checked.limit)
+        const values = { terms: { field: exact, size, order: { _key: 'asc' } } }
+        if (plan.path !== undefined) {
+            let inner = lists.get(plan.path)
+            if (inner === undefined) {
+                inner = {}
+                lists.set(plan.path, inner)
+                aggs[reads.length === 1 ? 'nested' : `n${lists.size - 1}_nested`] = {
+                    nested: { path: plan.path },
+                    aggs: inner
+                }
+            }
+            inner[`${p}values`] = { ...values, aggs: { docs: { reverse_nested: {} } } }
+            if (blank) {
+                const holds: EsQuery = plan.blankEmpty
+                    ? { bool: { filter: [{ exists: { field: exact } }], must_not: [{ term: { [exact]: '' } }] } }
+                    : { exists: { field: exact } }
+                aggs[`${p}blank`] = { filter: { bool: { must_not: [{ nested: { path: plan.path, query: holds } }] } } }
+            }
+            continue
+        }
+        const [label, ...others] = plan.labels
+        if (label === undefined) {
+            aggs[`${p}values`] = values
+        } else if (others.length === 0) {
+            // by the label, each with its values; the values without a label apart
+            aggs[`${p}labels`] = {
+                terms: { field: label.exact, size, order: { _key: 'asc' } },
+                aggs: { values: { terms: { field: exact, size: LABEL_VALUES } } }
+            }
+            aggs[`${p}unlabelled`] = { missing: { field: label.exact }, aggs: { values } }
+        } else {
+            aggs[`${p}labels`] = {
+                multi_terms: {
+                    terms: plan.labels.map((l) => ({ field: l.exact, missing: '' })),
+                    size,
+                    order: { _key: 'asc' }
+                },
+                aggs: { values: { terms: { field: exact, size: LABEL_VALUES } } }
+            }
+            aggs[`${p}unlabelled`] = {
+                filter: { bool: { must_not: plan.labels.map((l) => ({ exists: { field: l.exact } })) } },
+                aggs: { values }
+            }
+        }
+        if (blank) aggs[`${p}blank`] = { missing: { field: exact } }
+    }
+    return aggs
+}
+
+type DistinctBucket = Bucket & { doc_count: number; docs?: { doc_count?: number }; values?: DistinctTerms }
+type DistinctTerms = { buckets?: readonly DistinctBucket[]; sum_other_doc_count?: number }
+
+/** The candidates of one field from the aggregations of `distinctAggs`. */
+function readDistinct(
+    plan: DistinctPlan,
+    p: string,
+    blank: boolean,
+    aggregations: { readonly [name: string]: unknown } | undefined
+): { values: DistinctValue[]; more: boolean } {
+    const aggs = aggregations ?? {}
+    const labelled = plan.labels.length > 0
+    const values: DistinctValue[] = []
+    let more = false
+    let blankCount = blank ? ((aggs[`${p}blank`] as { doc_count?: number } | undefined)?.doc_count ?? 0) : 0
+    const take = (terms: DistinctTerms | undefined, label?: string | null, nested = false) => {
+        more ||= (terms?.sum_other_doc_count ?? 0) > 0
+        for (const b of terms?.buckets ?? []) {
+            const value = distinctValueOf(plan.field, b)
+            if (plan.blankEmpty && value === '') {
+                // in a nested list, the blank is read whole by its filter
+                if (!nested) blankCount += b.doc_count
+            } else {
+                const count = nested ? (b.docs?.doc_count ?? 0) : b.doc_count
+                values.push({ value, count, ...(label === undefined ? {} : { label }) })
+            }
+        }
+    }
+    if (plan.path !== undefined) {
+        const lists = Object.entries(aggs).filter(([name]) => name === 'nested' || name.endsWith('_nested'))
+        const inner = lists
+            .map(([, agg]) => (agg as { [name: string]: unknown })[`${p}values`])
+            .find((a) => a !== undefined)
+        take(inner as DistinctTerms | undefined, undefined, true)
+    } else if (!labelled) {
+        take(aggs[`${p}values`] as DistinctTerms | undefined)
+    } else {
+        const labels = aggs[`${p}labels`] as DistinctTerms | undefined
+        more ||= (labels?.sum_other_doc_count ?? 0) > 0
+        for (const b of labels?.buckets ?? []) {
+            if (plan.labels.length === 1) {
+                take(b.values, String(distinctValueOf(plan.labels[0]!, b)))
+                continue
+            }
+            const parts = (Array.isArray(b.key) ? (b.key as unknown[]) : [b.key]).map((k) =>
+                typeof k === 'string' || typeof k === 'number' ? String(k) : ''
+            )
+            const present = parts.filter((part) => part !== '')
+            // no part: the documents without a label, read apart
+            if (present.length === 0) continue
+            const label = present.join(plan.separator)
+            plan.firsts.set(label, parts[0]!)
+            take(b.values, label)
+        }
+        take((aggs[`${p}unlabelled`] as { values?: DistinctTerms } | undefined)?.values, null)
+    }
+    if (blank && blankCount > 0) {
+        values.unshift({ value: null, count: blankCount, ...(labelled ? { label: null } : {}) })
+    }
+    return { values, more }
+}
+
+/** The candidates of two reads over documents apart: a value in both, its counts summed. */
+function mergeDistinct(first: readonly DistinctValue[], rest: readonly DistinctValue[]): DistinctValue[] {
+    const merged = new Map<string, DistinctValue>()
+    for (const v of [...first, ...rest]) {
+        const key = JSON.stringify([v.value, v.label])
+        const seen = merged.get(key)
+        merged.set(key, seen === undefined ? v : { ...seen, count: seen.count + v.count })
+    }
+    return [...merged.values()]
+}
+
 /** A bucket's key as a distinct value: a decimal with its scale, a date in its format, a boolean as one. */
 function distinctValueOf(field: DocField, bucket: Bucket): string | number | boolean {
     switch (field.kind) {
@@ -1535,11 +1803,6 @@ function distinctValueOf(field: DocField, bucket: Bucket): string | number | boo
         default:
             return String(bucket.key)
     }
-}
-
-/** A text inside a wildcard pattern, its own `*`, `?` and `\\` taken as they are. */
-function wildcardText(text: string): string {
-    return text.replace(/[*?\\]/g, (ch) => `\\${ch}`)
 }
 
 /** The key that matches a reference to its document: the id's value as text (a number and its text meet). */

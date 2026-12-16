@@ -369,7 +369,7 @@ function pick(source: unknown, paths: readonly string[]): unknown {
 
 function sourceOf(stored: Stored, asked: EsSearchRequest['_source']): unknown {
     if (asked === false) return undefined
-    return asked === undefined ? stored.source : pick(stored.source, asked)
+    return asked === undefined || asked === true ? stored.source : pick(stored.source, asked)
 }
 
 /** An object merged into another, as a partial update merges its `doc`: objects key by key, the rest replaced. */

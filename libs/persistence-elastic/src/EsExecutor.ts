@@ -35,7 +35,8 @@ export interface EsSearchRequest {
     readonly size?: number
     readonly sort?: readonly EsSortClause[]
     readonly search_after?: readonly unknown[]
-    readonly _source?: false | readonly string[]
+    /** The paths of `_source` to bring; `true` the whole of it, `false` none. */
+    readonly _source?: boolean | readonly string[]
     readonly track_total_hits?: boolean
     /** Brings each hit's `_seq_no` and `_primary_term`: the version a write sends back (optimistic concurrency). */
     readonly seq_no_primary_term?: boolean

@@ -87,6 +87,7 @@ export interface FieldDecl {
     readonly analyzer?: string
     readonly partitions?: PartitionsOptions
     readonly required?: boolean
+    readonly mapping?: { readonly [key: string]: unknown }
 }
 
 /** The field of a declaration, with every path under `prefix` (the path of a nested list) when there is one. */
@@ -112,6 +113,7 @@ export function makeField(decl: FieldDecl, prefix?: string): DocField {
         analyzer: decl.analyzer,
         partitions: partitionsOf(decl, under),
         required: decl.required === true,
+        mapping: decl.mapping,
         asc: () => new DocSort(field, 'asc'),
         desc: () => new DocSort(field, 'desc')
     }
@@ -216,9 +218,21 @@ export abstract class DocFieldsBuilder<B> {
     addStrList(name: keyof B & string, path: string = name, options: StrOptions = {}): this {
         return this.add({ name, kind: 'strList', path, ...options })
     }
-    /** An object, read as it is. */
-    addJson(name: keyof B & string, path: string = name): this {
-        return this.add({ name, kind: 'json', path })
+    /**
+     * An object, read and written as it is. In the index (`toIndexMapping`) it is `flattened`, or the fragment given as
+     * `mapping` — `{ type: 'nested', properties: { ... } }` for an object whose lists are searched element by element.
+     */
+    addJson(
+        name: keyof B & string,
+        path: string = name,
+        options: { readonly mapping?: { readonly [key: string]: unknown } } = {}
+    ): this {
+        return this.add({
+            name,
+            kind: 'json',
+            path,
+            ...(options.mapping === undefined ? {} : { mapping: options.mapping })
+        })
     }
     /** A point (`geo_point`), read and written as `{ lat, lon }`: grouped by map tile (`Group.tile`), never compared. */
     addGeoPoint(name: keyof B & string, path: string = name): this {

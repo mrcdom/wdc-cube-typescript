@@ -11,7 +11,8 @@
 // read whole, then ordered and cut here — so the order, the ties and the top-N are exact, as SQL's, whatever the
 // shards. They are read by the aggregation Elasticsearch has for the key where it answers every group: a period of a
 // date by `date_histogram`, a field whose groups the caller bounds (`groupsPerKey`) by `terms`, nested key by key, with
-// a `missing` beside each for the null group; any other key, by a composite aggregation, page after page. A distinct
+// a `missing` beside each for the null group, the first key by partitions of its `terms` when the bounds pass the
+// buckets of a response; any other key, by a composite aggregation, page after page. A distinct
 // count is exact: the distinct values of each group are read by a composite aggregation, as pairs of the group and
 // the value — or, over a field the index partitions, counted partition by partition in the same reading.
 //
@@ -79,15 +80,31 @@ export interface DocAggregateOptions {
      * instead of the composite aggregation, which is slower (about three times, over hundreds of millions of
      * documents). The answer is the same: when a key holds more groups than its bound (`sum_other_doc_count`), the
      * aggregate reads them again by the composite aggregation. A key it does not name is read by the composite one.
+     *
+     * When the bounds hold more buckets than one response (`search.max_buckets`), the first key is read by partitions
+     * of its `terms` (`include: { partition, num_partitions }`), in parallel searches, each partition sized to what a
+     * response holds — rather than by the composite aggregation, page after page. A partition that holds more than
+     * its size reads the groups again by the composite aggregation, so the answer stays the same.
      */
     readonly groupsPerKey?: number | { readonly [key: string]: number }
     /**
      * A top-N by a measure in one `terms` aggregation, instead of reading every group: faster over many groups, and
      * approximate — each shard sends its own first groups, so a group may be missing or its measure short, as
-     * Elasticsearch's `terms` warns. Only for one key over a field, a `limit`, no `per`, and an order whose first key
-     * is a `count`, `sum`, `avg`, `min` or `max`; otherwise refused. The null group is read exactly, apart.
+     * Elasticsearch's `terms` warns. For keys over fields, a `limit`, and an order whose first key is a `count`, `sum`,
+     * `avg`, `min` or `max`; otherwise refused. The null group of each key is read beside its groups, by `missing`.
+     *
+     * With several keys, `per` names every key but the last: a top-N within a top-N, a `terms` per key nested in the
+     * order of the keys, each ordered by that measure (then by the key), the last sized to the `limit`. A key of `per`
+     * is sized by {@link DocApproximate.limits} — its own first groups by the same measure — or else by its bound in
+     * {@link groupsPerKey}, every group of it.
      */
-    readonly approximate?: boolean
+    readonly approximate?: boolean | DocApproximate
+}
+
+/** The approximate top-N of {@link DocAggregateOptions.approximate}, with the sizes of the keys of `per`. */
+export interface DocApproximate {
+    /** The first groups of a key of `per`, by the order's measure: `{ category: 15 }`. */
+    readonly limits?: { readonly [key: string]: number }
 }
 
 /** @internal What the aggregate needs of its `DocQuery`. */
@@ -105,6 +122,10 @@ const MAX_BUCKETS = 65536
 const MAX_PAGE = 10000
 /** The most readings the groups of range and case keys take: the product of their groups, each with its null one. */
 const MAX_VARIANTS = 256
+/** The most partitions a key is read in, one search each; past it, the composite aggregation reads it. */
+const MAX_PARTITIONS = 64
+/** The room a partition keeps over its share of the bound: the values do not split evenly by their hash. */
+const PARTITION_ROOM = 1.5
 /** Up to this many distinct values, `cardinality` counts by a set of hashes: exactly, short of a collision. */
 const PRECISION = 40000
 
@@ -211,8 +232,8 @@ export async function runAggregate<G extends string, M extends string>(
     }
 
     const rows =
-        options.approximate === true
-            ? await approximateRows(reading, groups, plans, order, spec.limit, per)
+        options.approximate !== undefined && options.approximate !== false
+            ? await approximateRows(reading, groups, plans, order, spec.limit, per, options)
             : await exactRows(reading, groups, plans, options)
 
     // the order: a range or case key by the position of its label; then the group keys, a total order
@@ -352,8 +373,9 @@ async function exactRows(
 }
 
 /**
- * The first groups by a measure, in one `terms` aggregation (each shard's first, merged: approximate), and the null
- * group by a `missing` aggregation; ordered and cut here as the exact ones.
+ * The first groups by a measure, in one `terms` aggregation per key, nested in the order of the keys (each shard's
+ * first, merged: approximate), with the null group of each key by a `missing` beside it; ordered and cut here as the
+ * exact ones.
  */
 async function approximateRows(
     reading: Reading,
@@ -361,30 +383,56 @@ async function approximateRows(
     plans: readonly Plan[],
     order: readonly AggregateOrder[],
     limit: number | undefined,
-    per: readonly string[]
+    per: readonly string[],
+    options: DocAggregateOptions
 ): Promise<{ [name: string]: AggregateValue }[]> {
-    const group = groups[0]
     const first = order[0]
     const plan = plans.find((p) => p.name === first?.by)
+    const outer = groups.slice(0, -1)
     const eligible =
-        groups.length === 1 &&
-        group?.field !== undefined &&
-        group.labels === undefined &&
-        group.time === undefined &&
-        group.zoom === undefined &&
-        group.field.kind !== 'date' &&
+        groups.length > 0 &&
+        groups.every(
+            (g) =>
+                g.field !== undefined &&
+                g.labels === undefined &&
+                g.time === undefined &&
+                g.zoom === undefined &&
+                g.field.kind !== 'date'
+        ) &&
         limit !== undefined &&
-        per.length === 0 &&
+        per.length === outer.length &&
+        outer.every((g) => per.includes(g.name)) &&
         plan !== undefined &&
         ['count', 'sum', 'avg', 'min', 'max'].includes(plan.measure.fn) &&
         plans.every((p) => p.measure.fn !== 'countDistinct' || p.field?.partitions !== undefined)
     if (!eligible) {
         throw new InvalidRequestException(
-            'aggregate: approximate takes one key over a field, a limit, no per, and an order first by a count, sum, ' +
-                'avg, min or max'
+            'aggregate: approximate takes keys over fields, a limit, per every key but the last, and an order first ' +
+                'by a count, sum, avg, min or max'
         )
     }
-    const field = group.field!
+    const limits = typeof options.approximate === 'object' ? (options.approximate.limits ?? {}) : {}
+    for (const name of Object.keys(limits)) {
+        if (!outer.some((g) => g.name === name)) {
+            throw new InvalidRequestException(`aggregate: approximate limits ${name}, which is not a key of per`)
+        }
+    }
+    const declared = options.groupsPerKey
+    const sizes = groups.map((g, i) => {
+        if (i === outer.length) return limit!
+        const size = limits[g.name] ?? (typeof declared === 'number' ? declared : declared?.[g.name])
+        if (size === undefined) {
+            throw new InvalidRequestException(
+                `aggregate: approximate reads ${g.name}, a key of per, up to a size: approximate.limits or groupsPerKey`
+            )
+        }
+        if (!Number.isInteger(size) || size < 1) {
+            throw new InvalidRequestException(
+                `aggregate: approximate reads ${g.name} up to a positive integer, not ${String(size)}`
+            )
+        }
+        return size
+    })
     const aggs = metricAggs(plans)
     const filter = filterNames(plans).get(plan.index)
     const metric =
@@ -395,27 +443,44 @@ async function approximateRows(
             : `${filter === undefined ? '' : `${filter}>`}s${plan.index}${
                   plan.measure.fn === 'sum' && plan.field?.required !== true ? '.sum' : ''
               }`
-    const node = await readOnce(reading, [], {
-        t: {
-            terms: {
-                field: field.exact,
-                size: limit,
-                shard_size: Math.ceil(limit * 1.5) + 10,
-                order: [{ [metric]: first!.desc === true ? 'desc' : 'asc' }, { _key: 'asc' }]
+    const direction = first!.desc === true ? 'desc' : 'asc'
+    // each key's buckets hold the measures, which order them, and the next key
+    const level = (i: number): { [name: string]: object } => {
+        const inner = i === outer.length ? aggs : { ...aggs, ...level(i + 1) }
+        const sub = Object.keys(inner).length > 0 ? { aggs: inner } : {}
+        const field = groups[i]!.field!
+        const size = sizes[i]!
+        return {
+            [`t${i}`]: {
+                terms: {
+                    field: field.exact,
+                    size,
+                    shard_size: Math.ceil(size * 1.5) + 10,
+                    order: [{ [metric]: direction }, { _key: 'asc' }]
+                },
+                ...sub
             },
-            ...(Object.keys(aggs).length > 0 ? { aggs } : {})
-        },
-        m: { missing: { field: field.exact }, ...(Object.keys(aggs).length > 0 ? { aggs } : {}) }
-    })
+            ...(field.required === true ? {} : { [`m${i}`]: { missing: { field: field.exact }, ...sub } })
+        }
+    }
+    const node = await readOnce(reading, [], level(0))
     const rows: { [name: string]: AggregateValue }[] = []
-    for (const bucket of (node?.['t'] as Terms | undefined)?.buckets ?? []) {
-        const key = (readValue(field.kind, bucket.key) as AggregateValue | undefined) ?? null
-        rows.push({ [group.name]: key, ...readMetrics(plans, bucket) })
+    const walk = (bucket: Bucket, i: number, keys: { [name: string]: AggregateValue }) => {
+        if (i === groups.length) {
+            rows.push({ ...keys, ...readMetrics(plans, bucket) })
+            return
+        }
+        const group = groups[i]!
+        for (const b of (bucket[`t${i}`] as Terms | undefined)?.buckets ?? []) {
+            walk(b, i + 1, {
+                ...keys,
+                [group.name]: (readValue(group.field!.kind, b.key) as AggregateValue | undefined) ?? null
+            })
+        }
+        const missing = bucket[`m${i}`] as Bucket | undefined
+        if ((missing?.doc_count ?? 0) > 0) walk(missing!, i + 1, { ...keys, [group.name]: null })
     }
-    const missing = node?.['m'] as Bucket | undefined
-    if ((missing?.doc_count ?? 0) > 0) {
-        rows.push({ [group.name]: null, ...readMetrics(plans, missing!) })
-    }
+    if (node !== undefined) walk(node, 0, {})
     return rows
 }
 
@@ -905,13 +970,16 @@ function bucketsOf(aggs: { readonly [name: string]: object } | undefined): numbe
 interface Level {
     readonly group: Group
     readonly bound?: number
+    /** The first key's partitions: `count` searches, each reading up to `size` groups of the key. */
+    readonly partitions?: { readonly count: number; readonly size: number }
 }
 
 /**
  * The keys read by the aggregations Elasticsearch has for them, nested key by key, when each answers every group: a
  * period of a date (`date_histogram` keeps each period that has a document), a field the caller bounds
- * (`groupsPerKey`). `undefined` when a key needs the composite aggregation: a field without a bound, a map tile, or
- * bounds whose buckets would not fit in a response.
+ * (`groupsPerKey`). When the bounds hold more buckets than a response, the first key is read by partitions, each
+ * holding what a response does. `undefined` when a key needs the composite aggregation: a field without a bound, a map
+ * tile, or bounds whose buckets would not fit in a response even by partitions.
  */
 function nativeLevels(
     sourced: readonly Group[],
@@ -920,7 +988,7 @@ function nativeLevels(
 ): Level[] | undefined {
     if (sourced.length === 0) return undefined
     const levels: Level[] = []
-    let buckets = 1 + bucketsOf(metricAggs(metrics))
+    const measures = 1 + bucketsOf(metricAggs(metrics))
     for (const group of sourced) {
         if (group.time !== undefined) {
             levels.push({ group })
@@ -935,11 +1003,20 @@ function nativeLevels(
                 `aggregate: the groups of ${group.name} are bounded by a positive integer, not ${String(bound)}`
             )
         }
-        // the groups of the key and its null group, each holding the keys after it
-        buckets *= bound + 1
-        if (buckets > MAX_BUCKETS) return undefined
         levels.push({ group, bound })
     }
+    // the groups of each key and its null group, each holding the keys after it
+    const holds = (from: number) => levels.slice(from).reduce((n, l) => n * ((l.bound ?? 0) + 1), measures)
+    if (holds(0) <= MAX_BUCKETS) return levels
+    const head = levels[0]!
+    if (head.bound === undefined) return undefined
+    // the first key in partitions, each with room over its share of the bound
+    const size = Math.floor((MAX_BUCKETS - 2) / holds(1))
+    const share = Math.floor(size / PARTITION_ROOM)
+    if (share < 1) return undefined
+    const count = Math.ceil(head.bound / share)
+    if (count > MAX_PARTITIONS) return undefined
+    levels[0] = { ...head, partitions: { count, size } }
     return levels
 }
 
@@ -954,9 +1031,9 @@ async function readNative(
     levels: readonly Level[],
     aggs: { readonly [name: string]: object }
 ): Promise<{ keys: { [name: string]: AggregateValue }; bucket: Bucket }[] | undefined> {
-    const level = (i: number): { [name: string]: object } => {
+    const level = (i: number, partition = 0): { [name: string]: object } => {
         if (i === levels.length) return { ...aggs }
-        const { group, bound } = levels[i]!
+        const { group, bound, partitions } = levels[i]!
         const field = group.field!
         const inner = level(i + 1)
         const sub = Object.keys(inner).length > 0 ? { aggs: inner } : {}
@@ -967,21 +1044,28 @@ async function readNative(
                 : {
                       terms: {
                           field: field.exact,
-                          size: bound,
+                          size: partitions?.size ?? bound,
                           // every shard sends every group it has, up to the bound: exact when no group is left over
-                          shard_size: bound,
+                          shard_size: partitions?.size ?? bound,
+                          ...(partitions === undefined
+                              ? {}
+                              : { include: { partition, num_partitions: partitions.count } }),
                           ...(field.kind === 'date' ? { format } : {})
                       }
                   }
-        // the documents without the key: its null group, beside its groups — none where every document has the key
+        // the documents without the key: its null group, beside its groups — none where every document has the key;
+        // of a key in partitions, in the first one only
+        const missing = field.required !== true && partition === 0
         return {
             [`g${i}`]: { ...by, ...sub },
-            ...(field.required === true ? {} : { [`m${i}`]: { missing: { field: field.exact }, ...sub } })
+            ...(missing ? { [`m${i}`]: { missing: { field: field.exact }, ...sub } } : {})
         }
     }
-    let node: Bucket | undefined
+    let nodes: (Bucket | undefined)[]
     try {
-        node = await readOnce(reading, conditions, level(0))
+        // the partitions of the first key, in parallel
+        const count = levels[0]!.partitions?.count ?? 1
+        nodes = await Promise.all(Array.from({ length: count }, (_, p) => readOnce(reading, conditions, level(0, p))))
     } catch (error) {
         if (tooManyBuckets(error)) return undefined
         throw error
@@ -1006,7 +1090,7 @@ async function readNative(
         if ((missing?.doc_count ?? 0) > 0 && !walk(missing!, i + 1, { ...keys, [group.name]: null })) return false
         return true
     }
-    return node === undefined || walk(node, 0, {}) ? out : undefined
+    return nodes.every((node) => node === undefined || walk(node, 0, {})) ? out : undefined
 }
 
 /** Whether Elasticsearch refused a search for the buckets it would create (`search.max_buckets`). */

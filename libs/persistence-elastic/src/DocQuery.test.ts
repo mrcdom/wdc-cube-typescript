@@ -1008,6 +1008,111 @@ describe('aggregate: the requests', () => {
         )
         expect(await docs.aggregate({ measures: { n: Measure.count() } })).toEqual([{ n: 4 }])
     })
+
+    it('approximate with per: a terms per key, nested, ordered by the measure, the outer by its limit', async () => {
+        const { sent, docs } = answering({
+            t0: {
+                buckets: [
+                    {
+                        key: 'a',
+                        doc_count: 3,
+                        s0: { count: 3, sum: 10 },
+                        t1: {
+                            buckets: [
+                                { key: 1, doc_count: 2, s0: { count: 2, sum: 6 } },
+                                { key: 2, doc_count: 1, s0: { count: 1, sum: 4 } }
+                            ]
+                        },
+                        m1: { doc_count: 0 }
+                    }
+                ]
+            },
+            m0: { doc_count: 1, s0: { count: 0, sum: 0 }, t1: { buckets: [] }, m1: { doc_count: 1, s0: { count: 0 } } }
+        })
+        const spec = {
+            groupBy: { title: 'title', views: 'views' },
+            measures: { m: Measure.sum('views') },
+            orderBy: [{ by: 'm', desc: true }],
+            limit: 200,
+            per: ['title']
+        } as const
+        const rows = await docs.aggregate(spec, { approximate: { limits: { title: 15 } } })
+        const order = [{ 's0.sum': 'desc' }, { _key: 'asc' }]
+        const sum = { s0: { stats: { field: 'stats.views' } } }
+        const inner = {
+            ...sum,
+            t1: { terms: { field: 'stats.views', size: 200, shard_size: 310, order }, aggs: sum },
+            m1: { missing: { field: 'stats.views' }, aggs: sum }
+        }
+        expect(sent[0]!.aggs).toEqual({
+            t0: { terms: { field: 'title.keyword', size: 15, shard_size: 33, order }, aggs: inner },
+            m0: { missing: { field: 'title.keyword' }, aggs: inner }
+        })
+        // descending, the null measure first, as in SQL
+        expect(rows).toEqual([
+            { title: null, views: null, m: null },
+            { title: 'a', views: 1, m: 6 },
+            { title: 'a', views: 2, m: 4 }
+        ])
+        // the outer key by its bound, when it has no limit
+        await docs.aggregate(spec, { approximate: true, groupsPerKey: { title: 40 } })
+        expect((sent[1]!.aggs!['t0'] as { terms: { size: number } }).terms.size).toBe(40)
+        // refused: no size for the key of per, a limit of another key, a per that is not every key but the last
+        await expect(docs.aggregate(spec, { approximate: true })).rejects.toThrow('approximate.limits or groupsPerKey')
+        await expect(docs.aggregate(spec, { approximate: { limits: { views: 3 } } })).rejects.toThrow(
+            'which is not a key of per'
+        )
+        await expect(
+            docs.aggregate({ ...spec, per: ['views'] }, { approximate: { limits: { views: 3 } } })
+        ).rejects.toThrow('per every key but the last')
+        await expect(docs.aggregate({ ...spec, per: [] }, { approximate: true })).rejects.toThrow(
+            'per every key but the last'
+        )
+        expect(sent).toHaveLength(2)
+    })
+
+    it('a bound past a response: the first key in partitions, in parallel; past a partition, composite', async () => {
+        const part = (key: string) => ({ g0: { sum_other_doc_count: 0, buckets: [{ key, doc_count: 2 }] } })
+        const { sent, docs } = answering({ ...part('a'), m0: { doc_count: 1 } }, part('b'), part('c'), {
+            g0: { sum_other_doc_count: 0, buckets: [] }
+        })
+        const spec = { groupBy: { title: 'title' }, measures: { n: Measure.count() } }
+        const rows = await docs.aggregate(spec, { groupsPerKey: 160_000 })
+        // 65 534 groups a partition, with room for half again: 160 000 / 43 689, 4 partitions
+        expect(sent).toHaveLength(4)
+        sent.forEach((request, p) =>
+            expect(request.aggs).toEqual({
+                g0: {
+                    terms: {
+                        field: 'title.keyword',
+                        size: 65_534,
+                        shard_size: 65_534,
+                        include: { partition: p, num_partitions: 4 }
+                    }
+                },
+                // the null group in the first partition only
+                ...(p === 0 ? { m0: { missing: { field: 'title.keyword' } } } : {})
+            })
+        )
+        expect(rows).toEqual([
+            { title: 'a', n: 2 },
+            { title: 'b', n: 2 },
+            { title: 'c', n: 2 },
+            { title: null, n: 1 }
+        ])
+        // a partition with more than its size: read again by the composite aggregation
+        const over = answering(part('a'), { g0: { sum_other_doc_count: 3, buckets: [] } }, part('c'), part('d'), {
+            groups: { buckets: [] }
+        })
+        expect(await over.docs.aggregate(spec, { groupsPerKey: 160_000 })).toEqual([])
+        expect(over.sent).toHaveLength(5)
+        expect(JSON.stringify(over.sent[4]!.aggs)).toContain('"composite"')
+        // past 64 partitions: the composite aggregation
+        const many = answering({ groups: { buckets: [] } })
+        await many.docs.aggregate(spec, { groupsPerKey: 64 * 43_689 + 1 })
+        expect(many.sent).toHaveLength(1)
+        expect(JSON.stringify(many.sent[0]!.aggs)).toContain('"composite"')
+    })
 })
 
 describe('DocQuery — distinctValues', () => {

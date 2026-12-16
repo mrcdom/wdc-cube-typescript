@@ -3,7 +3,7 @@
 This guide implements, on PostgreSQL, the repositories of the [shared model](persistence-guide.md): the beans
 `Author` and `Book`, `BookCriteria` and `BookRepository`. It runs on a Node server or in the browser on
 [PGlite](https://pglite.dev). Each step names the package its code comes from. The
-[architecture document](persistence-architecture.md#a-read-step-by-step) follows a read through the library, and the
+[architecture document](persistence-architecture-sql.md#a-read-step-by-step) follows a read through the library, and the
 lab's [SQL track](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=fields) runs every
 feature with the SQL it sends.
 
@@ -322,7 +322,7 @@ const list = await books.fetch(
 ```
 
 One statement: the slice of keys ordered by title, each row's JSON with `id` and `title`, and the author through a
-lateral join. The [architecture document](persistence-architecture.md#a-read-step-by-step) shows it.
+lateral join. The [architecture document](persistence-architecture-sql.md#a-read-step-by-step) shows it.
 
 **A page and its total:**
 

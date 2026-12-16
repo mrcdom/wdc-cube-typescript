@@ -15,7 +15,8 @@ The answer rests on three ideas:
   the projection, relations and collections included, and the library parses it back into beans.
 
 This document describes the pieces and how a read and a write go through them, on PostgreSQL and on a search index. The
-[usage guide](persistence-guide.md) builds an application step by step, and the
+[usage guide](persistence-guide.md) builds an application step by step, then [on SQL](persistence-guide-sql.md) and
+[on a search index](persistence-guide-search.md), and the
 [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/) runs every feature on a real
 PostgreSQL in the browser, with the SQL it sends.
 
@@ -496,7 +497,8 @@ would send them to a server.
 
 ## Where to look
 
-- [The usage guide](persistence-guide.md): an application built step by step.
+- [The usage guide](persistence-guide.md): an application built step by step, with what every engine shares, then
+  [on SQL](persistence-guide-sql.md) and [on a search index](persistence-guide-search.md).
 - [The persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/), and its
   [README](../apps/persistence-lab/README.md): every feature, running.
 - The READMEs of [`wdc-persistence-domain`](../libs/persistence-domain/README.md),

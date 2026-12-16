@@ -32,7 +32,8 @@ page runs a real query on PostgreSQL and on a search index inside your browser t
 and shows the SQL and the requests they received; `pnpm start:lab:docker` runs the
 same pages on PostgreSQL and Elasticsearch. See its [README](apps/persistence-lab/README.md). [The persistence
 architecture](docs/persistence-architecture.md) explains how the pieces fit, and
-[the usage guide](docs/persistence-guide.md) builds an application step by step.
+[the usage guide](docs/persistence-guide.md) builds an application step by step, then goes on
+[on SQL](docs/persistence-guide-sql.md) and [on a search index](docs/persistence-guide-search.md).
 
 ## Packages
 

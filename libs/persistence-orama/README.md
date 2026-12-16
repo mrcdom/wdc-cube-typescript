@@ -8,6 +8,9 @@ searches Elasticsearch.
 What Orama has no index for is refused with the domain's `UnsupportedOperationException`, which names the feature and
 the backend (`orama`). It is never answered some other way.
 
+To build an application step by step, see [the usage guide on a search index](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-guide-search.md); the
+code is the same on Elasticsearch and on Orama.
+
 ```ts
 import { DocMappingBuilder } from 'wdc-persistence-elastic'
 import { oramaExecutor } from 'wdc-persistence-orama'

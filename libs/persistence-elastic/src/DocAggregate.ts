@@ -91,7 +91,8 @@ export interface DocAggregateOptions {
      * A top-N by a measure in one `terms` aggregation, instead of reading every group: faster over many groups, and
      * approximate — each shard sends its own first groups, so a group may be missing or its measure short, as
      * Elasticsearch's `terms` warns. For keys over fields, a `limit`, and an order whose first key is a `count`, `sum`,
-     * `avg`, `min` or `max`; otherwise refused. The null group of each key is read beside its groups, by `missing`.
+     * `sumOf`, `avg`, `min` or `max`; otherwise refused. The null group of each key is read beside its groups, by
+     * `missing`; a group whose measure is null ranks where the `terms` puts it (a sum as 0).
      *
      * With several keys, `per` names every key but the last: a top-N within a top-N, a `terms` per key nested in the
      * order of the keys, each ordered by that measure (then by the key), the last sized to the `limit`. A key of `per`
@@ -160,7 +161,24 @@ interface Plan {
     readonly measure: Measure<string, EsQuery>
     readonly field?: DocField
     readonly by?: DocField
+    /** The fields a `sumOf` adds up; its `field` is the one its value reads as (a decimal, the largest scale). */
+    readonly fields?: readonly DocField[]
     readonly index: number
+}
+
+/**
+ * The sum of the fields of a document, those without a value aside; none with a value, no value (a document the
+ * `stats` does not count).
+ */
+const SUM_OF =
+    'double t = 0; boolean any = false; for (String f : params.fields) { if (doc.containsKey(f)) { def v = doc[f]; ' +
+    'for (int i = 0; i < v.size(); ++i) { t += v.get(i); any = true; } } } return any ? t : null;'
+
+/** Whether a measure's sum is read from a `stats` (its count tells none from zero), not a `sum`. */
+function statsOf(p: Plan): boolean {
+    if (p.measure.fn === 'sum') return p.field!.required !== true
+    if (p.measure.fn === 'sumOf') return p.fields!.some((f) => f.required !== true)
+    return false
 }
 
 /** One reading of the range and case keys: the conditions it adds, and the label it gives each key. */
@@ -403,12 +421,12 @@ async function approximateRows(
         per.length === outer.length &&
         outer.every((g) => per.includes(g.name)) &&
         plan !== undefined &&
-        ['count', 'sum', 'avg', 'min', 'max'].includes(plan.measure.fn) &&
+        ['count', 'sum', 'sumOf', 'avg', 'min', 'max'].includes(plan.measure.fn) &&
         plans.every((p) => p.measure.fn !== 'countDistinct' || p.field?.partitions !== undefined)
     if (!eligible) {
         throw new InvalidRequestException(
             'aggregate: approximate takes keys over fields, a limit, per every key but the last, and an order first ' +
-                'by a count, sum, avg, min or max'
+                'by a count, sum, sumOf, avg, min or max'
         )
     }
     const limits = typeof options.approximate === 'object' ? (options.approximate.limits ?? {}) : {}
@@ -440,9 +458,7 @@ async function approximateRows(
             ? filter === undefined
                 ? '_count'
                 : `${filter}>_count`
-            : `${filter === undefined ? '' : `${filter}>`}s${plan.index}${
-                  plan.measure.fn === 'sum' && plan.field?.required !== true ? '.sum' : ''
-              }`
+            : `${filter === undefined ? '' : `${filter}>`}s${plan.index}${statsOf(plan) ? '.sum' : ''}`
     const direction = first!.desc === true ? 'desc' : 'asc'
     // each key's buckets hold the measures, which order them, and the next key
     const level = (i: number): { [name: string]: object } => {
@@ -581,6 +597,23 @@ function plansOf(spec: DocAggregateSpec<string, string>, resolve: (name: string)
     return Object.entries(spec.measures ?? {}).map(([name, measure], index): Plan => {
         if (measure.fn === 'count') {
             return { name, measure, index }
+        }
+        if (measure.fn === 'sumOf') {
+            const fields = (measure.of ?? []).map(resolve)
+            if (fields.length === 0) throw new InvalidRequestException('aggregate: sumOf needs at least one field')
+            for (const f of fields) {
+                if (f.kind !== 'i32' && f.kind !== 'i64' && f.kind !== 'f64' && f.kind !== 'dec') {
+                    throw new InvalidRequestException(
+                        `aggregate: sumOf adds up numbers, and ${f.name} is a field of kind ${f.kind}`
+                    )
+                }
+            }
+            const decimals = fields.filter((f) => f.kind === 'dec')
+            const field = decimals.reduce<DocField | undefined>(
+                (a, f) => (a === undefined || (f.scale ?? 2) > (a.scale ?? 2) ? f : a),
+                undefined
+            )
+            return { name, measure, field: field ?? fields[0]!, fields, index }
         }
         if (measure.over === undefined) {
             throw new InvalidRequestException(`aggregate: ${measure.fn} needs a field`)
@@ -817,6 +850,12 @@ function metricAggs(plans: readonly Plan[]): { [name: string]: object } {
                 // every document has, the documents of the bucket tell it
                 own[`s${p.index}`] = p.field!.required === true ? { sum: { field } } : { stats: { field } }
                 break
+            case 'sumOf': {
+                // the fields of each document added up by a script, a `stats` of it as of one field
+                const script = { source: SUM_OF, params: { fields: p.fields!.map((f) => f.exact) } }
+                own[`s${p.index}`] = statsOf(p) ? { stats: { script } } : { sum: { script } }
+                break
+            }
             case 'avg':
                 own[`s${p.index}`] = { avg: { field } }
                 break
@@ -915,8 +954,8 @@ function readMeasure(p: Plan, node: Bucket | undefined): AggregateValue {
     }
     const metric = node?.[`s${p.index}`] as Metric | undefined
     let value = metric?.value
-    if (p.measure.fn === 'sum') {
-        if (field.required === true) {
+    if (p.measure.fn === 'sum' || p.measure.fn === 'sumOf') {
+        if (!statsOf(p)) {
             if ((node?.doc_count ?? 0) === 0) return null
         } else {
             const stats = node?.[`s${p.index}`] as Stats | undefined
@@ -934,7 +973,7 @@ function readMeasure(p: Plan, node: Bucket | undefined): AggregateValue {
     }
     const rounded = p.measure.scale === undefined ? value : round(value, p.measure.scale)
     // a sum of an exact decimal keeps its scale, as the text SQL answers
-    if (p.measure.fn === 'sum' && field.kind === 'dec') {
+    if ((p.measure.fn === 'sum' || p.measure.fn === 'sumOf') && field.kind === 'dec') {
         return rounded.toFixed(p.measure.scale ?? field.scale ?? 2)
     }
     return rounded

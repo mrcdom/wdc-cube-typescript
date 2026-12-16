@@ -495,6 +495,32 @@ export function catalogConformance(factory: CatalogFactory): ConformanceCheck[] 
         )
     })
 
+    check('aggregate: sumOf — the fields of each row added up as one measure, which orders and filters', async (s) => {
+        const all = new ProductCriteria()
+        // the catalog has one number: the price twice, the same as twice its sum
+        const twice = Measure.sumOf(['price', 'price'])
+        assert.equal(
+            await s.products.aggregate(all, {
+                groupBy: { d: 'description' },
+                measures: { twice, total: Measure.sum('price') },
+                orderBy: [{ by: 'twice', desc: true }],
+                limit: 3
+            }),
+            [
+                { d: 'Chocolate cake', twice: 21, total: 10.5 },
+                { d: 'Dark roast 100%', twice: 21, total: 10.5 },
+                { d: null, twice: 14, total: 7 }
+            ]
+        )
+        const dear = products((c) => c.price().gt(5))
+        assert.equal(await s.products.aggregate(all, { measures: { twice, dear: Measure.filtered(twice, dear) } }), [
+            { twice: 70.5, dear: 56 }
+        ])
+        // no row: null, as a sum
+        const none = products((c) => c.price().gt(100))
+        assert.equal(await s.products.aggregate(none, { measures: { twice } }), [{ twice: null }])
+    })
+
     check(
         'aggregate: groups by ranges of a value, in their declared order; outside every range, the null group',
         async (s) => {

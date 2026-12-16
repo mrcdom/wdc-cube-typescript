@@ -31,6 +31,7 @@ const REFUSED: { readonly [check: string]: RegExp } = {
     'aggregate: groups by a field, a missing value a group of its own; the default order': /aggregation/,
     'aggregate: ordered by a measure, a top-N; a group of every row, also over none': /aggregation/,
     'aggregate: a filtered measure counts only the rows of its group that meet its criteria': /aggregation/,
+    'aggregate: sumOf — the fields of each row added up as one measure, which orders and filters': /aggregation/,
     'aggregate: groups by ranges of a value, in their declared order; outside every range, the null group':
         /aggregation/,
     'aggregate: groups by named criteria, the first a row meets; none met, the null group': /aggregation/,

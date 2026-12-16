@@ -385,7 +385,10 @@ const rows = await SALES.aggregate(
   that filter's documents. As in SQL, a `sum` over no values is `null`, a count over none is 0 (a `sum` is read as a
   `stats`, its sum with the values it saw, in one aggregation); a `sum` of a `dec` field keeps its scale as text;
   `scale` rounds half away from zero. `first(over, by)` is a `top_hits` of one document, sorted by `by`, among those
-  that have it, reading `over` from its doc values.
+  that have it, reading `over` from its doc values. `sumOf(['young', 'old'])` adds up several numeric fields of each
+  document as one measure — the sum of their sums, `null` when no document has a value in any — by a `stats` of a
+  script that adds the fields present (a `sum`, when every field is `required`), so it orders the groups and an
+  approximate top-N, and it may be filtered.
 - **A top-N per group:** `per: ['region']` with a `limit` keeps the first `limit` groups of each region, in the
   order asked for — over every group read, so exact.
 - **Over the elements of a nested list:** a name `list.field` is a field of the elements of a nested list. The
@@ -404,13 +407,14 @@ const rows = await SALES.aggregate(
   list): `createIndex` writes it, and an index loaded by others must record it too, so that `verifyIndexMapping` can
   tell one loaded with another count before a count comes out wrong. Only the count can be checked: the function of
   the partition is not in the index.
-- **Approximate, when asked:** `{ approximate: true }` answers a top-N by a measure in one `terms` aggregation —
-  faster over many groups, approximate across shards as Elasticsearch warns — for keys over fields, a `limit`, and an
-  order first by a `count`, `sum`, `avg`, `min` or `max`; the null group of each key comes beside its groups, by a
-  `missing`. With several keys, `per` names every key but the last: a top-N within a top-N, a `terms` per key nested
-  in the order of the keys, each ordered by the measure (then by the key) and holding it, the last sized to the
-  `limit`. A key of `per` is sized by `approximate: { limits: { category: 15 } }`, its first groups by the same
-  measure, or else by its bound in `groupsPerKey`, every group of it.
+- **Approximate, when asked:** `{ approximate: true }` answers a top-N by a measure in one `terms` aggregation — faster
+  over many groups, approximate across shards as Elasticsearch warns — for keys over fields, a `limit`, and an order
+  first by a `count`, `sum`, `sumOf`, `avg`, `min` or `max`; the null group of each key comes beside its groups, by a
+  `missing`. A group whose measure is null (a sum over no value) ranks where the `terms` puts it — a sum as 0 — not
+  first or last as the exact order puts it. With several keys, `per` names every key but the last: a top-N within a
+  top-N, a `terms` per key nested in the order of the keys, each ordered by the measure (then by the key) and holding
+  it, the last sized to the `limit`. A key of `per` is sized by `approximate: { limits: { category: 15 } }`, its first
+  groups by the same measure, or else by its bound in `groupsPerKey`, every group of it.
 
   ```ts
   await SALES.aggregate(
@@ -556,6 +560,9 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: `Measure.sumOf(fields)` (`wdc-persistence-domain`), the sum of several fields of each document as one measure,
+read by a `stats` of a script, which orders an approximate top-N.
 
 Added: `approximate` with `per`, a top-N within a top-N by a `terms` per key, nested, each ordered by the measure; the
 outer keys sized by `approximate: { limits }` or by `groupsPerKey`. A key bounded past the buckets of a response is

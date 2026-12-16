@@ -118,6 +118,12 @@ export interface DocCursorOptions extends DocQueryOptions {
 export type DocStreamOptions = DocQueryOptions &
     StreamOptions & {
         readonly orderBy?: readonly DocSort[]
+        /**
+         * `'index'`: no order, the documents as the index holds them (`_shard_doc` over the point in time), for a
+         * reading that wants every document that matches, or the first N in any order. It needs no field of the
+         * document, so it also reads a mapping whose id is only the `_id`; it takes no `orderBy`.
+         */
+        readonly order?: 'index'
         /** How long the point in time is kept between two steps; `1m` by default. */
         readonly keepAlive?: string
     }
@@ -1120,15 +1126,22 @@ class BuiltDocQuery<B> implements DocQuery<B> {
                 `a step of a stream takes up to the window of the index, ${this.#spec.window} documents, not ${batch}`
             )
         }
-        this.#checkPaging()
+        const indexOrder = options.order === 'index'
+        if (indexOrder && options.orderBy !== undefined) {
+            throw new InvalidRequestException(`a stream in the order of the index takes no orderBy`)
+        }
+        if (!indexOrder) this.#checkPaging()
         const executor = this.#executor(options)
         const { openPointInTime, closePointInTime } = executor
         if (openPointInTime === undefined || closePointInTime === undefined) {
             throw new Error(`DocQuery ${this.#spec.index}: the executor opens no point in time, which a stream needs`)
         }
         const plan = this.#plan(prjBean)
-        const sort = this.#sort(options.orderBy)
+        // the tie-break of a point in time, which reads no field of the document
+        const sort = indexOrder ? [{ _shard_doc: { order: 'asc' as const } }] : this.#sort(options.orderBy)
         const query = this.#query(where, plan)
+        // a projection of the _id alone reads no _source
+        const source = plan.source.length === 0 ? false : plan.source
         const keepAlive = options.keepAlive ?? '1m'
         let pit = await openPointInTime.call(executor, this.#spec.index, keepAlive)
         try {
@@ -1147,7 +1160,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
                     sort,
                     ...(after === undefined ? {} : { search_after: after }),
                     ...(counts ? { track_total_hits: true } : {}),
-                    _source: plan.source,
+                    _source: source,
                     ...this.#versioning
                 })
                 pit = response.pit_id ?? pit

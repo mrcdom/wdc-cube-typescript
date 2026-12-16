@@ -190,6 +190,10 @@ A keyword orders by code point (`"Agua" < "beta" < "Água"`), as SQL's C collati
   refused before any document; with `first`, only the first documents of the order. The point is closed when the
   reading ends — also when the caller leaves the loop early, or a step fails. A repository overrides the domain's
   `stream` with it.
+- `stream(prj, where, { order: 'index', max | first, batch })` reads in the order of the index: `_shard_doc`, the
+  tie-break of a point in time, which needs no field of the document — the reading of a `scroll` by `_doc`, for every
+  document that matches or the first N in any order. It also reads a mapping whose id is only the `_id` (the bean takes
+  it from the hit), takes no `orderBy`, and a projection of the `_id` alone reads no `_source`.
 - The point in time needs `openPointInTime` and `closePointInTime` of the executor; `elasticExecutor` has them when
   the client does (the official one does). A search over a point names no index and is not cached by the shards.
 - `fetchAndCount` asks the exact total along (`track_total_hits: true`), in the same search; `fetchAfterAndCount` does
@@ -565,6 +569,9 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: `order: 'index'` in `stream`, a reading in the order of the index (`_shard_doc` over the point in time),
+which also reads a mapping whose id is only the `_id`.
 
 Added: `largeStep` in `fetchAfter` and `fetchAfterAndCount`, a step of the cursor up to `RowCap.MAX_BATCH` and the
 index's window, in one search.

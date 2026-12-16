@@ -116,6 +116,26 @@ describe.skipIf(!ES_URL)('distinctValues for panels — Elasticsearch (WDC_ES_UR
         ])
     })
 
+    it('a label read from a document: each value once, with the label of a document that has one', async () => {
+        const answer = await PLACES.distinctValues('state', null, {
+            limit: 10,
+            blank: false,
+            label: 'city',
+            labelFrom: 'document'
+        })
+        // SP: São Paulo or São Carlos, never both; 8 has no city, so it is never the one read
+        expect(answer.values.map((v) => v.value)).toEqual(['PR', 'RJ', 'SP'])
+        expect(answer.values.map((v) => v.count)).toEqual([1, 1, 4])
+        expect(['São Carlos', 'São Paulo']).toContain(answer.values[2]!.label)
+        // by field, a value comes once for each label
+        const byField = await PLACES.distinctValues('state', null, { limit: 10, blank: false, label: 'city' })
+        expect(byField.values.filter((v) => v.value === 'SP').map((v) => v.label)).toEqual([
+            'São Carlos',
+            'São Paulo',
+            null
+        ])
+    })
+
     it('a field of a nested list: documents counted, the blank the documents with no reason', async () => {
         expect(await PLACES.distinctValues('visits.reason', null, { limit: 10 })).toEqual({
             values: [
@@ -190,5 +210,122 @@ describe.skipIf(!ES_URL)('distinctValues for panels — Elasticsearch (WDC_ES_UR
         ])
         const all = await PLACES.distinctValuesOf([{ field: 'code', label }], where, { limit: 10 })
         expect(all['code']!.values).toEqual([expected])
+    })
+})
+
+interface Order {
+    id?: string
+    sku?: string[]
+    item?: string[]
+}
+
+describe.skipIf(!ES_URL)('distinctValues: a list of objects, and a whole domain — Elasticsearch (WDC_ES_URL)', () => {
+    const stamp = `${process.pid}_${Date.now()}`
+    const orders = `wdc_distinct_orders_${stamp}`
+    const codes = `wdc_distinct_codes_${stamp}`
+    let client: Client
+    let ORDERS: DocQuery<Order>
+    let CODES: DocQuery<{ id?: string; code?: number }>
+
+    beforeAll(async () => {
+        client = esTestClient(ES_URL)
+        const executor = elasticExecutor(client)
+        // a list of objects that is not nested: sku and item, the code and the name of each element
+        ORDERS = new DocMappingBuilder<Order>()
+            .setIndex(orders)
+            .setBeanFactory(() => ({}))
+            .setExecutor(() => executor)
+            .setId('id')
+            .addStr('id')
+            .addStrList('sku', 'items.code')
+            .addStrList('item', 'items.name')
+            .build()
+        CODES = new DocMappingBuilder<{ id?: string; code?: number }>()
+            .setIndex(codes)
+            .setBeanFactory(() => ({}))
+            .setExecutor(() => executor)
+            .setId('id')
+            .addStr('id')
+            .addI32('code')
+            .build()
+        await ORDERS.createIndex()
+        await CODES.createIndex()
+        const docs: Record<string, unknown>[] = [
+            {
+                id: '1',
+                items: [
+                    { code: 'A', name: 'Alfa' },
+                    { code: 'B', name: 'Beta' }
+                ]
+            },
+            {
+                id: '2',
+                items: [
+                    { code: 'B', name: 'Beta' },
+                    { code: 'C', name: 'Gama' }
+                ]
+            },
+            { id: '3', items: [{ code: 'A', name: 'Alfa' }] },
+            { id: '4' }
+        ]
+        await client.bulk({
+            refresh: 'wait_for',
+            operations: docs.flatMap((d) => [{ index: { _index: orders, _id: String(d['id']) } }, d])
+        })
+        await client.bulk({
+            refresh: 'wait_for',
+            operations: Array.from({ length: 5600 }, (_, i) => [
+                { index: { _index: codes, _id: String(i) } },
+                { id: String(i), code: 1_000_000 + i }
+            ]).flat()
+        })
+    }, 120_000)
+    afterAll(async () => {
+        await client?.indices.delete({ index: [orders, codes], ignore_unavailable: true })
+        await client?.close()
+    })
+
+    it('the label of the element that holds the value, never another of the same document', async () => {
+        expect(await ORDERS.distinctValues('sku', null, { limit: 10, label: 'item', labelFrom: 'document' })).toEqual({
+            values: [
+                { value: null, count: 1, label: null },
+                { value: 'A', count: 2, label: 'Alfa' },
+                { value: 'B', count: 2, label: 'Beta' },
+                { value: 'C', count: 1, label: 'Gama' }
+            ],
+            more: false
+        })
+        // a text is looked for in the label
+        expect(
+            await ORDERS.distinctValues('sku', null, { limit: 10, text: 'be', label: 'item', labelFrom: 'document' })
+        ).toEqual({ values: [{ value: 'B', count: 2, label: 'Beta' }], more: false })
+        // the same in a search of several fields
+        const both = await ORDERS.distinctValuesOf(
+            [{ field: 'sku', label: 'item', labelFrom: 'document' }, 'item'],
+            null,
+            {
+                limit: 10,
+                blank: false
+            }
+        )
+        expect(both['sku']!.values.map((v) => [v.value, v.label])).toEqual([
+            ['A', 'Alfa'],
+            ['B', 'Beta'],
+            ['C', 'Gama']
+        ])
+    })
+
+    it('a limit above a page of rows: 5 600 values with a limit of 6 000 all come, more false', async () => {
+        const all = await CODES.distinctValues('code', null, { limit: 6000 })
+        expect(all.values).toHaveLength(5600)
+        expect(all.more).toBe(false)
+        expect(all.values[0]).toEqual({ value: 1_000_000, count: 1 })
+        expect(all.values[5599]).toEqual({ value: 1_005_599, count: 1 })
+        const cut = await CODES.distinctValues('code', null, { limit: 5000 })
+        expect(cut.values).toHaveLength(5000)
+        expect(cut.more).toBe(true)
+        const of = await CODES.distinctValuesOf(['code'], null, { limit: 10_000 })
+        expect(of['code']!.values).toHaveLength(5600)
+        expect(of['code']!.more).toBe(false)
     })
 })

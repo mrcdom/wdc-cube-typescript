@@ -234,6 +234,10 @@ describe('Orama: reading', () => {
         await expect(
             DOCS.aggregate({ groupBy: { author: 'author' }, measures: { n: Measure.count() } })
         ).rejects.toThrow(UnsupportedOperationException)
+        // a label read from a document: a top_hits under a filter
+        await expect(
+            DOCS.distinctValues('author', null, { limit: 5, label: 'title', labelFrom: 'document' })
+        ).rejects.toThrow(UnsupportedOperationException)
     })
 })
 

@@ -8,7 +8,6 @@
 
 import { Words } from '../criteria/Words.js'
 import { InvalidRequestException } from '../exception/BusinessException.js'
-import { RowCap } from './RowCap.js'
 
 /** A value of the field, and how many rows hold it. `null` is the blank: the rows with no value. */
 export interface DistinctValue {
@@ -23,7 +22,10 @@ export interface DistinctValue {
 
 /** How {@link DistinctValuesRepository.distinctValues} reads. */
 export interface DistinctValuesOptions {
-    /** How many values come back, 1 to {@link RowCap.MAX_ROWS}. More are not an error: {@link DistinctValues.more}. */
+    /**
+     * How many values come back, 1 to {@link DistinctValuesRule.MAX_LIMIT}: more than a page of rows, so that a whole
+     * domain (the cities of a country) comes in one call. More are not an error: {@link DistinctValues.more}.
+     */
     readonly limit: number
     /**
      * Only the values whose text has this one, accents and case aside: the exact one first, then those that start with
@@ -94,6 +96,12 @@ export const DistinctValuesRule = {
     CANDIDATES: 300,
 
     /**
+     * The most values a call returns: above the cap of a page of rows (`RowCap.MAX_ROWS`), because a value is small
+     * and a filter of a list may offer a whole domain at once.
+     */
+    MAX_LIMIT: 10_000,
+
+    /**
      * The options, checked: the limit, and the text folded (`''` when it has nothing but spaces: no value matches).
      *
      * @throws InvalidRequestException if the limit is out of range, or the blank is asked for with a text
@@ -103,9 +111,9 @@ export const DistinctValuesRule = {
             throw new InvalidRequestException('distinct values take the name of a label field, not an empty one')
         }
         const limit = options.limit
-        if (!Number.isInteger(limit) || limit < 1 || limit > RowCap.MAX_ROWS) {
+        if (!Number.isInteger(limit) || limit < 1 || limit > DistinctValuesRule.MAX_LIMIT) {
             throw new InvalidRequestException(
-                `distinct values take a limit of 1 to ${RowCap.MAX_ROWS}, not ${String(limit)}`
+                `distinct values take a limit of 1 to ${DistinctValuesRule.MAX_LIMIT}, not ${String(limit)}`
             )
         }
         if (options.text === undefined) return { limit, text: undefined, blank: options.blank !== false }

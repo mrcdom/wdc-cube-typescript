@@ -79,13 +79,14 @@ const v = (value: DistinctValue['value'], count = 1): DistinctValue => ({ value,
 describe('DistinctValuesRule', () => {
     it('checks the options', () => {
         expect(() => DistinctValuesRule.check({ limit: 0 })).toThrow(InvalidRequestException)
-        expect(() => DistinctValuesRule.check({ limit: 1001 })).toThrow(InvalidRequestException)
+        expect(() => DistinctValuesRule.check({ limit: 10_001 })).toThrow(InvalidRequestException)
         expect(() => DistinctValuesRule.check({ limit: 5, text: 'a', blank: true })).toThrow(InvalidRequestException)
         expect(DistinctValuesRule.check({ limit: 5 })).toEqual({ limit: 5, text: undefined, blank: true })
         expect(DistinctValuesRule.check({ limit: 5, blank: false }).blank).toBe(false)
         expect(DistinctValuesRule.check({ limit: 5, text: '  São ' })).toEqual({ limit: 5, text: 'sao', blank: false })
         expect(DistinctValuesRule.candidates(10)).toBe(300)
         expect(DistinctValuesRule.candidates(500)).toBe(501)
+        expect(DistinctValuesRule.check({ limit: 6000 }).limit).toBe(6000)
     })
 
     it('orders the blank first, then by the folded text, numbers by value', () => {

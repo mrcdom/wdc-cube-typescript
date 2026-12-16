@@ -148,6 +148,76 @@ describe('DocQuery: the search of a fetch', () => {
     })
 })
 
+describe('DocQuery: the rest of a document', () => {
+    interface Kept {
+        key?: string
+        meta?: unknown
+        rest?: { [key: string]: unknown }
+    }
+    function kept(executor = recorder().executor) {
+        // prettier-ignore
+        return new DocMappingBuilder<Kept>()
+            .setIndex('kept')
+            .setDiscriminator('kind', 'kept')
+            .setBeanFactory(() => ({}))
+            .setExecutor(() => executor)
+            .setId('key')
+            .addStr ('key')
+            .addJson('meta', 'info.meta', { mapping: { type: 'nested', properties: { a: { type: 'keyword' } } } })
+            .addRest('rest', { mapping: { properties: { more: { type: 'nested' } } } })
+            .build()
+    }
+
+    it('reads the whole _source when asked, and the keys no field, list or kind holds', async () => {
+        const { sent, executor } = recorder([
+            { _source: { kind: 'kept', key: 'a', info: { meta: [], other: 1 }, x: 1, y: { z: [2] } } }
+        ])
+        const docs = kept(executor)
+        expect(await docs.fetch(null, null)).toEqual([{ key: 'a', meta: [], rest: { x: 1, y: { z: [2] } } }])
+        expect(sent[0]?._source).toBe(true)
+        await docs.fetch({ key: 'k' }, null)
+        expect(sent[1]?._source).toEqual(['key'])
+    })
+
+    it('writes the rest at the top of the document; a key the mapping declares is refused', async () => {
+        const written: { [key: string]: unknown }[] = []
+        const executor: EsExecutor = {
+            ...recorder().executor,
+            index(request) {
+                written.push(request as never)
+                return Promise.resolve({ result: 'created', version: { seqNo: 1, primaryTerm: 1 } })
+            },
+            update(request) {
+                written.push(request as never)
+                return Promise.resolve({ result: 'updated', version: { seqNo: 2, primaryTerm: 1 } })
+            }
+        }
+        const docs = kept(executor)
+        const mapping = docs.toIndexMapping().mappings['properties'] as { [key: string]: unknown }
+        expect(mapping['more']).toEqual({ type: 'nested' })
+        expect(mapping['info']).toEqual({
+            properties: { meta: { type: 'nested', properties: { a: { type: 'keyword' } } } }
+        })
+        await docs.save({ key: 'a', rest: { x: 1, y: [2] } })
+        expect(written[0]?.['document']).toEqual({ key: 'a', x: 1, y: [2], kind: 'kept' })
+        for (const key of ['key', 'info', 'kind']) {
+            await expect(docs.save({ key: 'a', rest: { [key]: 1 } })).rejects.toBeInstanceOf(InvalidRequestException)
+        }
+        await docs.update({ key: 'a', rest: { x: 2, y: [2] } }, { key: 'a', rest: { x: 1, y: [2], z: 3 } })
+        expect(written.at(-1)?.['doc']).toEqual({ x: 2, z: null })
+        expect(() =>
+            new DocMappingBuilder<Kept>()
+                .setIndex('kept')
+                .setBeanFactory(() => ({}))
+                .setId('key')
+                .addStr('key')
+                .addRest('rest', { mapping: { properties: { key: { type: 'keyword' } } } })
+                .build()
+                .toIndexMapping()
+        ).toThrow(/declared by the mapping/)
+    })
+})
+
 describe('DocQuery: the cursor', () => {
     it('sends search_after with the values of the last hit, and refuses a cursor of another order', async () => {
         const { sent, executor } = recorder([

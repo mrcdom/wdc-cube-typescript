@@ -505,6 +505,24 @@ await ARTICLES.deleteById('a1', { expected: old }) // refused if it changed sinc
   whose documents carry their key only there, as a cache keyed by it. It reads and writes as any field, and is found
   by `fetchById` and the criteria; Elasticsearch 9 does not order by it, so no order breaks its ties, and a cursor or
   a stream is refused.
+- **A document kept as it came** (a cache of another service's objects): `addRest('rest')` is a bean field that holds
+  every key at the top of `_source` that no declared field, nested list, reference or kind holds. It is read as it
+  came — a projection that asks for it reads the whole `_source` — and written back at the top of the document, beside
+  the declared fields, which stay fields for the search (the key, a date of validity). A key of the rest that the
+  mapping declares is refused with `InvalidRequestException`. `insert` and `save` replace the whole document, so a bean
+  without the rest writes a document without those keys; an `update` writes the keys of the rest that changed, and
+  `null` for one taken out, since a partial update cannot remove a key.
+  ```ts
+  new DocMappingBuilder<Cached>()
+      .setId('key')
+      .addStr('key')
+      .addOdt('updatedAt')
+      .addRest('rest', { mapping: { properties: { items: { type: 'nested', properties: { ... } } } } })
+  ```
+- **The mapping of a json field:** `addJson(name, path, { mapping })` gives its fragment of the index, used by
+  `toIndexMapping` and `createIndex` in place of `flattened` — `{ type: 'nested', properties: { ... } }` for an object
+  whose lists are searched element by element. The rest's `mapping.properties` declares the keys of the rest it knows,
+  at the top of the index; the others are mapped as Elasticsearch maps new keys.
 - **The index:** `createIndex({ settings, mappings })` creates the index of `toIndexMapping()`, with the application's
   settings (its analyzers, shards) and mappings merged over it; `false` when it exists already, untouched. A text
   field with `analyzer` is a `text` with that analyzer, compared by its `exact` subfield. `verifyIndexMapping()` lists,
@@ -569,6 +587,9 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: `addRest(name, { mapping })`, the keys of a document that no field declares, read and written whole; and
+`addJson(name, path, { mapping })`, the index mapping of a json field in place of `flattened`.
 
 Added: `order: 'index'` in `stream`, a reading in the order of the index (`_shard_doc` over the point in time),
 which also reads a mapping whose id is only the `_id`.

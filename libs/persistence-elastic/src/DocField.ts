@@ -21,7 +21,7 @@ import type { EsSortClause } from './EsExecutor.js'
  *   `format`;
  * - `odt`: a date-time read as a `Date`, compared as ISO text;
  * - `strList`: a list of texts (`keyword`, many values);
- * - `json`: an object, read as it is (`flattened` or `object`).
+ * - `json`: an object, read as it is (`flattened`, or the mapping the field declares).
  */
 export type DocKind = 'str' | 'i32' | 'i64' | 'f64' | 'dec' | 'bit' | 'date' | 'odt' | 'strList' | 'json' | 'geo'
 
@@ -74,6 +74,8 @@ export interface DocField {
     readonly partitions?: Partitions
     /** Every document has a value in it (`required`): an aggregate reads no null group of it, and sums it by `sum`. */
     readonly required?: boolean
+    /** The index mapping of a `json` field (`addJson`'s `mapping`); none: `flattened`. */
+    readonly mapping?: { readonly [key: string]: unknown }
     /** Ascending: the missing values last, as in PostgreSQL. */
     asc(): DocSort
     /** Descending: the missing values first, as in PostgreSQL. */
@@ -271,7 +273,7 @@ export function mappingType(field: DocField): { [key: string]: unknown } {
         case 'odt':
             return { type: 'date' }
         case 'json':
-            return { type: 'flattened' }
+            return field.mapping === undefined ? { type: 'flattened' } : { ...field.mapping }
         case 'geo':
             return { type: 'geo_point' }
     }

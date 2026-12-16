@@ -420,6 +420,7 @@ export class DocMappingBuilder<B> extends DocFieldsBuilder<B> {
     #window = DEFAULT_WINDOW
     #innerWindow = DEFAULT_INNER_WINDOW
     readonly #relations: Relation[] = []
+    #rest: { readonly name: string; readonly properties?: { readonly [key: string]: unknown } } | undefined
 
     /** The index, or the logical key the executor resolves. */
     setIndex(index: string): this {
@@ -539,6 +540,25 @@ export class DocMappingBuilder<B> extends DocFieldsBuilder<B> {
         })
     }
 
+    /**
+     * The rest of the document: a bean field that holds every key at the top of `_source` that no declared field,
+     * list, relation or kind holds — read as it came, and written back at the top of the document, beside the
+     * declared fields. A projection that asks for it reads the whole `_source`. `insert` and `save` replace the whole
+     * document, so a bean without the rest writes a document without those keys. `properties` declares, for
+     * `toIndexMapping`, the mapping of the keys of the rest it knows.
+     */
+    addRest(
+        name: keyof B & string,
+        options: { readonly mapping?: { readonly properties: { readonly [key: string]: unknown } } } = {}
+    ): this {
+        if (this.declared(name) || this.#relations.some((r) => r.name === name)) {
+            throw new Error(`DocMappingBuilder: the field ${name} is declared twice`)
+        }
+        if (this.#rest !== undefined) throw new Error('DocMappingBuilder: a mapping has one rest (addRest)')
+        this.#rest = { name, properties: options.mapping?.properties }
+        return this
+    }
+
     build(): DocQuery<B> {
         const index = this.#index
         const beanFactory = this.beanFactory
@@ -552,7 +572,24 @@ export class DocMappingBuilder<B> extends DocFieldsBuilder<B> {
         const fields = this.decls.map((d) => makeField(d))
         const id = fields.find((f) => f.name === this.#id)
         if (id === undefined) throw new Error(`DocMappingBuilder: the id ${this.#id} is not a declared field`)
+        if (this.#rest !== undefined && fields.some((f) => f.name === this.#rest!.name)) {
+            throw new Error(`DocMappingBuilder: the field ${this.#rest.name} is declared twice`)
+        }
+        const kind = join?.field ?? this.#discriminator?.path
+        const taken = new Set(
+            [
+                ...fields.filter((f) => f.path !== ID_PATH).flatMap((f) => [f.path, f.partitions?.path]),
+                ...this.#relations.map((r) =>
+                    r.type === 'nested' ? r.path : r.type === 'reference' ? r.local : undefined
+                ),
+                kind
+            ]
+                .filter((p): p is string => p !== undefined)
+                .map((p) => p.split('.')[0]!)
+        )
+        const rest = this.#rest === undefined ? undefined : { ...this.#rest, taken }
         return new BuiltDocQuery<B>({
+            rest,
             index,
             discriminator: join === undefined ? this.#discriminator : { path: join.field, value: join.kind },
             join,
@@ -578,6 +615,14 @@ interface Spec<B> {
     readonly versioned: boolean
     readonly window: number
     readonly innerWindow: number
+    /** The rest of the document (`addRest`), and the keys at the top of `_source` the mapping declares. */
+    readonly rest:
+        | {
+              readonly name: string
+              readonly properties?: { readonly [key: string]: unknown }
+              readonly taken: ReadonlySet<string>
+          }
+        | undefined
     readonly fields: readonly DocField[]
     readonly relations: readonly Relation[]
 }
@@ -600,6 +645,8 @@ type SliceReader = (beans: readonly Bean[], hits: readonly EsHit[], options?: Do
 interface Plan {
     readonly fields: readonly DocField[]
     readonly source: string[]
+    /** The rest is asked: the whole `_source`. */
+    readonly whole: boolean
     /** Optional clauses that bring the relations (`inner_hits`): a document without them still matches. */
     readonly should: EsQuery[]
     /** The clauses of a filtered relation, added to the condition. */
@@ -608,6 +655,11 @@ interface Plan {
     readonly readers: Reader[]
     /** Reads the relations of the whole slice, by one more search. */
     readonly after: SliceReader[]
+}
+
+/** The `_source` of a plan: the whole of it when the rest is asked, the paths of its fields otherwise. */
+function sourceOf(plan: Plan): true | string[] {
+    return plan.whole ? true : plan.source
 }
 
 /** The projection of a relation: the projected bean of the other side, and the criteria and slice it carries. */
@@ -689,6 +741,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
     newProjectionBean(): B {
         const bean = this.#spec.beanFactory() as Bean
         for (const f of this.#spec.fields) bean[f.name] = true
+        if (this.#spec.rest !== undefined) bean[this.#spec.rest.name] = true
         return bean as B
     }
 
@@ -701,11 +754,20 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         return this.#spec.fields.filter((f) => f === this.#spec.id || asked[f.name] != null)
     }
 
+    #restAsked(prjBean: unknown): boolean {
+        const rest = this.#spec.rest
+        if (rest === undefined) return false
+        if (prjBean == null) return true
+        const asked = (prjBean as Bean)[rest.name]
+        return asked != null && asked !== false
+    }
+
     #plan(prjBean: unknown): Plan {
         const fields = this.#projected(prjBean)
         const plan: Plan = {
             fields,
             source: fields.filter((f) => f.path !== ID_PATH).map((f) => f.path),
+            whole: this.#restAsked(prjBean),
             should: [],
             filter: [],
             readers: [],
@@ -883,12 +945,12 @@ class BuiltDocQuery<B> implements DocQuery<B> {
     }
 
     /** The `_source` and the reading of this mapping as the other side of a relation, with no relation of its own. */
-    #innerPlan(prjBean: unknown, relation: string): { source: string[]; read: (hit: EsHit) => unknown } {
+    #innerPlan(prjBean: unknown, relation: string): { source: true | string[]; read: (hit: EsHit) => unknown } {
         const plan = this.#plan(prjBean)
         if (plan.should.length > 0 || plan.filter.length > 0 || plan.after.length > 0) {
             throw new InvalidRequestException(`the relation ${relation} reads no relation of its own`)
         }
-        return { source: plan.source, read: (hit) => this.#beanOf(plan, hit) }
+        return { source: sourceOf(plan), read: (hit) => this.#beanOf(plan, hit) }
     }
 
     #beanOf(plan: Plan, hit: EsHit): Bean {
@@ -901,6 +963,11 @@ class BuiltDocQuery<B> implements DocQuery<B> {
             plan.fields.map((f) => ({ field: f, relative: f.path })),
             source
         )
+        const rest = this.#spec.rest
+        if (plan.whole && rest !== undefined) {
+            const all = (hit._source ?? {}) as Bean
+            bean[rest.name] = Object.fromEntries(Object.entries(all).filter(([key]) => !rest.taken.has(key)))
+        }
         for (const read of plan.readers) read(bean, hit)
         if (hit._seq_no !== undefined && hit._primary_term !== undefined) {
             recordVersion(bean, { seqNo: hit._seq_no, primaryTerm: hit._primary_term })
@@ -981,7 +1048,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
             ...(offset > 0 ? { from: offset } : {}),
             size,
             sort: this.#sort(options?.orderBy),
-            _source: plan.source,
+            _source: sourceOf(plan),
             ...this.#versioning
         }
     }
@@ -1080,7 +1147,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
             sort,
             ...(after === null ? {} : { search_after: after }),
             ...(total ? { track_total_hits: true } : {}),
-            _source: plan.source,
+            _source: sourceOf(plan),
             ...this.#versioning
         })
         const hits = response.hits.hits
@@ -1141,7 +1208,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         const sort = indexOrder ? [{ _shard_doc: { order: 'asc' as const } }] : this.#sort(options.orderBy)
         const query = this.#query(where, plan)
         // a projection of the _id alone reads no _source
-        const source = plan.source.length === 0 ? false : plan.source
+        const source = plan.whole ? true : plan.source.length === 0 ? false : plan.source
         const keepAlive = options.keepAlive ?? '1m'
         let pit = await openPointInTime.call(executor, this.#spec.index, keepAlive)
         try {
@@ -1453,6 +1520,7 @@ class BuiltDocQuery<B> implements DocQuery<B> {
     /** The whole document of a bean, with what a write adds: the kind, or the join field and its parent. */
     #document(bean: B, parent: unknown): object {
         const doc = documentOf(this.#spec.fields, this.#lists, bean) as { [key: string]: unknown }
+        Object.assign(doc, this.#restOf(bean, 'a write'))
         const join = this.#spec.join
         const d = this.#spec.discriminator
         if (join !== undefined) {
@@ -1460,6 +1528,48 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         } else if (d !== undefined) {
             setPath(doc, d.path, d.value)
         }
+        return doc
+    }
+
+    /** The keys of the rest of a bean, checked: an object, none of them a key the mapping declares. */
+    #restOf(bean: unknown, what: string): Bean {
+        const rest = this.#spec.rest
+        if (rest === undefined) return {}
+        const value = (bean as Bean)[rest.name]
+        if (value == null) return {}
+        if (typeof value !== 'object' || Array.isArray(value)) {
+            throw new InvalidRequestException(`${what}: the rest ${rest.name} is an object, not ${typeof value}`)
+        }
+        for (const key of Object.keys(value)) {
+            if (rest.taken.has(key)) {
+                throw new InvalidRequestException(
+                    `${what}: the key ${key} of the rest ${rest.name} is declared by the mapping`
+                )
+            }
+        }
+        return value as Bean
+    }
+
+    /**
+     * What an update writes of the rest: when the projection marks it (with no projection, when `oldBean` is given or
+     * the bean has it), the keys whose value changed; with `oldBean`, a key taken out is written as `null`, since a
+     * partial update cannot remove a key — `save` replaces the document.
+     */
+    #restUpdate(newBean: B, oldBean: B | null | undefined, projection: B | null | undefined): Bean {
+        const rest = this.#spec.rest
+        if (rest === undefined) return {}
+        const marked =
+            projection != null
+                ? (projection as Bean)[rest.name] != null && (projection as Bean)[rest.name] !== false
+                : oldBean != null || (newBean as Bean)[rest.name] != null
+        if (!marked) return {}
+        const now = this.#restOf(newBean, 'an update')
+        const before = oldBean == null ? {} : this.#restOf(oldBean, 'an update')
+        const doc: Bean = {}
+        for (const [key, value] of Object.entries(now)) {
+            if (JSON.stringify(value) !== JSON.stringify(before[key])) doc[key] = value
+        }
+        for (const key of Object.keys(before)) if (!(key in now)) doc[key] = null
         return doc
     }
 
@@ -1489,8 +1599,10 @@ class BuiltDocQuery<B> implements DocQuery<B> {
     }
 
     #partial(newBean: B, oldBean: B | null | undefined, projection: B | null | undefined, parent: unknown) {
-        const doc = partialOf(this.#spec.fields, this.#lists, this.#spec.id, newBean, oldBean, projection)
-        if (doc === null) return null
+        const fields = partialOf(this.#spec.fields, this.#lists, this.#spec.id, newBean, oldBean, projection)
+        const rest = this.#restUpdate(newBean, oldBean, projection)
+        if (fields === null && Object.keys(rest).length === 0) return null
+        const doc = { ...rest, ...fields }
         const ifVersion = versionOf(oldBean)
         return {
             index: this.#spec.index,
@@ -1637,6 +1749,12 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         }
         const partitions: PartitionCounts = {}
         addFields(properties, this.#spec.fields, partitions)
+        for (const [key, mapping] of Object.entries(this.#spec.rest?.properties ?? {})) {
+            if (key in properties || this.#spec.rest!.taken.has(key)) {
+                throw new Error(`DocQuery ${this.#spec.index}: the key ${key} of the rest is declared by the mapping`)
+            }
+            properties[key] = mapping
+        }
         const children: string[] = []
         for (const relation of this.#spec.relations) {
             if (relation.type === 'nested') {

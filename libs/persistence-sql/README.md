@@ -55,7 +55,7 @@ it.
 To see it run, open the [persistence lab](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/): every page runs a real query on PostgreSQL in the browser and shows the statements this library sent, with the repository code behind them. [The slice and the total at once](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=paging&ch-run=fetchAndCount) is a good first stop.
 
 For how the packages fit together, see [the persistence architecture](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-architecture.md); to
-build an application step by step, [the usage guide](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-guide.md).
+build an application step by step, [the usage guide on SQL](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-guide-sql.md).
 
 ## Install
 

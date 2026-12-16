@@ -67,7 +67,8 @@ repository turns it into a single SQL statement that reads only those columns (a
 answer comes back as beans of the same shape.
 
 To build an application with these libraries, read [the persistence architecture](../../docs/persistence-architecture.md)
-and [the usage guide](../../docs/persistence-guide.md).
+and [the usage guide](../../docs/persistence-guide.md), which goes on [on SQL](../../docs/persistence-guide-sql.md)
+and [on a search index](../../docs/persistence-guide-search.md).
 
 ## A first tour
 

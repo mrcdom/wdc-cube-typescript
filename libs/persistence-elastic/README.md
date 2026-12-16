@@ -35,7 +35,8 @@ and gets the same answers.
 The executor is the only part that talks to the engine. [`wdc-persistence-orama`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-orama) is another
 executor, which answers the same `DocQuery` from Orama in the browser and refuses by name what Orama cannot do.
 
-For how the persistence packages fit together, see [the persistence architecture](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-architecture.md).
+For how the persistence packages fit together, see [the persistence architecture](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-architecture.md); to
+build an application step by step, [the usage guide on a search index](https://github.com/mrcdom/wdc-cube-typescript/blob/master/docs/persistence-guide-search.md).
 
 ## Install
 

@@ -154,7 +154,8 @@ statements, and is the default.
 added after it so every row has one place. The cursor carries the last row's values of the order and the key, and a
 signature of the order (its SQL over a fixed alias, with its bound values); a cursor of another order, of another
 mapping or edited is refused with `InvalidRequestException`. A repository answers `ReadOnlyRepository.fetchAfter`
-with it.
+with it. A step takes 1 to `RowCap.MAX_ROWS` (1000) rows; with `largeStep: true`, for a step that does not reach a
+client a row at a time (an export that resumes from a cursor), up to `RowCap.MAX_BATCH` (10 000), in one statement.
 
 `stream(prj, where, { orderBy, key, max | first, batch, ambient, executor })` reads the rows for an export, on the
 server, over the same cursor: steps of `batch` rows (500 by default) up to `RowCap.MAX_BATCH` (10 000), past the 1000
@@ -571,6 +572,8 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: `largeStep` in `fetchAfter`, a step of the cursor up to `RowCap.MAX_BATCH`, in one statement.
 
 Added: `Measure.sumOf([a, b])` (`wdc-persistence-domain`), the sum of several fields of each row as one measure, by
 `sum(coalesce(a, 0) + coalesce(b, 0))` over the rows with a value in any.

@@ -178,6 +178,11 @@ A keyword orders by code point (`"Agua" < "beta" < "Água"`), as SQL's C collati
   is sent, with `InvalidRequestException`: such a reading pages with the cursor.
 - `fetchAfter` sends `search_after` with the sort values of the last hit, and returns them as the next cursor, with a
   signature of the index and the order. A cursor of another order or index, or edited, is refused.
+- A step takes 1 to `RowCap.MAX_ROWS` (1000) documents; with `largeStep: true`, for a step that does not reach a client a
+  row at a time (an export that resumes from a cursor), up to `RowCap.MAX_BATCH` (10 000) and the index's window, in one
+  search, with the same documents and cursor as the smaller steps. A step asks one document past its limit to know
+  whether more follow; a step of the whole window has no room for it, so a full one answers a `next`, which may lead to
+  an empty step.
 - `stream(prj, where, { max | first, batch, orderBy, keepAlive })` is the reading of an export: `search_after` over a
   point in time, so every step reads the index as it was when the reading began — a document written or deleted
   meanwhile does not repeat or lose another. A step takes up to `RowCap.MAX_BATCH` (10 000) documents, and up to the
@@ -560,6 +565,9 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: `largeStep` in `fetchAfter` and `fetchAfterAndCount`, a step of the cursor up to `RowCap.MAX_BATCH` and the
+index's window, in one search.
 
 Added: `Measure.sumOf(fields)` (`wdc-persistence-domain`), the sum of several fields of each document as one measure,
 read by a `stats` of a script, which orders an approximate top-N.

@@ -168,6 +168,30 @@ describe('DocQuery: the cursor', () => {
         await expect(docs.fetchAfter(null, null, { limit: 0 })).rejects.toBeInstanceOf(InvalidRequestException)
     })
 
+    it('largeStep: a step up to the window in one search, and a full step of the window answers a next', async () => {
+        const hits = (n: number) => Array.from({ length: n }, (_, i) => ({ _source: { id: `d${i}` }, sort: [`d${i}`] }))
+        await expect(newsDocs().fetchAfter(null, null, { limit: 1001 })).rejects.toThrow(/1 to 1000 rows/)
+        await expect(newsDocs().fetchAfter(null, null, { limit: 10_001, largeStep: true })).rejects.toThrow(
+            /1 to 10000 rows/
+        )
+        const some = recorder(hits(5001))
+        const five = await newsDocs(some.executor).fetchAfter(null, null, { limit: 5000, largeStep: true })
+        expect(some.sent[0]?.size).toBe(5001)
+        expect(five.items).toHaveLength(5000)
+        expect(five.next).not.toBeNull()
+        // the whole window: no room for the document past it, so a full step answers the cursor of its last hit
+        const full = recorder(hits(10_000))
+        const all = await newsDocs(full.executor).fetchAfter(null, null, { limit: 10_000, largeStep: true })
+        expect(full.sent[0]?.size).toBe(10_000)
+        expect(all.items).toHaveLength(10_000)
+        expect(all.next).not.toBeNull()
+        const short = await newsDocs(recorder(hits(9999)).executor).fetchAfter(null, null, {
+            limit: 10_000,
+            largeStep: true
+        })
+        expect(short.next).toBeNull()
+    })
+
     it('fetchAfterAndCount asks the total along, in the same search', async () => {
         const { sent, executor } = recorder([{ _source: { id: 'a' }, sort: ['a'] }], 7)
         const slice = await newsDocs(executor).fetchAfterAndCount(null, null, { limit: 5 })

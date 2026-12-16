@@ -35,8 +35,8 @@ export class ChapterPresenter extends CubePresenter<RootPresenter, ChapterScope>
     private readonly lastRun = Scope.property<string | undefined>(this.scope, undefined)
     /** Which request is still allowed to speak. Never put back by a failed flip. */
     private pending = 0
-    /** Where the runs go, as the run card names it: the same for every run of the page. */
-    private backend = ''
+    /** Where the runs go, as the run card names it: it follows the chapter's track, so a flip journals it. */
+    private readonly backend = Scope.property<string>(this.scope, '')
 
     public constructor(app: RootPresenter) {
         super(app, new ChapterScope())
@@ -100,7 +100,14 @@ export class ChapterPresenter extends CubePresenter<RootPresenter, ChapterScope>
         }
 
         const engines = await service.engines().catch(() => undefined)
-        this.backend = engines ? `SQL · ${engines.database} · search · ${engines.search.engine}` : ''
+        // The chapter's own engine first: a search scenario reads the index, and SQL only to write it.
+        this.backend(
+            !engines
+                ? ''
+                : chapter.track === 'sql'
+                  ? `SQL · ${engines.database}`
+                  : `search · ${engines.search.engine} · SQL · ${engines.database}`
+        )
         if (scenario.requires && engines && engines.search.engine !== scenario.requires) {
             // Not sent: the engine would refuse it. The page says where it runs instead.
             this.scope.unavailable =
@@ -230,7 +237,7 @@ export class ChapterPresenter extends CubePresenter<RootPresenter, ChapterScope>
 
     private buildRun(run: ScenarioRun): RunScope {
         const scope = new RunScope()
-        scope.backend = this.backend
+        scope.backend = this.backend()
         scope.ok = run.ok
         scope.errorType = run.error?.type
         scope.errorMessage = run.error?.message

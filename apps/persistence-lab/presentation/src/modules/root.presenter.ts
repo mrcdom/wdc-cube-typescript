@@ -10,12 +10,12 @@ import {
 } from 'wdc-cube'
 import { LOCALES, type LabAmbient, type Locale } from 'wdc-persistence-lab-model'
 
-import { CHAPTERS } from '../catalog'
+import { LIBRARIES, TRACKS, chaptersOf } from '../catalog'
 import { LabService } from '../services'
 import { ChapterKeys } from './chapter/chapter.key'
 import { OverviewKeys } from './overview/overview.key'
 import { RootKeys } from './root.key'
-import { AlertScope, NavItemScope, RootScope } from './root.scope'
+import { AlertScope, NavItemScope, NavTrackScope, RootScope } from './root.scope'
 
 const LOG = Logger.get('Lab.RootPresenter')
 
@@ -125,14 +125,21 @@ export class RootPresenter extends ApplicationPresenter<RootScope> {
         this.scope.onReset = this.action(this.onReset)
 
         this.scope.overview = this.buildNavItem('Overview', 'home', '', () => new OverviewKeys(this).flip())
-        this.scope.chapters = CHAPTERS.map((chapter) =>
-            this.buildNavItem(chapter.title, chapter.icon, chapter.summary, async () => {
-                const keys = new ChapterKeys(this)
-                keys.chapter = chapter.id
-                keys.scenario = undefined
-                await keys.flip()
-            })
-        )
+        this.scope.tracks = TRACKS.map((track) => {
+            const scope = new NavTrackScope()
+            scope.title = track.title
+            scope.hint = `${track.summary} ${track.libraries.map((library) => LIBRARIES[library]).join(', ')}.`
+            scope.chapters = chaptersOf(track.id).map((chapter) =>
+                this.buildNavItem(chapter.title, chapter.icon, chapter.summary, async () => {
+                    const keys = new ChapterKeys(this)
+                    keys.chapter = chapter.id
+                    keys.scenario = undefined
+                    await keys.flip()
+                })
+            )
+            scope.update = this.update
+            return scope
+        })
 
         // Inside the opening, so what it writes belongs to this flip: written later, a failed or rehearsed flip
         // would take it back with it.
@@ -146,6 +153,9 @@ export class RootPresenter extends ApplicationPresenter<RootScope> {
             const info = await service.fetchInfo()
             this.scope.database = info.database
             this.scope.version = info.version
+            const [sql, search] = this.scope.tracks
+            if (sql) sql.engine = info.database
+            if (search) search.engine = `${info.search.engine} ${info.search.version}`
         } catch (caught) {
             this.scope.database = 'unreachable'
             this.scope.version = caught instanceof Error ? caught.message : String(caught)
@@ -164,11 +174,13 @@ export class RootPresenter extends ApplicationPresenter<RootScope> {
         if (this.scope.overview) {
             this.scope.overview.current = id === 'overview'
         }
-        CHAPTERS.forEach((chapter, index) => {
-            const item = this.scope.chapters[index]
-            if (item) {
-                item.current = chapter.id === id
-            }
+        TRACKS.forEach((track, t) => {
+            chaptersOf(track.id).forEach((chapter, index) => {
+                const item = this.scope.tracks[t]?.chapters[index]
+                if (item) {
+                    item.current = chapter.id === id
+                }
+            })
         })
     }
 

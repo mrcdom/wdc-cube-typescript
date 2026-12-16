@@ -4,7 +4,18 @@
  */
 
 export { registerServices, LabService, type LabPort, type RunAnswer } from './services'
-export { CHAPTERS, LIBRARIES, chapterById, type ChapterSpec, type InputSpec, type ScenarioSpec } from './catalog'
-export { AlertScope, RootScope, NavItemScope } from './modules/root.scope'
+export {
+    CHAPTERS,
+    LIBRARIES,
+    TRACKS,
+    chapterById,
+    chaptersOf,
+    type ChapterSpec,
+    type InputSpec,
+    type ScenarioSpec,
+    type TrackId,
+    type TrackSpec
+} from './catalog'
+export { AlertScope, NavItemScope, NavTrackScope, RootScope } from './modules/root.scope'
 export { RootPresenter } from './modules/root.presenter'
 export { RootKeys } from './modules/root.key'

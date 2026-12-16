@@ -2,7 +2,7 @@ import { Dialog } from '@kobalte/core/dialog'
 import { type JSX } from '@solidjs/web'
 import { For, Show } from 'solid-js'
 import { ViewSlot, type ViewProps } from 'wdc-cube-solid'
-import { NavItemScope, RootScope } from 'wdc-persistence-lab-presentation/root'
+import { NavItemScope, NavTrackScope, RootScope } from 'wdc-persistence-lab-presentation/root'
 
 import { Glyph } from './glyph'
 import Css from './root.module.scss'
@@ -26,8 +26,7 @@ export function RootView(props: ViewProps<RootScope>): JSX.Element {
 
                 <Show when={props.scope.overview}>{(item) => <NavItem scope={item()} />}</Show>
 
-                <div class={Css.sectionLabel}>Chapters</div>
-                <For each={props.scope.chapters}>{(item) => <NavItem scope={item} />}</For>
+                <For each={props.scope.tracks}>{(track) => <NavTrack scope={track} />}</For>
 
                 <div class={Css.navSpacer} />
 
@@ -81,6 +80,21 @@ export function RootView(props: ViewProps<RootScope>): JSX.Element {
 
             <AlertLayer scope={props.scope} />
         </div>
+    )
+}
+
+/** A track: its name, the engine that answers it in this mode, and its chapters. */
+function NavTrack(props: { scope: NavTrackScope }): JSX.Element {
+    return (
+        <>
+            <div class={Css.sectionLabel} title={props.scope.hint}>
+                <span>{props.scope.title}</span>
+                <Show when={props.scope.engine}>
+                    <span class={Css.trackEngine}>{props.scope.engine}</span>
+                </Show>
+            </div>
+            <For each={props.scope.chapters}>{(item) => <NavItem scope={item} />}</For>
+        </>
     )
 }
 

@@ -61,7 +61,7 @@ async function reindex(ctx: ScenarioContext, productIds: readonly number[]): Pro
     await indexProducts(ctx.db.executor, ctx.db.documents, productIds)
 }
 
-export const search: Chapter = {
+const SCENARIOS = {
     index: {
         source: ['demo-search-index', 'index-documents', 'document-mapping'],
         // #region demo-search-index
@@ -294,4 +294,12 @@ export const search: Chapter = {
         }
         // #endregion demo-search-parent
     }
-}
+} satisfies Chapter
+
+/** The search track, chapter by chapter: the same scenarios as one chapter each page names. */
+export const search: Chapter = { index: SCENARIOS.index, same: SCENARIOS.same }
+export const searchWords: Chapter = { words: SCENARIOS.words, facets: SCENARIOS.facets }
+export const searchPaging: Chapter = { cursor: SCENARIOS.cursor, export: SCENARIOS.export }
+export const searchRelations: Chapter = { children: SCENARIOS.children, parent: SCENARIOS.parent }
+export const searchAggregates: Chapter = { months: SCENARIOS.months }
+export const searchWrites: Chapter = { sync: SCENARIOS.sync, versions: SCENARIOS.versions }

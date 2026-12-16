@@ -21,6 +21,16 @@ export class NavItemScope extends Scope {
     onSelect = Scope.ASYNC_ACTION
 }
 
+/** A track of the sidebar: its chapters, and the engine that answers them in this mode. */
+@Observable
+export class NavTrackScope extends Scope {
+    @observe() title = ''
+    /** `PGlite 17.5` or `Orama 3` — empty until the back end answers. */
+    @observe() engine = ''
+    @observe() hint = ''
+    @observe() chapters: NavItemScope[] = []
+}
+
 @Observable
 export class RootScope extends Scope {
     /** `PGlite` and its version — empty until the back end answers. */
@@ -28,7 +38,7 @@ export class RootScope extends Scope {
     @observe() version = ''
 
     @observe() overview?: NavItemScope
-    @observe() chapters: NavItemScope[] = []
+    @observe() tracks: NavTrackScope[] = []
 
     /** The ambient values every run carries. */
     @observe() locale: Locale = 'en-US'

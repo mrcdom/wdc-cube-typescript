@@ -27,6 +27,35 @@ export const LIBRARIES: Readonly<Record<Library, string>> = {
     orama: 'wdc-persistence-orama'
 }
 
+/** The two kinds of repository the lab shows, each with its own chapters. */
+export type TrackId = 'sql' | 'search'
+
+export interface TrackSpec {
+    readonly id: TrackId
+    readonly title: string
+    readonly summary: string
+    readonly libraries: readonly Library[]
+}
+
+export const TRACKS: readonly TrackSpec[] = [
+    {
+        id: 'sql',
+        title: 'SQL',
+        summary:
+            'Repositories over PostgreSQL: a projection becomes one statement that returns each bean as JSON, inside ' +
+            'transactions.',
+        libraries: ['domain', 'sql', 'pglite']
+    },
+    {
+        id: 'search',
+        title: 'Search',
+        summary:
+            'Repositories over a search index, with the same criteria and projections: Elasticsearch, or Orama in ' +
+            'the browser.',
+        libraries: ['domain', 'elastic', 'orama']
+    }
+]
+
 export type InputSpec =
     | { kind: 'int'; name: string; label: string; initial: number; min: number; max: number }
     | { kind: 'select'; name: string; label: string; initial: string; options: readonly string[] }
@@ -57,6 +86,8 @@ export interface ChapterSpec {
     readonly id: string
     readonly title: string
     readonly icon: string
+    /** The kind of repository the chapter shows: the SQL one, or the one over a search index. */
+    readonly track: TrackId
     readonly summary: string
     readonly intro: readonly string[]
     readonly libraries: readonly Library[]
@@ -95,6 +126,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'fields',
         title: 'Fields and value kinds',
         icon: 'columns',
+        track: 'sql',
         summary: 'One mapping, one column of every kind, each read as the value it is.',
         libraries: ['sql'],
         intro: [
@@ -123,6 +155,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'projections',
         title: 'Projections',
         icon: 'eye',
+        track: 'sql',
         summary: 'The caller says which fields it wants; the statement reads only those.',
         libraries: ['domain', 'sql'],
         intro: [
@@ -174,6 +207,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'criteria',
         title: 'Criteria',
         icon: 'filter',
+        track: 'sql',
         summary: 'Typed filters, written once, translated to SQL conditions.',
         libraries: ['domain', 'sql'],
         intro: [
@@ -237,6 +271,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'paging',
         title: 'Ordering, paging and the cap',
         icon: 'pages',
+        track: 'sql',
         summary: 'A page is a count and a slice; no query brings more than a thousand rows.',
         libraries: ['domain', 'sql'],
         intro: [
@@ -300,6 +335,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'relations',
         title: 'Relations',
         icon: 'link',
+        track: 'sql',
         summary: 'To-one, loose keys, filtered relations, collections with their own criteria, sets and value lists.',
         libraries: ['domain', 'sql'],
         intro: [
@@ -357,6 +393,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'ambient',
         title: 'Ambient values',
         icon: 'globe',
+        track: 'sql',
         summary: 'The request’s language and reference day reach every query without a parameter.',
         libraries: ['domain', 'sql'],
         intro: [
@@ -391,6 +428,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'joins',
         title: 'Joins on demand',
         icon: 'merge',
+        track: 'sql',
         summary: 'A join is added only to the statements that need it.',
         libraries: ['sql'],
         intro: [
@@ -429,6 +467,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'aggregates',
         title: 'Aggregates',
         icon: 'sigma',
+        track: 'sql',
         summary:
             'Group, count, sum, average, minimum and maximum, by ranges, a top-N per group — exact decimals included.',
         libraries: ['sql'],
@@ -491,6 +530,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'writes',
         title: 'Writes',
         icon: 'pencil',
+        track: 'sql',
         summary: 'Insert, update what changed, owned lists, links and deletes — each rolled back at the end.',
         libraries: ['domain', 'sql'],
         intro: [
@@ -571,6 +611,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         id: 'transactions',
         title: 'Transactions',
         icon: 'shield',
+        track: 'sql',
         summary: 'One contract over the database session: propagation, rollback, after-commit tasks.',
         libraries: ['domain', 'pglite'],
         intro: [
@@ -632,10 +673,60 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         ]
     },
     {
+        id: 'sql',
+        title: 'The typed SQL model',
+        icon: 'code',
+        track: 'sql',
+        summary: 'Under the repositories: statements built from tables and columns, with bound parameters.',
+        libraries: ['sql'],
+        intro: [
+            'The repositories are written on a small typed model of SQL: a `Table` class per table, a `Column` per ' +
+                'column, aliasable; `select`, `insertInto`, `update`, `deleteFrom`; conditions that only bind values, ' +
+                'never concatenate them. Each scenario shows the SQL it rendered, its parameters, and the rows.'
+        ],
+        scenarios: [
+            {
+                id: 'select',
+                title: 'Select, join, where, order, limit',
+                lesson: ['Two aliased tables, a left join, two conditions, an ordering and a limit.'],
+                inputs: [{ kind: 'int', name: 'minPrice', label: 'Minimum price', initial: 100, min: 0, max: 1000 }]
+            },
+            {
+                id: 'groupBy',
+                title: 'Group by and having',
+                lesson: ['The categories with at least N products, and the exact sum of their prices.'],
+                inputs: [
+                    { kind: 'int', name: 'minProducts', label: 'At least N products', initial: 12, min: 1, max: 100 }
+                ]
+            },
+            {
+                id: 'exists',
+                title: 'Not exists',
+                lesson: ['A correlated subquery: products that never had a stock move.']
+            },
+            {
+                id: 'rowValue',
+                title: 'A composite key compared as a row',
+                lesson: ['`row(a, b).in(select …)`: the links of the cheapest product of each tag.']
+            },
+            {
+                id: 'lateral',
+                title: 'Lateral join',
+                lesson: ['For each category, its most recent stock move: a correlated subquery read as a table.']
+            },
+            {
+                id: 'insertReturning',
+                title: 'Insert many rows, returning',
+                lesson: ['Three rows in one INSERT, ids from the sequence, RETURNING what was written — rolled back.']
+            }
+        ]
+    },
+    {
         id: 'search',
-        title: 'Search',
+        title: 'A search index',
         icon: 'search',
-        summary: 'The products again, in a search index written from the rows, read with the same criteria.',
+        track: 'search',
+        summary: 'The products again, in an index written from the rows, read with the same criteria as SQL.',
         libraries: ['domain', 'elastic', 'orama'],
         intro: [
             'The database keeps the products; a search index holds a copy shaped for reading — one document per ' +
@@ -698,7 +789,21 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                     },
                     { kind: 'int', name: 'limit', label: 'Limit', initial: 10, min: 1, max: 50 }
                 ]
-            },
+            }
+        ]
+    },
+    {
+        id: 'search-words',
+        title: 'Words and filter panels',
+        icon: 'filter',
+        track: 'search',
+        summary: 'Words that ignore accents and case, and the values a panel of filters still offers.',
+        libraries: ['domain', 'elastic', 'orama'],
+        intro: [
+            'The rule of a word is the domain’s, so SQL, Elasticsearch and Orama find the same products. A filter ' +
+                'panel asks the index for the values of a field among the documents the other filters keep.'
+        ],
+        scenarios: [
             {
                 id: 'words',
                 title: 'Words, accents and case aside',
@@ -710,26 +815,6 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                 ],
                 tryThis: 'In Portuguese: “cad”, “caneta az”, “cafe”. In English: “blue”, “st”.',
                 inputs: [{ kind: 'text', name: 'words', label: 'Words', initial: 'blue m' }]
-            },
-            {
-                id: 'cursor',
-                title: 'Pages by cursor, with the total',
-                lesson: [
-                    '`fetchAfterAndCount`: the documents after the cursor and the total, in one search. The cursor ' +
-                        'holds the sort values of the last document (`search_after`) and a signature of the order: ' +
-                        'one of another order is refused.',
-                    'The library ends every order with the id, so ties never repeat or skip a document.'
-                ],
-                inputs: [
-                    {
-                        kind: 'select',
-                        name: 'orderBy',
-                        label: 'Order',
-                        initial: 'PRICE_HIGH_FIRST',
-                        options: PRODUCT_ORDERINGS.filter((o) => o !== 'STOCK_LOW_FIRST')
-                    },
-                    { kind: 'int', name: 'size', label: 'Page size', initial: 5, min: 1, max: 20 }
-                ]
             },
             {
                 id: 'facets',
@@ -753,6 +838,40 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                     },
                     { kind: 'text', name: 'category', label: 'Category typed', initial: 'ki' }
                 ]
+            }
+        ]
+    },
+    {
+        id: 'search-paging',
+        title: 'Cursor and streams',
+        icon: 'pages',
+        track: 'search',
+        summary: 'Pages by cursor with the total, and every document a step at a time.',
+        libraries: ['domain', 'elastic', 'orama'],
+        intro: [
+            'A search has no OFFSET worth using past the first pages: the cursor carries the sort values of the last ' +
+                'document, and a stream reads the index as it was when the reading began.'
+        ],
+        scenarios: [
+            {
+                id: 'cursor',
+                title: 'Pages by cursor, with the total',
+                lesson: [
+                    '`fetchAfterAndCount`: the documents after the cursor and the total, in one search. The cursor ' +
+                        'holds the sort values of the last document (`search_after`) and a signature of the order: ' +
+                        'one of another order is refused.',
+                    'The library ends every order with the id, so ties never repeat or skip a document.'
+                ],
+                inputs: [
+                    {
+                        kind: 'select',
+                        name: 'orderBy',
+                        label: 'Order',
+                        initial: 'PRICE_HIGH_FIRST',
+                        options: PRODUCT_ORDERINGS.filter((o) => o !== 'STOCK_LOW_FIRST')
+                    },
+                    { kind: 'int', name: 'size', label: 'Page size', initial: 5, min: 1, max: 20 }
+                ]
             },
             {
                 id: 'export',
@@ -762,35 +881,21 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                         'when the reading began. The point is closed when the reading ends, also when it stops early.'
                 ],
                 inputs: [{ kind: 'int', name: 'batch', label: 'Step', initial: 25, min: 5, max: 100 }]
-            },
-            {
-                id: 'sync',
-                title: 'The row changes; the document follows',
-                lesson: [
-                    'The price changes in a SQL transaction, and the document is written again in an `afterCommit` ' +
-                        'task: after the commit, never before — and not at all if the transaction rolls back. The ' +
-                        'answer shows the price the index had before and after.',
-                    'The row and the document are put back afterwards.'
-                ]
-            },
-            {
-                id: 'versions',
-                title: 'Optimistic concurrency',
-                lesson: [
-                    'Two readers read the same document, with its version. The first writes; the second writes over ' +
-                        'what it read, which is no longer the document — `ConcurrentUpdateException`.'
-                ]
-            },
-            {
-                id: 'months',
-                title: 'Groups by kind and month',
-                lesson: [
-                    '`aggregate`: the products by kind and month of release, how many, and the sum of the prices of ' +
-                        'the active ones — a measure with a filter of its own. A composite aggregation: Elasticsearch ' +
-                        'answers it; Orama does not.'
-                ],
-                requires: 'Elasticsearch'
-            },
+            }
+        ]
+    },
+    {
+        id: 'search-relations',
+        title: 'Parents and children',
+        icon: 'link',
+        track: 'search',
+        summary: 'Products and their moves as documents of one index, searched by each other.',
+        libraries: ['domain', 'elastic', 'orama'],
+        intro: [
+            'A search index has no joins at reading time: a relation is written into the documents. Here the moves ' +
+                'are children of their product, in its shard, and each side is searched by the other.'
+        ],
+        scenarios: [
             {
                 id: 'children',
                 title: 'Parents by their children',
@@ -829,9 +934,66 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         ]
     },
     {
+        id: 'search-aggregates',
+        title: 'Aggregates in the index',
+        icon: 'sigma',
+        track: 'search',
+        summary: 'Groups and measures read by the search engine, not by SQL.',
+        libraries: ['domain', 'elastic', 'orama'],
+        intro: [
+            'The same `Group` and `Measure` of the SQL chapter, answered by Elasticsearch aggregations. Orama ' +
+                'refuses them by name, so in the browser the page says so instead of running them.'
+        ],
+        scenarios: [
+            {
+                id: 'months',
+                title: 'Groups by kind and month',
+                lesson: [
+                    '`aggregate`: the products by kind and month of release, how many, and the sum of the prices of ' +
+                        'the active ones — a measure with a filter of its own. A composite aggregation: Elasticsearch ' +
+                        'answers it; Orama does not.'
+                ],
+                requires: 'Elasticsearch'
+            }
+        ]
+    },
+    {
+        id: 'search-writes',
+        title: 'Writes and synchronization',
+        icon: 'pencil',
+        track: 'search',
+        summary: 'The document follows the row after the commit; a stale write is refused.',
+        libraries: ['domain', 'elastic', 'orama'],
+        intro: [
+            'The index is a copy: the SQL transaction is the truth, and the document is written again after it ' +
+                'commits. Each document carries a version, so two writers cannot overwrite each other unseen.'
+        ],
+        scenarios: [
+            {
+                id: 'sync',
+                title: 'The row changes; the document follows',
+                lesson: [
+                    'The price changes in a SQL transaction, and the document is written again in an `afterCommit` ' +
+                        'task: after the commit, never before — and not at all if the transaction rolls back. The ' +
+                        'answer shows the price the index had before and after.',
+                    'The row and the document are put back afterwards.'
+                ]
+            },
+            {
+                id: 'versions',
+                title: 'Optimistic concurrency',
+                lesson: [
+                    'Two readers read the same document, with its version. The first writes; the second writes over ' +
+                        'what it read, which is no longer the document — `ConcurrentUpdateException`.'
+                ]
+            }
+        ]
+    },
+    {
         id: 'dashboard',
         title: 'A dashboard',
         icon: 'chart',
+        track: 'search',
         summary: 'Facts and a catalog in one index, and what a panel of filters, series and rankings asks of them.',
         libraries: ['domain', 'elastic', 'orama'],
         intro: [
@@ -934,56 +1096,12 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                 ]
             }
         ]
-    },
-    {
-        id: 'sql',
-        title: 'The typed SQL model',
-        icon: 'code',
-        summary: 'Under the repositories: statements built from tables and columns, with bound parameters.',
-        libraries: ['sql'],
-        intro: [
-            'The repositories are written on a small typed model of SQL: a `Table` class per table, a `Column` per ' +
-                'column, aliasable; `select`, `insertInto`, `update`, `deleteFrom`; conditions that only bind values, ' +
-                'never concatenate them. Each scenario shows the SQL it rendered, its parameters, and the rows.'
-        ],
-        scenarios: [
-            {
-                id: 'select',
-                title: 'Select, join, where, order, limit',
-                lesson: ['Two aliased tables, a left join, two conditions, an ordering and a limit.'],
-                inputs: [{ kind: 'int', name: 'minPrice', label: 'Minimum price', initial: 100, min: 0, max: 1000 }]
-            },
-            {
-                id: 'groupBy',
-                title: 'Group by and having',
-                lesson: ['The categories with at least N products, and the exact sum of their prices.'],
-                inputs: [
-                    { kind: 'int', name: 'minProducts', label: 'At least N products', initial: 12, min: 1, max: 100 }
-                ]
-            },
-            {
-                id: 'exists',
-                title: 'Not exists',
-                lesson: ['A correlated subquery: products that never had a stock move.']
-            },
-            {
-                id: 'rowValue',
-                title: 'A composite key compared as a row',
-                lesson: ['`row(a, b).in(select …)`: the links of the cheapest product of each tag.']
-            },
-            {
-                id: 'lateral',
-                title: 'Lateral join',
-                lesson: ['For each category, its most recent stock move: a correlated subquery read as a table.']
-            },
-            {
-                id: 'insertReturning',
-                title: 'Insert many rows, returning',
-                lesson: ['Three rows in one INSERT, ids from the sequence, RETURNING what was written — rolled back.']
-            }
-        ]
     }
 ]
+
+export function chaptersOf(track: TrackId): readonly ChapterSpec[] {
+    return CHAPTERS.filter((chapter) => chapter.track === track)
+}
 
 export function chapterById(id: string | undefined): ChapterSpec | undefined {
     return CHAPTERS.find((chapter) => chapter.id === id)

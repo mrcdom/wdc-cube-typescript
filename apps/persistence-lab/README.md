@@ -16,6 +16,21 @@ pnpm compile      # the libraries and the lab's model, back end and presentation
 pnpm start:lab    # http://localhost:3005
 ```
 
+### Two tracks
+
+The lab shows two kinds of repository, with the same criteria and projections. The sidebar and the overview keep them
+apart, and each names the engine that answers it.
+
+| | SQL | Search |
+| --- | --- | --- |
+| Repositories over | PostgreSQL | a search index |
+| Libraries | `wdc-persistence-sql`, with `wdc-persistence-pglite` or `wdc-persistence-node` | `wdc-persistence-elastic`, with `wdc-persistence-orama` in the browser |
+| Reads | tables: one statement per projection | indexes written from the rows |
+| Chapters | fields to transactions, and the typed SQL model | the index, words and panels, cursor, parents and children, aggregates, writes, a dashboard |
+
+Both stand on `wdc-persistence-domain`. The search track opens with one criteria run on both repositories, which shows
+what the two share.
+
 ### Two modes
 
 | | In the browser (`pnpm start:lab`, and the live site) | Docker (`pnpm start:lab:docker`) |
@@ -56,7 +71,7 @@ and [the usage guide](../../docs/persistence-guide.md).
 
 ## A first tour
 
-Each link opens a scenario and runs it.
+Each link opens a scenario and runs it. The SQL track:
 
 1. [Overview](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/overview): the six tables and what each
    one is there to show.
@@ -74,14 +89,26 @@ Each link opens a scenario and runs it.
 8. [A failing participant dooms the transaction](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=transactions&ch-run=participantFails): the caller catches the
    error, and the transaction still rolls back.
 
+The search track:
+
+1. [One criteria, two engines](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=search&ch-run=same): the same criteria on the
+   SQL repository and on the search repository, and the two answers compared.
+2. [A filter panel](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=search-words&ch-run=facets): the values each field still
+   offers, each field without its own filter, and an autocomplete.
+3. [Pages by cursor, with the total](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=search-paging&ch-run=cursor): `search_after`
+   and the total in one search.
+4. [The row changes; the document follows](https://mrcdom.github.io/wdc-cube-typescript/persistence-lab/#/chapter?ch-id=search-writes&ch-run=sync): the document
+   is written again after the SQL transaction commits.
+
 ## Reading a page
 
-- **The sidebar** lists the chapters, names the database running in the tab (PGlite and its PostgreSQL version) and
-  has a button to restore the seed.
+- **The sidebar** lists the chapters in two tracks, SQL and Search, each headed by the engine that answers it. Below,
+  it names the database running in the tab (PGlite and its PostgreSQL version) and has a button to restore the seed.
 - **The top bar** holds the ambient values that reach every query: the language and the reference day.
 - **A chapter** opens with what it is about, and has one tab per scenario. Each scenario explains what to look at,
   offers its inputs and a **Run** button, and often a "Try:" suggestion.
-- **The result** has the answer (or the typed exception the scenario ended with) and the statements the database
+- **The result** names where it ran (`SQL · PGlite`, or `search · Orama · SQL · PGlite` in the search track), and has
+  the answer (or the typed exception the scenario ended with) and the statements the database
   received, in order, with their parameters and row counts, including the transaction's own `BEGIN`, `COMMIT` and
   `ROLLBACK`.
 - **The code that ran** shows the regions of the back end's source behind the run: the scenario and the repository
@@ -126,9 +153,10 @@ calls at `/lab/<operation>`. `server` opens PostgreSQL through a pool and Elasti
 | `presentation` | The catalog of chapters (the text and inputs of each scenario), plus the places, presenters and scopes. `LabService` sends the calls to the worker. |
 | `renderer-solid` | The SolidJS views, and the worker. In the Docker mode, `HttpPort` sends the calls to the dev server instead. |
 
-## The tables
+## The tables and indexes
 
-The model is not a system. Each table, and each column, is there because it shows a feature of the libraries:
+The model is not a system. Each table, and each column, is there because it shows a feature of the libraries. The
+SQL track reads the tables:
 
 | Table | Shows |
 | --- | --- |
@@ -138,11 +166,23 @@ The model is not a system. Each table, and each column, is there because it show
 | `product_tag` | A composite primary key. It is read as a `Set` of beans and as a list of values. |
 | `product_note` | An owned list ordered by position, with a text column per language. |
 | `stock_move` | Enough rows to cross the row cap, to sum into a stock and to group by month. |
-| `products` (index) | One document per product, written from the rows: the category's and the tags' names copied in, both languages side by side, the notes as a nested list. |
+
+The search track reads indexes written from those tables:
+
+| Index | Shows |
+| --- | --- |
+| `products` | One document per product, written from the rows: the category's and the tags' names copied in, both languages side by side, the notes as a nested list. Written when the database loads. |
+| `stock` | The goods and their stock moves as parents and children of one index, each move in its product's shard. |
+| `ledger` | The stock moves as the facts of a dashboard, and the categories as a catalog in the same index. |
+| `stock_summary` | A summary per product, keyed by the document's id alone: a cache, with a validity. |
+
+The last three are written the first time a scenario needs them.
 
 The seed is generated with a fixed random seed, so every run starts from the same rows. Every write scenario runs in a transaction that it marks rollback-only, so the data you read is always the seed. The "Restore the seed" button rebuilds the tables anyway.
 
 ## Chapters
+
+The SQL track:
 
 | Chapter | Shows |
 | --- | --- |
@@ -156,11 +196,24 @@ The seed is generated with a fixed random seed, so every run starts from the sam
 | Aggregates | `aggregate` with groupings, measures and a having. |
 | Writes | Insert, update of only the changed fields, `diffChildren`, many-to-many links, deletes, and typed errors (`DataGuard`). |
 | Transactions | Propagations, rollback, rollback-only, a failing participant, `requiresNew`, `afterCommit`. |
-| Search | The index written from the rows; one criteria on SQL and on the index; words, accents and case aside; a cursor with the total; a filter panel, each field without its own filter, and an autocomplete; an export over a point in time; the document written again after the commit; optimistic concurrency; groups by month; the products by their stock moves and the moves by their product, parents and children of a join (these three on Elasticsearch only). |
-| A dashboard | The stock moves as facts and the categories as a catalog in one index (a discriminator); a semi-join from the catalog to the facts; a panel with an OR of notes, values labelled by another field and the blank; a series by month and by named conditions with an exact distinct count by partitions; bands, a top-N per group and an approximate top-N (these two on Elasticsearch only); a cache keyed by `_id`. |
 | The typed SQL model | `select`/`join`/`groupBy`/`exists`/row values/lateral joins/`insert … returning`. |
+
+The search track. The chapters marked * have scenarios that run on Elasticsearch only, so in the browser their pages
+say so instead of running them:
+
+| Chapter | Shows |
+| --- | --- |
+| A search index | The index written from the rows; one criteria on SQL and on the index. |
+| Words and filter panels | Words, accents and case aside; a filter panel, each field without its own filter, and an autocomplete. |
+| Cursor and streams | A cursor with the total; an export over a point in time. |
+| Parents and children * | The products by their stock moves and the moves by their product, parents and children of a join. |
+| Aggregates in the index * | Groups by kind and month, with a measure filtered on its own. |
+| Writes and synchronization | The document written again after the commit; optimistic concurrency. |
+| A dashboard * | The stock moves as facts and the categories as a catalog in one index (a discriminator); a semi-join from the catalog to the facts; a panel with an OR of notes, values labelled by another field and the blank; a series by month and by named conditions with an exact distinct count by partitions; bands, a top-N per group and an approximate top-N (these two on Elasticsearch only); a cache keyed by `_id`. |
 
 ## Adding a scenario
 
 1. Write it in `backend/src/demos/<chapter>.ts`, under a `// #region demo-…` marker, and list that region in `source`.
 2. Describe it in `presentation/src/catalog.ts`, under the same chapter and scenario id, with its inputs. The input names are the parameter names the scenario reads.
+3. A new chapter also needs its `track` in the catalog, `sql` or `search`, and its entry in
+   `backend/src/demos/index.ts`. The search chapters take their scenarios from the one list in `demos/search.ts`.

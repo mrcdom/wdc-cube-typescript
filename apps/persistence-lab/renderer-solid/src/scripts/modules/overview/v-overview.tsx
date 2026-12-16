@@ -1,7 +1,7 @@
 import { type JSX } from '@solidjs/web'
 import { For, Show } from 'solid-js'
 import type { ViewProps } from 'wdc-cube-solid'
-import { ChapterCardScope, OverviewScope } from 'wdc-persistence-lab-presentation/overview'
+import { ChapterCardScope, OverviewScope, OverviewTrackScope } from 'wdc-persistence-lab-presentation/overview'
 
 import { Glyph } from '../glyph'
 import Css from './overview.module.scss'
@@ -38,58 +38,91 @@ export function OverviewView(props: ViewProps<OverviewScope>): JSX.Element {
                 </p>
             </section>
 
-            <section class={Css.section}>
-                <div class={Css.sectionHead}>
-                    <h2>Tables</h2>
-                    <button class={Css.ghost} onClick={() => props.scope.onRefresh()}>
-                        <Glyph name="reset" size={14} /> Count again
-                    </button>
-                </div>
-                <Show when={props.scope.error}>
-                    <p class={Css.error}>{props.scope.error}</p>
-                </Show>
-                <table class={Css.tables}>
-                    <thead>
-                        <tr>
-                            <th>Table or index</th>
-                            <th class={Css.number}>Rows</th>
-                            <th>What it is there to show</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <Show
-                            when={!props.scope.loading || props.scope.tables.length > 0}
-                            fallback={
-                                <tr>
-                                    <td colspan={3} class={Css.muted}>
-                                        Opening the database and loading the seed…
-                                    </td>
-                                </tr>
-                            }
-                        >
-                            <For each={props.scope.tables}>
-                                {(table) => (
-                                    <tr>
-                                        <td>
-                                            <code>{table.name}</code>
-                                        </td>
-                                        <td class={Css.number}>{table.rows}</td>
-                                        <td class={Css.muted}>{table.purpose}</td>
-                                    </tr>
-                                )}
-                            </For>
-                        </Show>
-                    </tbody>
-                </table>
-            </section>
+            <Show when={props.scope.error}>
+                <p class={Css.error}>{props.scope.error}</p>
+            </Show>
 
-            <section class={Css.section}>
-                <h2>Chapters</h2>
-                <div class={Css.cards}>
-                    <For each={props.scope.chapters}>{(card) => <ChapterCard scope={card} />}</For>
-                </div>
-            </section>
+            <For each={props.scope.tracks}>
+                {(track, index) => (
+                    <Track
+                        scope={track}
+                        loading={props.scope.loading}
+                        kind={index() === 0 ? 'Table' : 'Index'}
+                        onRefresh={index() === 0 ? () => props.scope.onRefresh() : undefined}
+                    />
+                )}
+            </For>
         </div>
+    )
+}
+
+/** A track: what it is, the tables or indexes it reads, and its chapters. */
+function Track(props: {
+    scope: OverviewTrackScope
+    loading: boolean
+    kind: 'Table' | 'Index'
+    onRefresh?: () => void
+}): JSX.Element {
+    return (
+        <section class={Css.section}>
+            <div class={Css.sectionHead}>
+                <h2>{props.scope.title}</h2>
+                <Show when={props.onRefresh}>
+                    {(onRefresh) => (
+                        <button class={Css.ghost} onClick={() => onRefresh()()}>
+                            <Glyph name="reset" size={14} /> Count again
+                        </button>
+                    )}
+                </Show>
+            </div>
+            <p class={Css.trackSummary}>{props.scope.summary}</p>
+            <div class={Css.trackLibraries}>
+                <For each={props.scope.libraries}>{(library) => <span class={Css.chip}>{library}</span>}</For>
+            </div>
+            <table class={Css.tables}>
+                <thead>
+                    <tr>
+                        <th>{props.kind}</th>
+                        <th class={Css.number}>Rows</th>
+                        <th>What it is there to show</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <Show
+                        when={!props.loading || props.scope.tables.length > 0}
+                        fallback={
+                            <tr>
+                                <td colspan={3} class={Css.muted}>
+                                    Opening the database and loading the seed…
+                                </td>
+                            </tr>
+                        }
+                    >
+                        <For each={props.scope.tables}>
+                            {(table) => (
+                                <tr>
+                                    <td>
+                                        <code>{table.name}</code>
+                                    </td>
+                                    <td class={Css.number}>
+                                        <Show
+                                            when={table.rows !== undefined}
+                                            fallback={<span class={Css.muted}>on first use</span>}
+                                        >
+                                            {table.rows}
+                                        </Show>
+                                    </td>
+                                    <td class={Css.muted}>{table.purpose}</td>
+                                </tr>
+                            )}
+                        </For>
+                    </Show>
+                </tbody>
+            </table>
+            <div class={Css.cards}>
+                <For each={props.scope.chapters}>{(card) => <ChapterCard scope={card} />}</For>
+            </div>
+        </section>
     )
 }
 

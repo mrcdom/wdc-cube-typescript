@@ -302,8 +302,12 @@ await CITIES.distinctValues('code', null, { limit: 5, label: 'name', text: 'sao'
 // { values: [{ value: '3550308', label: 'São Paulo - SP', count: 12 }, …], more: true }
 
 await CITIES.distinctValues('code', null, { limit: 5, label: ['city', 'state'], labelSeparator: '/' })
-// { values: [{ value: 3550308, label: 'São Paulo/SP', count: 12 }, …], more: true }
+// { values: [{ value: 3550308, label: 'São Paulo/SP', labelParts: ['São Paulo', 'SP'], count: 12 }, …], … }
 ```
+
+With several fields, each value also brings `labelParts`: the parts in the order of the label's fields, `null` where
+the document lacks one (`['Centro', null, 'SP']` beside `'Centro - SP'`), to build the name another way or read a part
+apart. A value without a label, and the blank, have every part `null`.
 
 A field of a nested list is named `list.field`: its `terms` inside a `nested` aggregation, each value counted by its
 documents (`reverse_nested`), not its elements, and the blank the documents with no element that holds a value. The
@@ -511,6 +515,10 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: with a label of several fields, each distinct value brings `labelParts`, `null` where a part is missing. The
+package now exports the types of `distinctValues` and `distinctValuesOf` (`DocDistinctValuesOptions`,
+`DocDistinctField`, `DocDistinctValue`…).
 
 Added: `distinctValues` by a text on a keyword with no folded subfield, by a `regexp` of the forms of each letter (as
 `FLIKE`); of a field of a nested list (`list.field`), counting documents; with a label of several fields

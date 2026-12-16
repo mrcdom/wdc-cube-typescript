@@ -62,7 +62,8 @@ runs in a modern browser and on Node 20.19 or later.
   list, those labelled by several fields (`nested`, `multi_terms`), and those labelled from a document (`top_hits`),
   are refused too.
 - **Streams:** a point in time is an id over the index. Orama keeps no snapshot, so a write to the index during the
-  reading refuses the next step with `ConcurrentUpdateException`, rather than answering from a changed index.
+  reading refuses the next step with `ConcurrentUpdateException`, rather than answering from a changed index. A
+  stream in the order of the index (`order: 'index'`, `_shard_doc`) is refused.
 - **Writes:** `insert`, `save`, `update` (the partial document merged as Elasticsearch merges it), the deletes and
   `bulk`, with versions for optimistic concurrency. Every write is seen by the next search, so there is no refresh.
   A document is never removed from Orama: Orama 3.1 loses documents from its index of numbers when removals and

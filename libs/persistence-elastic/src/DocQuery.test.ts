@@ -696,6 +696,58 @@ describe('stream over a point in time', () => {
         await expect(ids(plain.stream(prj, null, { max: 5 }))).rejects.toThrow(/point in time/)
     })
 
+    it("order 'index': _shard_doc over the point, no field of the document, no _source for the _id alone", async () => {
+        const sent: EsSearchRequest[] = []
+        const closed: string[] = []
+        const all = Array.from({ length: 5 }, (_, i) => ({ _id: `q${i}`, _source: {}, sort: [i] }))
+        const executor: EsExecutor = {
+            search(request) {
+                sent.push(request)
+                const after = (request.search_after?.[0] as number | undefined) ?? -1
+                const hits = all.filter((h) => h.sort[0]! > after).slice(0, request.size)
+                return Promise.resolve({ hits: { total: { value: all.length, relation: 'eq' }, hits } })
+            },
+            openPointInTime: () => Promise.resolve('P'),
+            closePointInTime(id) {
+                closed.push(id)
+                return Promise.resolve()
+            }
+        }
+        // prettier-ignore
+        const quotes = new DocMappingBuilder<{ key?: string; text?: string }>()
+            .setIndex('quotes')
+            .setBeanFactory(() => ({}))
+            .setExecutor(() => executor)
+            .setId('key')
+            .addStr('key',  '_id')
+            .addStr('text', 'text')
+            .build()
+        const keys: (string | undefined)[] = []
+        for await (const q of quotes.stream({ key: PV.str }, null, { order: 'index', first: 4, batch: 2 })) {
+            keys.push(q.key)
+        }
+        expect(keys).toEqual(['q0', 'q1', 'q2', 'q3'])
+        expect(sent.map((r) => [r.size, r.search_after?.[0]])).toEqual([
+            [2, undefined],
+            [2, 1]
+        ])
+        expect(sent[0]!.sort).toEqual([{ _shard_doc: { order: 'asc' } }])
+        expect(sent[0]!._source).toBe(false)
+        expect(closed).toEqual(['P'])
+        sent.length = 0
+        for await (const _ of quotes.stream({ key: PV.str, text: PV.str }, null, { order: 'index', max: 5 })) break
+        expect(sent[0]!._source).toEqual(['text'])
+        expect(closed).toHaveLength(2)
+        // without it, the _id alone gives no order; with it, no orderBy
+        const drain = async (items: AsyncIterable<unknown>) => {
+            for await (const _ of items);
+        }
+        await expect(drain(quotes.stream(null, null, { max: 5 }))).rejects.toThrow(/only the _id/)
+        await expect(drain(quotes.stream(null, null, { order: 'index', orderBy: [], max: 5 }))).rejects.toThrow(
+            /no orderBy/
+        )
+    })
+
     it('the executor over the client: a search over a point names no index and is not cached', async () => {
         const calls: { [k: string]: unknown }[] = []
         const client = {

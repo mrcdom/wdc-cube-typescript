@@ -219,6 +219,10 @@ describe('Orama: reading', () => {
         await DOCS.deleteById('b5')
         await reading.next()
         await expect(reading.next()).rejects.toThrow(ConcurrentUpdateException)
+        // the order of the index is the _shard_doc of Elasticsearch, which Orama does not keep
+        await expect(DOCS.stream(null, null, { max: 10, order: 'index' }).next()).rejects.toThrow(
+            UnsupportedOperationException
+        )
     })
 
     it('refused by name: a pattern, a range over text, a nested criterion, an aggregate', async () => {

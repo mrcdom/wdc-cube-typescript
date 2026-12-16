@@ -405,8 +405,27 @@ const rows = await SALES.aggregate(
   tell one loaded with another count before a count comes out wrong. Only the count can be checked: the function of
   the partition is not in the index.
 - **Approximate, when asked:** `{ approximate: true }` answers a top-N by a measure in one `terms` aggregation —
-  faster over many groups, approximate across shards as Elasticsearch warns — for one key over a field, a `limit`, no
-  `per`, and an order first by a `count`, `sum`, `avg`, `min` or `max`; the null group is read exactly, apart.
+  faster over many groups, approximate across shards as Elasticsearch warns — for keys over fields, a `limit`, and an
+  order first by a `count`, `sum`, `avg`, `min` or `max`; the null group of each key comes beside its groups, by a
+  `missing`. With several keys, `per` names every key but the last: a top-N within a top-N, a `terms` per key nested
+  in the order of the keys, each ordered by the measure (then by the key) and holding it, the last sized to the
+  `limit`. A key of `per` is sized by `approximate: { limits: { category: 15 } }`, its first groups by the same
+  measure, or else by its bound in `groupsPerKey`, every group of it.
+
+  ```ts
+  await SALES.aggregate(
+    {
+      groupBy: { category: 'category', item: 'item' },
+      measures: { total: Measure.sum('amount') },
+      orderBy: [{ by: 'total', desc: true }],
+      limit: 200,
+      per: ['category']
+    },
+    { approximate: { limits: { category: 15 } } }
+  )
+  // { terms: { field: 'category', size: 15, order: [{ 's0.sum': 'desc' }, { _key: 'asc' }] },
+  //   aggs: { s0: { stats }, t1: { terms: { field: 'item', size: 200, order: … }, aggs: { s0: { stats } } } } }
+  ```
 - **How it reads:** every group is read, and the order and the `limit` are applied over them all. The groups are read
   by the aggregation that answers each key whole, as a query written by hand reads them, in one search: a period of a
   date by `date_histogram` (it keeps every period with a document), a field by `terms` when the caller bounds its
@@ -414,12 +433,15 @@ const rows = await SALES.aggregate(
   nothing is left over), nested key by key, with a `missing` beside each for the null group. Any other key — a field
   without a bound, a map tile — is read by a `composite` aggregation, to its end, page by page (`pageSize`, up to
   10 000 buckets and what `search.max_buckets` allows), about three times slower over hundreds of millions of
-  documents. The answer is the same either way: a key with more groups than its bound, or more buckets than a response
-  holds (days over many years), is read again by the composite aggregation. A `terms` aggregation ordered by a measure
-  is approximate across shards; none of these is. A distinct count is exact: the pairs of a group and a value are read
-  by the composite aggregation and counted, where `cardinality` estimates. The aggregations stand at the top of the
-  search, where Elasticsearch optimizes them; only a reading with conditions of its own (a range or case key, the
-  elements of a nested list) wraps them in a `filter`.
+  documents. When the bounds hold more buckets than a response (`search.max_buckets`), the first key is read by
+  partitions of its `terms` (`include: { partition, num_partitions }`), in parallel searches, each sized to what a
+  response holds with room over its share of the bound (up to 64 partitions): a key of 80 000 values bounded by 160 000
+  is 4 searches. The answer is the same either way: a key with more groups than its bound, a partition with more than
+  its size, or more buckets than a response holds (days over many years), is read again by the composite
+  aggregation. A `terms` aggregation ordered by a measure is approximate across shards; none of these is. A distinct
+  count is exact: the pairs of a group and a value are read by the composite aggregation and counted, where
+  `cardinality` estimates. The aggregations stand at the top of the search, where Elasticsearch optimizes them; only a
+  reading with conditions of its own (a range or case key, the elements of a nested list) wraps them in a `filter`.
 - **Fields in every document:** a field declared `required: true` (`addDate('day', 'day', { required: true })`) is
   promised in every document, with a value — of a nested list, in every element. A key over it reads no null group (no
   `missing`), and a `sum` over it is a `sum`, null when its group has no document, instead of a `stats`. With both, an
@@ -534,6 +556,11 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: `approximate` with `per`, a top-N within a top-N by a `terms` per key, nested, each ordered by the measure; the
+outer keys sized by `approximate: { limits }` or by `groupsPerKey`. A key bounded past the buckets of a response is
+read by partitions of its `terms`, in parallel, instead of the composite aggregation, page after page. Changed: the
+approximate top-N no longer reads the null group when the field is declared in every document (`required`).
 
 Added: `labelFrom: 'document'` in `distinctValues` and `distinctValuesOf`, the label read from one document that holds
 the value (a `top_hits` of one): each value once, and in a list of objects that is not nested, the label of the element

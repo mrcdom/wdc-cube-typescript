@@ -603,4 +603,114 @@ describe.skipIf(!ES_URL)('aggregate — Elasticsearch only: nested, tiles, parti
             ORDERS.aggregate({ ...spec, orderBy: [{ by: 'region' }] }, { approximate: true })
         ).rejects.toBeInstanceOf(InvalidRequestException)
     })
+
+    it('approximate with per: the body written by hand, a terms per key by the measure, same answer', async () => {
+        sent.length = 0
+        const spec = {
+            groupBy: { region: 'region', customer: 'customer' },
+            measures: { n: Measure.count() },
+            orderBy: [{ by: 'n', desc: true }],
+            limit: 3,
+            per: ['region']
+        } as const
+        const rows = await ORDERS.aggregate(spec, { approximate: { limits: { region: 2 } } })
+        expect(sent).toHaveLength(1)
+        // the query a person writes: the 2 regions with most orders, the 3 customers with most orders in each
+        const order = [{ _count: 'desc' as const }, { _key: 'asc' as const }]
+        const byHand = await client.search({
+            index,
+            size: 0,
+            aggs: {
+                r: {
+                    terms: { field: 'region', size: 2, order },
+                    aggs: { c: { terms: { field: 'customer', size: 3, order } } }
+                }
+            }
+        })
+        type T = { buckets: { key: string; doc_count: number; c?: T }[] }
+        const expected = (byHand.aggregations!['r'] as T).buckets.flatMap((r) =>
+            r.c!.buckets.map((c) => ({ region: r.key, customer: c.key, n: c.doc_count }))
+        )
+        // the same groups; the aggregate puts them in its order (n, then the keys), the buckets come region by region
+        const byKeys = (a: { region: unknown; customer: unknown }, b: { region: unknown; customer: unknown }) =>
+            `${String(a.region)}/${String(a.customer)}` < `${String(b.region)}/${String(b.customer)}` ? -1 : 1
+        expect(rows.filter((r) => r.region !== null).sort(byKeys)).toEqual(expected.sort(byKeys))
+        // the null region beside, and on one shard the same as the exact top-N of those regions
+        const regions = new Set<string | null>([...expected.map((r) => r.region), null])
+        const exact = (await ORDERS.aggregate(spec)).filter((r) => regions.has(r.region as string | null))
+        expect(rows).toEqual(exact)
+    })
+})
+
+interface Code {
+    id?: string
+    code?: string
+}
+
+describe.skipIf(!ES_URL)('aggregate — a key past the buckets of a response, by partitions (WDC_ES_URL)', () => {
+    const index = `wdc_codes_${process.pid}_${Date.now()}`
+    const sent: EsSearchRequest[] = []
+    let client: Client
+    let CODES: DocQuery<Code>
+
+    beforeAll(async () => {
+        client = esTestClient(ES_URL)
+        const base = elasticExecutor(client)
+        const executor: EsExecutor = {
+            ...base,
+            search(request) {
+                sent.push(request)
+                return base.search(request)
+            }
+        }
+        CODES = new DocMappingBuilder<Code>()
+            .setIndex(index)
+            .setBeanFactory(() => ({}))
+            .setExecutor(() => executor)
+            .setId('id')
+            .addStr('id')
+            .addStr('code')
+            .build()
+        await CODES.createIndex()
+        // 80 000 codes, one of every 7 in two documents, and 50 documents without a code
+        const docs = [
+            ...Array.from({ length: 80_000 }, (_, i) => ({ code: `k${String(i).padStart(5, '0')}` })),
+            ...Array.from({ length: Math.ceil(80_000 / 7) }, (_, i) => ({
+                code: `k${String(i * 7).padStart(5, '0')}`
+            })),
+            ...Array.from({ length: 50 }, () => ({}))
+        ]
+        for (let from = 0; from < docs.length; from += 20_000) {
+            await client.bulk({
+                operations: docs
+                    .slice(from, from + 20_000)
+                    .flatMap((d, i) => [
+                        { index: { _index: index, _id: String(from + i) } },
+                        { id: String(from + i), ...d }
+                    ])
+            })
+        }
+        await client.indices.refresh({ index })
+    }, 300_000)
+    afterAll(async () => {
+        await client?.indices.delete({ index, ignore_unavailable: true })
+        await client?.close()
+    })
+
+    it('80 000 values bounded by 160 000: 4 searches of a terms partition, in parallel, as composite', async () => {
+        const spec = { groupBy: { code: 'code' }, measures: { n: Measure.count() } } as const
+        sent.length = 0
+        const partitioned = await CODES.aggregate(spec, { groupsPerKey: 160_000, maxGroups: 200_000 })
+        expect(sent).toHaveLength(4)
+        expect(sent.map((r) => (r.aggs!['g0'] as { terms: { include: object } }).terms.include)).toEqual(
+            [0, 1, 2, 3].map((partition) => ({ partition, num_partitions: 4 }))
+        )
+        expect(partitioned).toHaveLength(80_001)
+        expect(partitioned.at(-1)).toEqual({ code: null, n: 50 })
+        expect(partitioned[0]).toEqual({ code: 'k00000', n: 2 })
+        sent.length = 0
+        const composite = await CODES.aggregate(spec, { maxGroups: 200_000 })
+        expect(JSON.stringify(sent[0]!.aggs)).toContain('"composite"')
+        expect(partitioned).toEqual(composite)
+    }, 120_000)
 })

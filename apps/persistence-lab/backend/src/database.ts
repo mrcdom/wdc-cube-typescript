@@ -1,5 +1,4 @@
 import { PGlite } from '@electric-sql/pglite'
-import { unaccent } from '@electric-sql/pglite/contrib/unaccent'
 import type { QueryAmbient, TransactionService } from 'wdc-persistence-domain'
 import type { DocQuery, EsExecutor } from 'wdc-persistence-elastic'
 import type { DatabaseInfo, LabRepositories, SearchEngine, TableInfo } from 'wdc-persistence-lab-model'
@@ -117,8 +116,7 @@ export interface LabParts {
 
 /** Opens a PGlite (its data in memory, gone with the page) and an Orama index beside it, and loads the seed. */
 export async function openLabDatabase(): Promise<LabDatabase> {
-    // unaccent: the word search of SQL folds the accents with it (wordsDdl)
-    const db = await PGlite.create({ extensions: { unaccent } })
+    const db = await PGlite.create()
     // #region executor
     const transactions = new PgliteTransactionService(new RecordingSession(db))
     const executor: SqlExecutor = DataGuard.wrap(transactions.executor)

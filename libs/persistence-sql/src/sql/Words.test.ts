@@ -127,6 +127,33 @@ function wordsChecks(open: () => Promise<Db>) {
         expect(row).toEqual({ q: "'farm':* & 'sao':*", a: true, b: true, c: false, d: false })
     })
 
+    it('leaves out a word too long for a lexeme, and writes its row', async () => {
+        const kept = '𠀀'.repeat(511) // 2044 bytes, the longest a word of 4-byte letters can be
+        const dropped = '𠀀'.repeat(512)
+        const ascii = 'b'.repeat(3000)
+        await db.exec(`CREATE TABLE "LONG_WORDS" ("T" TEXT)`)
+        await db.exec(wordsIndex('IX_LONG_WORDS', 'LONG_WORDS', 'T'))
+        const texts = [`Farmácia ${ascii} São`, `${dropped} x ${kept}`, ascii, `${kept}-${dropped}`]
+        await db.query('INSERT INTO "LONG_WORDS" SELECT t FROM unnest($1::text[]) AS t', [texts])
+        const rows = await db.query(
+            `SELECT tsvector_to_array(wdc_words(t)) AS w FROM unnest($1::text[]) WITH ORDINALITY AS u(t, n) ORDER BY n`,
+            [texts]
+        )
+        expect(rows.map((r) => [...(r['w'] as string[])].sort())).toEqual([
+            ['farmacia', 'sao'],
+            [kept, 'x'].sort(),
+            [],
+            [kept]
+        ])
+        const [row] = await db.query(
+            `SELECT wdc_words_query($1)::text AS q,
+                    (SELECT count(*)::int FROM "LONG_WORDS" WHERE wdc_words("T") @@ wdc_words_query($1)) AS n`,
+            [`farm ${ascii}`]
+        )
+        expect(row).toEqual({ q: "'farm':*", n: 1 })
+        await db.exec(`DROP TABLE "LONG_WORDS"`)
+    })
+
     it('answers a folded pattern and the words through their indexes, in custom and generic plans', async () => {
         const cases: [string, Condition, (p: { name: string; city: string }) => boolean][] = [
             [

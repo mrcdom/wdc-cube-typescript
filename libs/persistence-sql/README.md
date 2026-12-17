@@ -337,6 +337,10 @@ expressions of `Words`, so the SQL and the JavaScript cannot drift. Over every c
 column (`src/sql/Words.test.ts`). The lower case is the one of the collation `pg_unicode_fast`, so they need
 PostgreSQL 18 or later, and a database in UTF8.
 
+A word of 512 characters or more (a hash, a base64 with no separator) is left out, in the column and in the request:
+a lexeme of `tsvector` takes at most 2047 bytes, and such a word would fail the cast, and with it the `INSERT` of the
+row. The other words of the text are indexed and asked for as usual.
+
 They are created in the first schema of the `search_path`. Inside them every name is qualified, since an index build
 runs with a restricted `search_path`; they are `IMMUTABLE`, and the planner inlines them, in the query and in the
 index alike.
@@ -632,6 +636,8 @@ with it on every code point. Breaking: `wordsDdl()` takes no options (`WordsDdlO
 needs PostgreSQL 18 or later (the collation `pg_unicode_fast`), and the indexes built on `wdc_words` must be built
 again. Folding costs more: `wdc_fold(name) LIKE wdc_fold('%sao%')` over 200 000 names, with no index, median of 7,
 87 → 251 ms on PostgreSQL 19 and 321 → 724 ms on PGlite (`ILIKE`, which does not fold, 26 and 43 ms).
+A word of 512 characters or more is left out of `wdc_words` and `wdc_words_query`, as `to_tsvector` left out a word
+over 2047 bytes: the cast to `tsvector` would fail on it.
 
 Added: `largeStep` in `fetchAfter`, a step of the cursor up to `RowCap.MAX_BATCH`, in one statement.
 

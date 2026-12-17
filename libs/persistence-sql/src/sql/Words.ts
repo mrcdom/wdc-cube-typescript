@@ -14,6 +14,13 @@ export interface TrigramDdlOptions {
     readonly trigramSchema?: string
 }
 
+/**
+ * The words of this many characters or more are left out of `wdc_words` and `wdc_words_query`: 511 characters take at
+ * most 2044 bytes in UTF8, within the 2047 of a lexeme. `to_tsvector` too left out, with a notice, a word over 2047
+ * bytes.
+ */
+const MAX_WORD = 512
+
 function identifier(name: string): string {
     return `"${name.replaceAll('"', '""')}"`
 }
@@ -89,9 +96,20 @@ function foldSql(arg: string): string {
     return multi.reduce((acc, [from, to]) => `pg_catalog.replace(${acc}, ${text(from)}, ${text(to)})`, translated)
 }
 
-/** The words of the folded text `arg`, separated by one space, with none at either end. */
+/**
+ * A word of {@link MAX_WORD} characters or more, with the space before it: `(?:^| )(?:[^ ]{128}){4}[^ ]*` (a bound of
+ * PostgreSQL's regular expressions is at most 255).
+ */
+const LONG_WORD = `(?:^| )(?:[^ ]{${MAX_WORD / 4}}){4}[^ ]*`
+
+/**
+ * The words of the folded text `arg`, separated by one space, with none at either end, and none of
+ * {@link MAX_WORD} characters or more (a lexeme of `tsvector` and `tsquery` takes at most 2047 bytes, and a word longer
+ * than that would fail the cast, so the `INSERT` of its row).
+ */
 function wordsSql(arg: string): string {
-    return `pg_catalog.btrim(pg_catalog.regexp_replace(${foldSql(arg)}, ${escapedText(classes().notAWord)}, ' ', 'g'))`
+    const cut = `pg_catalog.regexp_replace(${foldSql(arg)}, ${escapedText(classes().notAWord)}, ' ', 'g')`
+    return `pg_catalog.btrim(pg_catalog.regexp_replace(${cut}, ${escapedText(LONG_WORD)}, '', 'g'))`
 }
 
 /**
@@ -108,7 +126,9 @@ function wordsSql(arg: string): string {
  * removed by a class of every mark code point, the letters of `Words.FOLDS`, `lower` — and the classes of marks and of
  * word characters are generated here from the same regular expressions as `Words`, so the two rules cannot drift. The
  * words are taken as they are (`tsvector` and `tsquery` from their text), not by a text search parser, whose idea of a
- * letter follows the locale. Every code point folds and cuts in SQL as in JavaScript (`Words.test.ts`).
+ * letter follows the locale. Every code point folds and cuts in SQL as in JavaScript (`Words.test.ts`). One difference:
+ * a word of 512 characters or more (a hash, a base64 with no separator) is neither indexed nor asked for, since a
+ * lexeme takes at most 2047 bytes; the other words of the text are.
  *
  * The functions are created in the first schema of the `search_path`, and the translation calls them unqualified, so
  * the session finds them through the same path. Inside, every name is qualified: since PostgreSQL 17 an index build

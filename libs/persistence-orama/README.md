@@ -90,6 +90,25 @@ runs in a modern browser and on Node 20.19 or later.
   ordered by the unit's stock summed (`missing: 0`) and its minimum, a first step of 50 in about 4 ms (the count alone
   1.5 ms); a step of 50 past the first 2 500, with no filter, in about 8 ms; the whole order as a stream in steps of
   1 000, in 50 ms. `nested.test.ts` checks the same with loose bounds.
+- **The cost of an aggregate:** the documents that match are read once from Orama, then grouped in JavaScript. Measured
+  over the compiled library (Node 24, Apple M4 Max, `--expose-gc`), with 5 000 products with 4 stock levels each and
+  20 000 lean sales — a day, a unit, a status, a total, 2 or 3 items and 1 or 2 payments in nested lists — in one
+  executor (`maxDocuments: 20000`): the products indexed in about 50 ms and 16 MB of heap, the sales in 220 ms and
+  60 MB. Then, each the median of five readings after the first (the first is 10–25% slower):
+
+  | Aggregate                                                                  | Time   |
+  | -------------------------------------------------------------------------- | ------ |
+  | the sales paid by day, 90 days, count and total (composite or by `terms`)  | 32 ms  |
+  | the payments by method, over the nested list                               | 17 ms  |
+  | the sales by unit and status (`groupsPerKey`)                              | 9 ms   |
+  | the 10 products most sold in each of 20 categories, over the items (`per`) | 53 ms  |
+  | the same, `approximate` (one `terms` per key; the same answer here)        | 31 ms  |
+  | the products by category, by brand (facets)                                | 1–2 ms |
+  | the products in three price bands (`Group.ranges`)                         | 7 ms   |
+  | the stock of a unit by status, over the levels                             | 7 ms   |
+
+  About 8 ms of a reading over 18 000 documents is Orama finding them; with no condition, the executor takes every
+  document without asking it. `aggregate.test.ts` checks the same answers with loose bounds.
 
 ## What it refuses
 

@@ -572,16 +572,19 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
                 ...(request.seq_no_primary_term === true ? { _seq_no: stored.seqNo, _primary_term: PRIMARY_TERM } : {})
             }
         })
+        // the documents the aggregations read: every one of the index, with no condition, without asking Orama
         const matched =
             aggregations === undefined
                 ? []
-                : (
-                      await oramaSearch(await index.database(), {
-                          ...(cond === true ? {} : { where: cond as never }),
-                          limit: all,
-                          offset: 0
-                      })
-                  ).hits.map((h) => h.id)
+                : cond === true
+                  ? [...index.docs.keys()]
+                  : (
+                        await oramaSearch(await index.database(), {
+                            where: cond as never,
+                            limit: all,
+                            offset: 0
+                        })
+                    ).hits.map((h) => h.id)
         return answer(hits, found.count, matched)
     }
 

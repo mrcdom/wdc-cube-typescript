@@ -682,3 +682,294 @@ describe('aggregate — Orama: refused by name', () => {
         })
     })
 })
+
+// The size of the aggregates a page asks for, over the indexes of a pet shop's browser build: 5 000 products with 4
+// stock levels, and 20 000 lean sales with their items and payments. Each answer checked against JavaScript; the times
+// logged, with loose bounds — a regression by an order of magnitude fails, a slow machine does not.
+
+/** A small deterministic generator (mulberry32). */
+function random(seed: number): () => number {
+    let a = seed
+    return () => {
+        a = (a + 0x6d2b79f5) | 0
+        let t = Math.imul(a ^ (a >>> 15), 1 | a)
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+}
+
+interface Stocked {
+    id?: string
+    name?: string
+    category?: string
+    brand?: string
+    price?: string
+    levels?: { unitId?: number; quantity?: number; minimum?: number; status?: string }[]
+}
+
+interface LeanSale {
+    id?: string
+    day?: string
+    unitId?: number
+    status?: string
+    total?: string
+    items?: { product?: string; category?: string; qty?: number; amount?: string }[]
+    payments?: { method?: string; amount?: string }[]
+}
+
+const CATEGORIES = Array.from({ length: 20 }, (_, i) => `cat${String(i).padStart(2, '0')}`)
+const METHODS = ['CARD', 'CASH', 'PIX', 'VOUCHER']
+
+function makeStocked(count: number): Stocked[] {
+    const next = random(3)
+    return Array.from({ length: count }, (_, i) => ({
+        id: `p${String(i).padStart(5, '0')}`,
+        name: `Product ${i}`,
+        category: CATEGORIES[i % CATEGORIES.length],
+        brand: `brand${Math.floor(next() * 60)}`,
+        price: (1 + Math.floor(next() * 50000) / 100).toFixed(2),
+        levels: [1, 2, 3, 4].map((unitId) => ({
+            unitId,
+            quantity: Math.floor(next() * 40),
+            minimum: Math.floor(next() * 8),
+            status: ['OK', 'LOW', 'OUT'][Math.floor(next() * 3)]
+        }))
+    }))
+}
+
+function makeSalesOf(count: number, products: readonly Stocked[]): LeanSale[] {
+    const next = random(5)
+    const start = Date.UTC(2025, 0, 1)
+    return Array.from({ length: count }, (_, i) => {
+        const items = Array.from({ length: 2 + Math.floor(next() * 2) }, () => {
+            const p = products[Math.floor(next() * products.length)]!
+            const qty = 1 + Math.floor(next() * 4)
+            return { product: p.id, category: p.category, qty, amount: (qty * Number(p.price)).toFixed(2) }
+        })
+        const cents = items.reduce((n, it) => n + Math.round(Number(it.amount) * 100), 0)
+        const split = next() < 0.3 ? Math.floor(cents / 2) : cents
+        const payments = [
+            { method: METHODS[Math.floor(next() * METHODS.length)], amount: (split / 100).toFixed(2) },
+            ...(split === cents
+                ? []
+                : [
+                      {
+                          method: METHODS[Math.floor(next() * METHODS.length)],
+                          amount: ((cents - split) / 100).toFixed(2)
+                      }
+                  ])
+        ]
+        return {
+            id: `s${String(i).padStart(6, '0')}`,
+            day: new Date(start + Math.floor(next() * 90) * DAY_MS).toISOString().slice(0, 10),
+            unitId: 1 + Math.floor(next() * 5),
+            status: next() < 0.9 ? 'PAID' : 'CANCELLED',
+            total: (cents / 100).toFixed(2),
+            items,
+            payments
+        }
+    })
+}
+
+const DAY_MS = 86_400_000
+
+/** The time of a call, in milliseconds, and its answer. */
+async function timed<T>(run: () => Promise<T>): Promise<[T, number]> {
+    const t = performance.now()
+    const answer = await run()
+    return [answer, performance.now() - t]
+}
+
+describe('aggregate — Orama: the size of a pet shop', () => {
+    it('5 000 products with 4 levels, 20 000 sales with items and payments: the aggregates of a page', async () => {
+        const gc = (globalThis as { gc?: () => void }).gc
+        const products = makeStocked(5000)
+        const sales = makeSalesOf(20_000, products)
+        const executor = oramaExecutor({ maxDocuments: 20_000 })
+        // prettier-ignore
+        const LEVEL = new DocElementBuilder<NonNullable<Stocked['levels']>[number]>()
+            .setBeanFactory(() => ({}))
+            .addI32('unitId', 'unit_id')
+            .addI32('quantity')
+            .addI32('minimum')
+            .addStr('status')
+            .build()
+        const PRODUCTS = new DocMappingBuilder<Stocked>()
+            .setIndex('products')
+            .setBeanFactory(() => ({}))
+            .setExecutor(() => executor)
+            .setId('id')
+            .addStr('id')
+            .addStr('name')
+            .addStr('category')
+            .addStr('brand')
+            .addDec('price', 'price', { scale: 2 })
+            .addNestedList('levels', LEVEL)
+            .build()
+        // prettier-ignore
+        const ITEM = new DocElementBuilder<NonNullable<LeanSale['items']>[number]>()
+            .setBeanFactory(() => ({}))
+            .addStr('product')
+            .addStr('category')
+            .addI32('qty')
+            .addDec('amount', 'amount', { scale: 2 })
+            .build()
+        // prettier-ignore
+        const PAYMENT = new DocElementBuilder<NonNullable<LeanSale['payments']>[number]>()
+            .setBeanFactory(() => ({}))
+            .addStr('method')
+            .addDec('amount', 'amount', { scale: 2 })
+            .build()
+        const SALES = new DocMappingBuilder<LeanSale>()
+            .setIndex('sales')
+            .setBeanFactory(() => ({}))
+            .setExecutor(() => executor)
+            .setId('id')
+            .addStr('id')
+            .addDate('day', 'day', { format: 'yyyy-MM-dd' })
+            .addI32('unitId', 'unit_id')
+            .addStr('status')
+            .addDec('total', 'total', { scale: 2 })
+            .addNestedList('items', ITEM)
+            .addNestedList('payments', PAYMENT)
+            .build()
+        await PRODUCTS.createIndex()
+        await SALES.createIndex()
+        gc?.()
+        const heap = process.memoryUsage().heapUsed
+        const [, productsIndexed] = await timed(() => PRODUCTS.bulk(products.map((insert) => ({ insert }))))
+        const [, salesIndexed] = await timed(async () => {
+            for (let from = 0; from < sales.length; from += 10_000) {
+                await SALES.bulk(sales.slice(from, from + 10_000).map((insert) => ({ insert })))
+            }
+        })
+        gc?.()
+        const used = (process.memoryUsage().heapUsed - heap) / 2 ** 20
+
+        const paid = { term: { status: 'PAID' } }
+        const cents = (text: string | undefined) => Math.round(Number(text) * 100)
+        const times: { [what: string]: number } = {}
+
+        // totals by day over the 90 days, of the sales paid
+        const [byDay, dayTime] = await timed(() =>
+            SALES.aggregate({
+                groupBy: { day: Group.day('day') },
+                measures: { n: Measure.count(), total: Measure.sum('total') },
+                where: paid
+            })
+        )
+        times['totals by day (90)'] = dayTime
+        const days = new Map<string, number>()
+        for (const s of sales) if (s.status === 'PAID') days.set(s.day!, (days.get(s.day!) ?? 0) + cents(s.total))
+        expect(byDay).toHaveLength(90)
+        expect(byDay.map((r) => cents(r.total as string))).toEqual(
+            [...days.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, c]) => c)
+        )
+        const [byDayNative, dayNativeTime] = await timed(() =>
+            SALES.aggregate(
+                {
+                    groupBy: { day: Group.day('day') },
+                    measures: { n: Measure.count(), total: Measure.sum('total') },
+                    where: paid
+                },
+                { groupsPerKey: 100 }
+            )
+        )
+        times['totals by day (90), date_histogram'] = dayNativeTime
+        expect(byDayNative).toEqual(byDay)
+
+        // by payment method: the elements of a nested list
+        const [byMethod, methodTime] = await timed(() =>
+            SALES.aggregate({
+                groupBy: { method: 'payments.method' },
+                measures: { n: Measure.count(), amount: Measure.sum('payments.amount') }
+            })
+        )
+        times['by payment method'] = methodTime
+        const methods = new Map<string, number>()
+        for (const p of sales.flatMap((s) => s.payments!)) {
+            methods.set(p.method!, (methods.get(p.method!) ?? 0) + cents(p.amount))
+        }
+        expect(byMethod.map((r) => [r.method, cents(r.amount as string)])).toEqual(
+            [...methods.entries()].sort(([a], [b]) => (a < b ? -1 : 1))
+        )
+
+        // the 10 products most sold of each category: a top-N within a top-N, over the items
+        const topSpec = {
+            groupBy: { category: 'items.category', product: 'items.product' },
+            measures: { qty: Measure.sum('items.qty') },
+            orderBy: [{ by: 'category' as const }, { by: 'qty' as const, desc: true }],
+            limit: 10,
+            per: ['category' as const]
+        }
+        const [top, topTime] = await timed(() => SALES.aggregate(topSpec))
+        times['top 10 products per category'] = topTime
+        const sold = new Map<string, Map<string, number>>()
+        for (const it of sales.flatMap((s) => s.items!)) {
+            const of = sold.get(it.category!) ?? new Map<string, number>()
+            of.set(it.product!, (of.get(it.product!) ?? 0) + it.qty!)
+            sold.set(it.category!, of)
+        }
+        expect(top).toEqual(
+            [...sold.keys()].sort().flatMap((category) =>
+                [...sold.get(category)!.entries()]
+                    .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))
+                    .slice(0, 10)
+                    .map(([product, qty]) => ({ category, product, qty }))
+            )
+        )
+        const [approximate, approximateTime] = await timed(() =>
+            SALES.aggregate(
+                { ...topSpec, orderBy: [{ by: 'qty', desc: true }] },
+                { approximate: { limits: { category: 20 } } }
+            )
+        )
+        times['top 10 products per category, approximate'] = approximateTime
+        expect(approximate).toHaveLength(200)
+
+        // facets as terms: the products by category and by brand, the prices in bands, the levels by status
+        const [facets, facetsTime] = await timed(() =>
+            Promise.all([
+                PRODUCTS.aggregate(
+                    { groupBy: { category: 'category' }, measures: { n: Measure.count() } },
+                    { groupsPerKey: 50 }
+                ),
+                PRODUCTS.aggregate(
+                    { groupBy: { brand: 'brand' }, measures: { n: Measure.count() } },
+                    { groupsPerKey: 100 }
+                ),
+                PRODUCTS.aggregate({
+                    groupBy: {
+                        band: Group.ranges('price', {
+                            low: { to: 50 },
+                            mid: { from: 50, to: 200 },
+                            high: { from: 200 }
+                        })
+                    },
+                    measures: { n: Measure.count() }
+                }),
+                PRODUCTS.aggregate({
+                    groupBy: { status: 'levels.status' },
+                    measures: { n: Measure.count(), qty: Measure.sum('levels.quantity') },
+                    where: PRODUCTS.nested('levels').where({ term: { 'levels.unit_id': 2 } })
+                })
+            ])
+        )
+        times['facets: category, brand, price bands, stock by status'] = facetsTime
+        expect(facets[0]).toHaveLength(20)
+        expect(facets[1].reduce((n, r) => n + (r.n as number), 0)).toBe(5000)
+        expect(facets[2].reduce((n, r) => n + (r.n as number), 0)).toBe(5000)
+        expect(facets[3].reduce((n, r) => n + (r.n as number), 0)).toBe(5000)
+        const [, distinctTime] = await timed(() => SALES.distinctValues('unitId', paid, { limit: 10 }))
+        times['distinct values of the unit, paid'] = distinctTime
+
+        console.info(
+            `orama aggregates: 5000 products × 4 levels indexed in ${productsIndexed.toFixed(0)} ms, 20000 sales in ` +
+                `${salesIndexed.toFixed(0)} ms, ~${used.toFixed(0)} MB of heap${gc === undefined ? ' (no gc)' : ''}\n` +
+                Object.entries(times)
+                    .map(([what, ms]) => `  ${what}: ${ms.toFixed(0)} ms`)
+                    .join('\n')
+        )
+        for (const ms of Object.values(times)) expect(ms).toBeLessThan(10_000)
+    }, 300_000)
+})

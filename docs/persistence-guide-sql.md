@@ -394,6 +394,17 @@ await db.exec(wordsDdl())
 await db.exec(wordsIndex('ix_book_title_words', 'book', 'title'))
 ```
 
+A folded pattern (`containingFolded('sao')`) is `wdc_fold(title) LIKE wdc_fold($1)`, with the same `wdc_fold`. A
+trigram index of the folded text answers it, over the `pg_trgm` extension (on PGlite,
+`@electric-sql/pglite/contrib/pg_trgm`):
+
+```ts
+import { foldIndex, trigramDdl } from 'wdc-persistence-sql'
+
+await db.exec(trigramDdl())
+await db.exec(foldIndex('ix_book_title_fold', 'book', 'title'))
+```
+
 The rule of a word is the domain's, so a search index finds the same books: see
 [Words](persistence-guide-search.md#7-the-search-use-cases) in the search guide.
 

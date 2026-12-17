@@ -1,13 +1,14 @@
 import { PGlite } from '@electric-sql/pglite'
+import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TextCriterion, Words } from 'wdc-persistence-domain'
 
 import { CriterionTranslator } from '../json/CriterionTranslator.js'
-import type { Condition } from './Field.js'
+import { or, type Condition } from './Field.js'
 import { renderSql } from './Sql.js'
 import { Table } from './Table.js'
-import { wordsDdl, wordsIndex } from './Words.js'
+import { foldIndex, trigramDdl, wordsDdl, wordsIndex } from './Words.js'
 
 type Rows = Record<string, unknown>[]
 
@@ -65,12 +66,13 @@ function people(count: number): { name: string; city: string }[] {
     }))
 }
 
-/** The checks of the words DDL. */
+/** The checks of the words DDL, over a database that has `pg_trgm`. */
 function wordsChecks(open: () => Promise<Db>) {
     let db: Db
 
     beforeAll(async () => {
         db = await open()
+        await db.exec(trigramDdl())
         await db.exec(wordsDdl())
         await db.exec(`CREATE TABLE "PERSON" ("ID" INTEGER PRIMARY KEY, "NAME" TEXT COLLATE "C", "CITY" TEXT)`)
         const rows = people(4000)
@@ -79,6 +81,8 @@ function wordsChecks(open: () => Promise<Db>) {
             [rows.map((_, i) => i), rows.map((r) => r.name), rows.map((r) => r.city)]
         )
         await db.exec(wordsIndex('IX_PERSON_NAME_WORDS', 'PERSON', 'NAME'))
+        await db.exec(foldIndex('IX_PERSON_NAME_FOLD', 'PERSON', 'NAME'))
+        await db.exec(foldIndex('IX_PERSON_CITY_FOLD', 'PERSON', 'CITY'))
         await db.exec('ANALYZE "PERSON"')
     }, 60_000)
 
@@ -123,8 +127,27 @@ function wordsChecks(open: () => Promise<Db>) {
         expect(row).toEqual({ q: "'farm':* & 'sao':*", a: true, b: true, c: false, d: false })
     })
 
-    it('answers the words through their index, in custom and generic plans', async () => {
+    it('answers a folded pattern and the words through their indexes, in custom and generic plans', async () => {
         const cases: [string, Condition, (p: { name: string; city: string }) => boolean][] = [
+            [
+                'containingFolded',
+                asked((c) => c.containingFolded('BRANDÃO 12')),
+                (p) => Words.fold(p.name).includes('brandao 12')
+            ],
+            [
+                'startingWithFolded',
+                asked((c) => c.startingWithFolded('josé araujo')),
+                (p) => Words.fold(p.name).startsWith('jose araujo')
+            ],
+            ['flike', asked((c) => c.flike('%strasse%sao%')), (p) => /strasse.*sao/.test(Words.fold(p.name))],
+            [
+                'an OR of two fields',
+                or(
+                    asked((c) => c.containingFolded('falcão 33')),
+                    asked((c) => c.containingFolded('ÆSIR'), PERSON.CITY)
+                ),
+                (p) => Words.fold(p.name).includes('falcao 33') || Words.fold(p.city).includes('aesir')
+            ],
             ['matchingWords', asked((c) => c.matchingWords('stras 12')), (p) => Words.matches(p.name, ['stras', '12'])]
         ]
         await db.exec('SET enable_seqscan = off')
@@ -146,7 +169,7 @@ function wordsChecks(open: () => Promise<Db>) {
                 await db.exec(`RESET plan_cache_mode; DEALLOCATE ${name}`)
                 for (const plan of [custom, generic]) {
                     const text = plan.map((r) => r['QUERY PLAN']).join('\n')
-                    expect(text, label).toMatch(/Bitmap Index Scan on "IX_PERSON_NAME_WORDS"/)
+                    expect(text, label).toMatch(/Bitmap Index Scan on "IX_PERSON_(NAME|CITY)_(FOLD|WORDS)"/)
                     expect(text, label).not.toMatch(/Seq Scan/)
                 }
             }
@@ -160,7 +183,7 @@ describe('wordsDdl — PGlite', () => {
     let pglite: PGlite
     afterAll(() => pglite?.close())
     wordsChecks(async () => {
-        pglite = await PGlite.create()
+        pglite = await PGlite.create({ extensions: { pg_trgm } })
         return {
             query: async (sql, params) => (await pglite.query<Record<string, unknown>>(sql, params)).rows,
             exec: async (sql) => {

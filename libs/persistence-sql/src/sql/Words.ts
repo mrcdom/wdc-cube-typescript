@@ -8,6 +8,12 @@
 
 import { Words } from 'wdc-persistence-domain'
 
+/** Where {@link trigramDdl} creates `pg_trgm`, and where {@link foldIndex} finds it. */
+export interface TrigramDdlOptions {
+    /** Schema of the `pg_trgm` extension; `public` by default. */
+    readonly trigramSchema?: string
+}
+
 function identifier(name: string): string {
     return `"${name.replaceAll('"', '""')}"`
 }
@@ -133,4 +139,24 @@ CREATE OR REPLACE FUNCTION wdc_words_query(t text) RETURNS tsquery
  */
 export function wordsIndex(index: string, table: string, column: string): string {
     return `CREATE INDEX ${identifier(index)} ON ${identifier(table)} USING gin (wdc_words(${identifier(column)}));`
+}
+
+/** The `pg_trgm` extension, for {@link foldIndex}: `CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA …`. */
+export function trigramDdl(options: TrigramDdlOptions = {}): string {
+    return `CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA ${identifier(options.trigramSchema ?? 'public')};\n`
+}
+
+/**
+ * The index that answers the folded patterns on a column (`flike`, `containingFolded`, `startingWithFolded`: the
+ * condition `wdc_fold(column) LIKE wdc_fold($1)`) and the text of `distinctValues`: a trigram index of the folded text,
+ * `CREATE INDEX … USING gin (wdc_fold(column) gin_trgm_ops)`. Needs {@link wordsDdl} and {@link trigramDdl}.
+ *
+ * The planner inlines `wdc_fold` in the index and in the condition alike, so the two match, in custom and generic
+ * plans, and inside an `OR` of fields that each have one (a `BitmapOr`). A pattern narrows the rows by its runs of
+ * three characters or more: with less (`%sa%`), or with a pattern most rows match, or on a small table, the planner
+ * reads the table, and the answer is the same.
+ */
+export function foldIndex(index: string, table: string, column: string, options: TrigramDdlOptions = {}): string {
+    const ops = `${identifier(options.trigramSchema ?? 'public')}.gin_trgm_ops`
+    return `CREATE INDEX ${identifier(index)} ON ${identifier(table)} USING gin (wdc_fold(${identifier(column)}) ${ops});`
 }

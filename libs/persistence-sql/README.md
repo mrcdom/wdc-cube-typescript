@@ -344,6 +344,40 @@ index alike.
 Measured on PostgreSQL 19 over 1 000 000 rows, the `tsvector` index counts a short prefix ("sa") in 18 ms where a
 trigram index takes 514 ms, and takes 12 MB against 41 MB.
 
+## Folded patterns
+
+`containingFolded('sao')`, `startingWithFolded('São')` and `flike('%sao%paulo%')` compare without accents or case on
+both sides: `wdc_fold(col) LIKE wdc_fold($1)`, with the `wdc_fold` of `wordsDdl()`. With no index that reads and folds
+every row. `foldIndex(name, table, column)` gives a trigram index of the folded text,
+`USING gin (wdc_fold(col) gin_trgm_ops)`, over the `pg_trgm` extension that `trigramDdl()` creates
+(`trigramDdl({ trigramSchema })` and `foldIndex(…, { trigramSchema })` say where; `public` by default). On PGlite, load
+it: `new PGlite({ extensions: { pg_trgm } })`, from `@electric-sql/pglite/contrib/pg_trgm`.
+
+```ts
+await db.exec(trigramDdl()) // CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA "public";
+await db.exec(wordsDdl())
+await db.exec(foldIndex('IX_PRODUCT_NAME_FOLD', 'EN_PRODUCT', 'NAME'))
+```
+
+The planner inlines `wdc_fold` in the index and in the condition alike, so the index answers the condition as the
+repositories write it: in custom plans and in the generic plans of prepared statements, and inside an `OR` of fields
+that each have one (a `BitmapOr`); `distinctValues`' text, `wdc_fold(col) LIKE 'sao%'`, too. `src/sql/Words.test.ts`
+checks the plans on PGlite and PostgreSQL.
+
+The index narrows the rows by the trigrams of the pattern: a run of three characters (`%sao%`), or the start of a
+prefix (`sa%`). A pattern with none (`%sa%`), one that most rows match, or a small table, and the planner reads the
+table instead; the answer is the same. Measured over 200 000 names (`José Brandão Falcão 1999`, 13 MB; the index
+takes 10 MB, built in 0.6 s on PostgreSQL 19 and 1.9 s on PGlite), median of 7:
+
+| Pattern (`flike`)     | Rows    | PostgreSQL 19, no index | with `foldIndex` | PGlite, no index | with `foldIndex` |
+| --------------------- | ------- | ----------------------- | ---------------- | ---------------- | ---------------- |
+| `%falcao 1999%`       | 6       | 253 ms                  | 1.3 ms           | 750 ms           | 1.8 ms           |
+| `monica magalhaes%`   | 500     | 251 ms                  | 3.7 ms           | 752 ms           | 4.7 ms           |
+| `%brandao%`           | 19 500  | 251 ms                  | 49 ms            | 760 ms           | 72 ms            |
+| `ma%`                 | 10 000  | 263 ms                  | 82 ms            | 742 ms           | 110 ms           |
+| `%ma%` (no trigram)   | 64 000  | 252 ms                  | 247 ms (scan)    | 753 ms           | 707 ms (scan)    |
+| `%ao%` (most rows)    | 140 000 | 264 ms                  | 254 ms (scan)    | 751 ms           | 737 ms (scan)    |
+
 ## Aggregates
 
 `JsonQuery.aggregate(spec, options)` groups the rows of a mapping and computes measures:
@@ -479,7 +513,7 @@ What the repositories guarantee, checked end to end by the conformance suite (se
 - A request after `not()` is `(condition) IS NOT TRUE`: the rows it does not match, and the rows where the column is
   null. The alternatives (`or()`, `either()`) join with `OR`, inside the field.
 - A folded pattern (`flike`, `containingFolded`, `startingWithFolded`) is `wdc_fold(col) LIKE wdc_fold($1)`, both sides
-  without accents and in lower case, by the `wdc_fold` of `wordsDdl()`.
+  without accents and in lower case, by the `wdc_fold` of `wordsDdl()`; an index of `foldIndex` answers it.
 - `diffChildren` updates the changed positions, inserts the new ones, deletes those past the new length; a column the
   new row does not write keeps its value.
 
@@ -580,6 +614,10 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: `trigramDdl()` and `foldIndex(index, table, column)`, a trigram index of `wdc_fold(column)` (`pg_trgm`) that
+answers the folded patterns and the text of `distinctValues`, in custom and generic plans: `%falcao 1999%` over
+200 000 names, 253 → 1.3 ms on PostgreSQL 19 and 750 → 1.8 ms on PGlite.
 
 Changed: the words DDL needs no extension. `wordsDdl()` built `wdc_fold`, `wdc_words` and `wdc_words_query` over
 `unaccent`, which folds by a dictionary of its own and disagreed with `Words.fold` on 448 of 5 797 letters (ħ, ĳ, ŀ, ĸ

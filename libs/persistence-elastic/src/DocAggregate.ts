@@ -167,10 +167,11 @@ interface Plan {
 }
 
 /**
- * The sum of the fields of a document, those without a value aside; none with a value, no value (a document the
- * `stats` does not count).
+ * @internal The script of `Measure.sumOf`: the sum of the fields of a document (`params.fields`), those without a value
+ * aside; none with a value, no value (a document the `stats` does not count). An executor that runs no Painless (Orama)
+ * recognises it by this source and computes the same.
  */
-const SUM_OF =
+export const SUM_OF_SCRIPT =
     'double t = 0; boolean any = false; for (String f : params.fields) { if (doc.containsKey(f)) { def v = doc[f]; ' +
     'for (int i = 0; i < v.size(); ++i) { t += v.get(i); any = true; } } } return any ? t : null;'
 
@@ -852,7 +853,7 @@ function metricAggs(plans: readonly Plan[]): { [name: string]: object } {
                 break
             case 'sumOf': {
                 // the fields of each document added up by a script, a `stats` of it as of one field
-                const script = { source: SUM_OF, params: { fields: p.fields!.map((f) => f.exact) } }
+                const script = { source: SUM_OF_SCRIPT, params: { fields: p.fields!.map((f) => f.exact) } }
                 own[`s${p.index}`] = statsOf(p) ? { stats: { script } } : { sum: { script } }
                 break
             }

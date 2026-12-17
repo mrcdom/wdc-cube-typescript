@@ -78,7 +78,7 @@ export interface ScenarioSpec {
     /** Something to try. */
     readonly tryThis?: string
     readonly inputs?: readonly InputSpec[]
-    /** The search engine the scenario needs: Orama refuses what it asks, so only the Docker mode runs it. */
+    /** The search engine the scenario needs: Orama refuses what it asks (a join), so only the Docker mode runs it. */
     readonly requires?: 'Elasticsearch'
 }
 
@@ -941,8 +941,10 @@ export const CHAPTERS: readonly ChapterSpec[] = [
         summary: 'Groups and measures read by the search engine, not by SQL.',
         libraries: ['domain', 'elastic', 'orama'],
         intro: [
-            'The same `Group` and `Measure` of the SQL chapter, answered by Elasticsearch aggregations. Orama ' +
-                'refuses them by name, so in the browser the page says so instead of running them.'
+            'The same `Group` and `Measure` of the SQL chapter, answered by Elasticsearch aggregations. In the ' +
+                'browser, `wdc-persistence-orama` computes the same aggregations in memory, over the documents that ' +
+                'match, with the same answers; it refuses by name only what Orama cannot do (a map tile, a script ' +
+                'other than `sumOf`’s).'
         ],
         scenarios: [
             {
@@ -951,9 +953,8 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                 lesson: [
                     '`aggregate`: the products by kind and month of release, how many, and the sum of the prices of ' +
                         'the active ones — a measure with a filter of its own. A composite aggregation: Elasticsearch ' +
-                        'answers it; Orama does not.'
-                ],
-                requires: 'Elasticsearch'
+                        'answers it, and Orama computes it in memory; the requests shown are the same.'
+                ]
             }
         ]
     },
@@ -1000,7 +1001,8 @@ export const CHAPTERS: readonly ChapterSpec[] = [
             'The stock moves again, now as the facts of a dashboard: one document per move, with its product’s and ' +
                 'its category’s names copied in, and the categories as a catalog in the same index. The index is ' +
                 'written from SQL the first time one of these scenarios runs.',
-            'Filters, the catalog and the cache run on Orama too; the series and the rankings need Elasticsearch.'
+            'Every scenario runs on Orama too: the filters, the catalog and the cache by its index, the series and ' +
+                'the rankings by aggregations computed in memory, with the same answers as Elasticsearch.'
         ],
         scenarios: [
             {
@@ -1065,8 +1067,7 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                         'is declared with `partitions`: a `cardinality` per partition, each below its precision, ' +
                         'summed, in the same reading as the groups.'
                 ],
-                inputs: [{ kind: 'int', name: 'months', label: 'Months', initial: 4, min: 1, max: 12 }],
-                requires: 'Elasticsearch'
+                inputs: [{ kind: 'int', name: 'months', label: 'Months', initial: 4, min: 1, max: 12 }]
             },
             {
                 id: 'rankings',
@@ -1075,10 +1076,10 @@ export const CHAPTERS: readonly ChapterSpec[] = [
                     '`Group.ranges`: bands of the quantity, in the order declared — `from` in, `to` out. Then the ' +
                         'products that sent out the most units in each category: a top-N per group (`per`), over ' +
                         'every group read, so exact; and the products with the most moves, exact and with ' +
-                        '`approximate: true` — one `terms` aggregation, approximate across shards.'
+                        '`approximate: true` — one `terms` aggregation, approximate across shards (on Orama, one ' +
+                        'index in memory, the exact answer).'
                 ],
-                inputs: [{ kind: 'int', name: 'top', label: 'Top per category', initial: 3, min: 1, max: 10 }],
-                requires: 'Elasticsearch'
+                inputs: [{ kind: 'int', name: 'top', label: 'Top per category', initial: 3, min: 1, max: 10 }]
             },
             {
                 id: 'cache',

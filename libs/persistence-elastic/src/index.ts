@@ -39,7 +39,10 @@ export {
     type DocKind,
     type Blank,
     type GeoPoint,
-    type Partitions
+    type Partitions,
+    type DocNestedSort,
+    type NestedSortMode,
+    type NestedSortOptions
 } from './DocField.js'
 export {
     DocMappingBuilder,

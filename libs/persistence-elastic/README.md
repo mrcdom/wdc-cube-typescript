@@ -173,6 +173,44 @@ field refuses back in `search_after`.
 A keyword orders by code point (`"Agua" < "beta" < "Água"`), as SQL's C collation. A `sort` subfield with the
 `wdc_sort` normalizer of `toIndexMapping()` orders case and accents aside.
 
+### By a field of a nested list
+
+`nested(list).asc(name, options)` and `.desc(name, options)` order the documents by a field of the elements of a
+nested list — SQL's order by a correlated subquery over the child table:
+
+- `where`: only the elements that match it are read (the nested sort's `filter`); without it, every element;
+- `mode`: how several elements are read — `min`, `max`, `sum` or `avg` (the last two of a number). By default `min`
+  ascending and `max` descending, as Elasticsearch does: the best element in the order asked;
+- `missing`: the value of a document with no element that matches (SQL's `COALESCE`), of the field's kind (a date as
+  its epoch milliseconds). Without it, such a document is a missing value, placed as any other: last ascending, first
+  descending, or as `nullsFirst()` and `nullsLast()` say.
+
+The id still breaks the ties, and the cursor (`fetchAfter`, `stream`) reads the nested sort's value from the hit's
+`sort`, as any other.
+
+```ts
+// the products of a unit, the lowest stock first: its levels summed, a product with no level there as 0
+const unit = { term: { 'levels.unitId': 3 } }
+const levels = PRODUCTS.nested('levels')
+await PRODUCTS.fetchAfter(prj, levels.where(T.and([unit, { term: { 'levels.status': 'LOW' } }])), {
+  orderBy: [levels.asc('quantity', { where: unit, mode: 'sum', missing: 0 }), levels.desc('minimum', { where: unit })],
+  after,
+  limit: 50
+})
+```
+
+```json
+"sort": [
+  { "levels.quantity": { "order": "asc", "mode": "sum", "nested": { "path": "levels", "filter": { "term": { "levels.unitId": 3 } } }, "missing": 0 } },
+  { "levels.minimum": { "order": "desc", "mode": "max", "nested": { "path": "levels", "filter": { "term": { "levels.unitId": 3 } } }, "missing": 2147483647 } },
+  { "id": { "order": "asc", "missing": "_last" } }
+]
+```
+
+A `sum` or an `avg` of a field that is not a number, an unknown mode, and a `missing` of another kind than the
+field's are refused with `InvalidRequestException` before the search is sent. `field(name).asc()` of the scope stays
+the order of the elements inside the list (a relation's `order`, read by `inner_hits`), not of the documents.
+
 ## Slices and the cursor
 
 - `fetch` without a limit asks one document past `RowCap.MAX_ROWS` (1000), so more than that is refused, not cut.
@@ -241,7 +279,7 @@ const TEACHERS = new DocMappingBuilder<Teacher>()
 
 | Relation                                  | Read                                                                                                                                | Searched by                                                                    |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| nested list, asked whole                  | from `_source`, in the order the document holds it                                                                                  | `SCHOOLS.nested('rooms').where(...)`: `nested`, one element matching all of it |
+| nested list, asked whole                  | from `_source`, in the order the document holds it                                                                                  | `SCHOOLS.nested('rooms').where(...)`: `nested`, one element matching all of it; ordered by `nested('rooms').asc('seats', { where, mode, missing })` (see [the order](#by-a-field-of-a-nested-list)) |
 | nested list with criteria, order or slice | `inner_hits`, in the same search                                                                                                    | the same                                                                       |
 | children of a join                        | `has_child` with `inner_hits`, in the same search; ordered by the child order, then the child id                                    | `SCHOOLS.children('teachers').where(q, { min, max })`: `has_child`             |
 | parent of a join                          | `has_parent` with `inner_hits`, in the same search; filtered (`PV.filtered`), it also keeps only the documents whose parent matches | `TEACHERS.parent('school').where(...)`: `has_parent`                           |
@@ -589,6 +627,12 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: the order by a field of a nested list, `nested(list).asc(name, { where, mode, missing })` and `.desc(...)`: a
+nested sort over the elements that match `where`, read by `min`, `max`, `sum` or `avg` (`min` ascending and `max`
+descending by default), a document without such an element placed as SQL places a `NULL` or given the `missing` value;
+with the id after it, through the cursor and the stream. `DocSort` carries it (`nested`), and the package exports
+`DocNestedSort`, `NestedSortMode` and `NestedSortOptions`.
 
 Added: `addRest(name, { mapping })`, the keys of a document that no field declares, read and written whole; and
 `addJson(name, path, { mapping })`, the index mapping of a json field in place of `flattened`.

@@ -1,5 +1,4 @@
 import { PGlite } from '@electric-sql/pglite'
-import { unaccent } from '@electric-sql/pglite/contrib/unaccent'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, it } from 'vitest'
 import { TransactionAwareConnectionProvider, TransactionServiceImpl } from 'wdc-persistence-node'
@@ -77,7 +76,7 @@ describe('store conformance — SQL on PGlite, transactions of wdc-persistence-n
     let db: PGlite
     let pool: PglitePool
     beforeAll(async () => {
-        db = new PGlite({ extensions: { unaccent } })
+        db = new PGlite()
         await db.exec(CONFORMANCE_DDL)
         pool = new PglitePool(db)
     })
@@ -100,7 +99,7 @@ const NEEDS_SECOND_SESSION = /requiresNew commits on its own|afterCommit/
 describe('store conformance — SQL on PGlite, transactions of wdc-persistence-pglite', () => {
     let db: PGlite
     beforeAll(async () => {
-        db = new PGlite({ extensions: { unaccent } })
+        db = new PGlite()
         await db.exec(CONFORMANCE_DDL)
     })
     afterAll(() => db.close())

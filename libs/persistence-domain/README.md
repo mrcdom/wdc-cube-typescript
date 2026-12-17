@@ -190,6 +190,10 @@ async function rename(tx: TransactionService, products: AbstractRepository<Produ
 
 ### Unreleased
 
+Added: `Words.FOLDS`, `Words.MARK` and `Words.WORD_CHARACTER`, the pieces of the rule of a word — the letters folded
+after the marks, a combining mark, a character of a word — so that a backend that folds by itself builds its rule from
+them: the words DDL of `wdc-persistence-sql` generates its SQL from them, and cannot drift from `Words.fold`.
+
 Added: `Measure.sumOf([f, g])`, the sum of several fields of each row as one measure — the sum of their sums, a field
 without a value counting 0, `null` when no row has a value in any — so that it orders the groups, as the sum of two
 measures cannot. A new `AggregateFunction`, `'sumOf'`, over `Measure.of`: a backend that does not know it fails to

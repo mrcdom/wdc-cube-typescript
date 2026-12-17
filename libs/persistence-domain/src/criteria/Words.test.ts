@@ -9,7 +9,7 @@ import { Words } from './Words.js'
 const name = () => new TextCriterion<unknown>(null, 'name')
 
 describe('Words', () => {
-    it('folds accents and case, as unaccent and asciifolding do', () => {
+    it('folds accents and case, as asciifolding does', () => {
         expect(Words.fold('Farmácia São José')).toBe('farmacia sao jose')
         expect(Words.fold('Straße Øster Æsir Łódź')).toBe('strasse oster aesir lodz')
         expect(Words.fold('Ñandú Ünïcödé')).toBe('nandu unicode')

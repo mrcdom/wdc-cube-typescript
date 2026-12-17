@@ -320,18 +320,26 @@ qb.addValueListField('recipientIds', { table: EN_CAMPAIGN_RECIPIENT, value: (r) 
 
 `criteria.name().matchingWords('farm sao')` (see `wdc-persistence-domain`) becomes
 `wdc_words(col) @@ wdc_words_query($1)`: a `tsvector` of the folded words of the column, against a prefix `tsquery` of
-the folded words asked for. The two functions, and the `unaccent` extension they use, come from `wordsDdl()`;
-`wordsIndex(name, table, column)` gives the GIN index that answers the condition, in custom and generic plans alike.
+the folded words asked for. The functions come from `wordsDdl()`, with `wdc_fold(text)`, the folded text that the
+folded patterns (`FLIKE`) and `distinctValues` compare; `wordsIndex(name, table, column)` gives the GIN index that
+answers the condition, in custom and generic plans alike.
 
 ```ts
-await db.exec(wordsDdl()) // CREATE EXTENSION IF NOT EXISTS unaccent …; CREATE OR REPLACE FUNCTION wdc_words …
+await db.exec(wordsDdl()) // CREATE OR REPLACE FUNCTION wdc_fold …; wdc_words …; wdc_words_query …
 await db.exec(wordsIndex('IX_PRODUCT_NAME_WORDS', 'EN_PRODUCT', 'NAME'))
 ```
 
-The functions are created in the first schema of the `search_path`; `wordsDdl({ unaccentSchema })` says where
-`unaccent` lives (default `public`). Inside them every name is schema-qualified, since an index build runs with a
-restricted `search_path`. On PGlite, load the extension: `new PGlite({ extensions: { unaccent } })`, from
-`@electric-sql/pglite/contrib/unaccent`.
+The functions need no extension: they are the rule of `Words` written in SQL — `normalize(t, 'NFD')`, the combining
+marks removed, `lower`, the letters of `Words.FOLDS` (`ß` → `ss`, `ø` → `o`…), then the cut at anything that is not a
+letter or a digit — and the classes of marks and of word characters in them are generated from the regular
+expressions of `Words`, so the SQL and the JavaScript cannot drift. Over every code point, `wdc_fold` answers as
+`Words.fold` and `wdc_words` cuts as `Words.split`, on PostgreSQL 19 and on PGlite, whatever the collation of the
+column (`src/sql/Words.test.ts`). The lower case is the one of the collation `pg_unicode_fast`, so they need
+PostgreSQL 18 or later, and a database in UTF8.
+
+They are created in the first schema of the `search_path`. Inside them every name is qualified, since an index build
+runs with a restricted `search_path`; they are `IMMUTABLE`, and the planner inlines them, in the query and in the
+index alike.
 
 Measured on PostgreSQL 19 over 1 000 000 rows, the `tsvector` index counts a short prefix ("sa") in 18 ms where a
 trigram index takes 514 ms, and takes 12 MB against 41 MB.
@@ -572,6 +580,15 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Changed: the words DDL needs no extension. `wordsDdl()` built `wdc_fold`, `wdc_words` and `wdc_words_query` over
+`unaccent`, which folds by a dictionary of its own and disagreed with `Words.fold` on 448 of 5 797 letters (ħ, ĳ, ŀ, ĸ
+among the Latin ones); and under a column `COLLATE "C"` its `lower` changed only the ASCII letters, so `ΟΔΟΣ` was not
+`οδος`. The functions are now `Words` written in SQL, from classes generated from its regular expressions, and agree
+with it on every code point. Breaking: `wordsDdl()` takes no options (`WordsDdlOptions` and `unaccentSchema` are gone),
+needs PostgreSQL 18 or later (the collation `pg_unicode_fast`), and the indexes built on `wdc_words` must be built
+again. Folding costs more: `wdc_fold(name) LIKE wdc_fold('%sao%')` over 200 000 names, with no index, median of 7,
+87 → 251 ms on PostgreSQL 19 and 321 → 724 ms on PGlite (`ILIKE`, which does not fold, 26 and 43 ms).
 
 Added: `largeStep` in `fetchAfter`, a step of the cursor up to `RowCap.MAX_BATCH`, in one statement.
 

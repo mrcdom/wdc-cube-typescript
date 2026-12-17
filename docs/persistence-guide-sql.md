@@ -384,15 +384,14 @@ answer the same: here, `books.count(BookCriteria.fromJson(JSON.parse(JSON.string
 same 3 books as `books.count(cheap)`.
 
 **Words.** `matchingWords` asks that each word start some word of the field, without regard to case or accents. On
-SQL it is `wdc_words(title) @@ wdc_words_query($1)`, which needs the functions of `wordsDdl()` and, on PGlite, the
-`unaccent` extension:
+SQL it is `wdc_words(title) @@ wdc_words_query($1)`, which needs the functions of `wordsDdl()` — plain SQL, no
+extension, PostgreSQL 18 or later — and an index answers it:
 
 ```ts
-import { unaccent } from '@electric-sql/pglite/contrib/unaccent'
-import { wordsDdl } from 'wdc-persistence-sql'
+import { wordsDdl, wordsIndex } from 'wdc-persistence-sql'
 
-const db = await PGlite.create({ extensions: { unaccent } })
 await db.exec(wordsDdl())
+await db.exec(wordsIndex('ix_book_title_words', 'book', 'title'))
 ```
 
 The rule of a word is the domain's, so a search index finds the same books: see

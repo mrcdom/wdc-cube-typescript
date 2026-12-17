@@ -187,6 +187,25 @@ describe('Orama: reading', () => {
         expect(await by(f('published').desc())).toEqual(['b4', 'b5', 'b1', 'b3', 'b2'])
     })
 
+    it('a keyword orders by code point: a code point past U+FFFF after U+E000–U+FFFF, though its units are below', async () => {
+        const executor = oramaExecutor()
+        const docs = bookDocs(executor)
+        await docs.createIndex()
+        const authors = ['\u{1F600}', '\uFFFF', 'z', '\u00E9', '\uE000', 'zz', '\u{1D538}', '']
+        await docs.bulk(authors.map((author, i) => ({ insert: { id: `a${i}`, author } })))
+        const ordered = await docs.fetch(null, null, { orderBy: [docs.field('author').asc()] })
+        expect(ordered.map((b) => b.author)).toEqual([
+            '',
+            'z',
+            'zz',
+            '\u00E9',
+            '\uE000',
+            '\uFFFF',
+            '\u{1D538}',
+            '\u{1F600}'
+        ])
+    })
+
     it('a cursor walks every order step by step, ties and blanks included, and stops', async () => {
         for (const orderBy of [[f('year').asc()], [f('price').desc()], [f('author').asc()], [f('published').asc()]]) {
             const all = ids(await DOCS.fetch(null, null, { orderBy }))

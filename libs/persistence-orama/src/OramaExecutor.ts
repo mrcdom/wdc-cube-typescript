@@ -263,16 +263,19 @@ interface SortKey {
 }
 
 function compareText(a: string, b: string): number {
-    // by code point, as Elasticsearch orders keywords (their UTF-8 bytes): not by UTF-16 unit
-    const ai = a[Symbol.iterator]()
-    const bi = b[Symbol.iterator]()
-    for (;;) {
-        const x = ai.next()
-        const y = bi.next()
-        if (x.done || y.done) return x.done && y.done ? 0 : x.done ? -1 : 1
-        const d = x.value.codePointAt(0)! - y.value.codePointAt(0)!
-        if (d !== 0) return d
+    // by code point, as Elasticsearch orders keywords (their UTF-8 bytes): not by UTF-16 unit. The units order the
+    // same but where one of the first two that differ is a surrogate and the other is not: the surrogate is of a code
+    // point past U+FFFF, above every other; as a unit (U+D800–U+DFFF) it is below U+E000–U+FFFF.
+    const n = Math.min(a.length, b.length)
+    for (let i = 0; i < n; i++) {
+        const x = a.charCodeAt(i)
+        const y = b.charCodeAt(i)
+        if (x === y) continue
+        const sx = x >= 0xd800 && x <= 0xdfff
+        const sy = y >= 0xd800 && y <= 0xdfff
+        return sx === sy ? x - y : sx ? 1 : -1
     }
+    return a.length - b.length
 }
 
 function compareValues(a: unknown, b: unknown): number {

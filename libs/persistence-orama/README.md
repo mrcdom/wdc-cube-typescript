@@ -107,8 +107,9 @@ runs in a modern browser and on Node 20.19 or later.
 
 ## Tests
 
-`pnpm test` runs the catalog and writes suites of `wdc-persistence-conformance`, the checks the SQL and Elasticsearch
-repositories pass. The 7 checks of the writes suite all pass, versioned. Of the catalog's 40 checks, 26 give the
+`pnpm test` runs the catalog, writes and stock suites of `wdc-persistence-conformance`, the checks the SQL and
+Elasticsearch repositories pass. The 7 checks of the writes suite all pass, versioned, and the 5 of the stock suite (a
+condition on one level of a unit, the order by its stock, the cursor and the stream). Of the catalog's 40 checks, 26 give the
 same answers here, and 14 are refused with the feature they need: patterns, ranges over text, and aggregates. Three of those use a pattern only on the way to what they check (an OR
 across fields, `anyOf`, `fetchAndCount`). `orama.test.ts` checks the same without the pattern, together with the
 words, the order of every kind, cursors, dates, the semi-join, a stream, the writes and the refusals, over a synthetic

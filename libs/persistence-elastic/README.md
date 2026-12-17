@@ -604,7 +604,9 @@ clusters run in production. Clusters on Elasticsearch 8.x are not tested, and so
 `pnpm test` runs the unit tests, which check the shape of each search over an executor that records them. With
 `WDC_ES_URL`, the catalog and writes conformance suites run too, on a real Elasticsearch: each check creates an index
 from `toIndexMapping()`, indexes the products, and asserts the same answers as SQL (the writes suite with a versioned
-mapping, so a write over a stale read is refused); and the relations suite, over a
+mapping, so a write over a stale read is refused); the stock suite, the products with their levels per unit as a
+nested list (a condition on one level, the order by the unit's stock, through the cursor and the stream); and the
+relations suite, over a
 synthetic index of schools (the parents, with their rooms nested), teachers (the children) and subjects (another
 index, referenced and read by semi-join); and the aggregates suite, over a synthetic index of sales, whose groups,
 months, top-N, filtered measures and distinct counts are checked against the same computation in JavaScript; and the

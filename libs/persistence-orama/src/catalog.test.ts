@@ -7,12 +7,13 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { catalogConformance, writesConformance } from 'wdc-persistence-conformance'
+import { catalogConformance, stockConformance, writesConformance } from 'wdc-persistence-conformance'
 import { UnsupportedOperationException } from 'wdc-persistence-domain'
-import type { EsBulkOperation } from 'wdc-persistence-elastic'
+import type { EsBulkOperation, EsExecutor } from 'wdc-persistence-elastic'
 
 // the catalog of the Elasticsearch tests, the way an application writes one: the same mapping and repository
 import { createEsCatalog, type IndexingClient } from '../../persistence-elastic/src/test-fixtures/esCatalog.js'
+import { createEsStock } from '../../persistence-elastic/src/test-fixtures/esStock.js'
 import { oramaExecutor } from './OramaExecutor.js'
 
 // The catalog suite of wdc-persistence-conformance — the checks the SQL and Elasticsearch repositories pass — over
@@ -42,29 +43,7 @@ const REFUSED: { readonly [check: string]: RegExp } = {
 describe('catalog conformance — Orama', () => {
     const factory = () => {
         const executor = oramaExecutor()
-        const client: IndexingClient = {
-            indices: {
-                // a fresh executor for each check: its index is new
-                delete: async () => undefined,
-                create: async ({ index, settings, mappings }) =>
-                    executor.createIndex!({ index, settings: settings as object, mappings: mappings as object })
-            },
-            async bulk({ operations }) {
-                const ops: EsBulkOperation[] = []
-                for (let i = 0; i < operations.length; i += 2) {
-                    const action = operations[i] as { index: { _index: string; _id: string } }
-                    ops.push({
-                        action: 'index',
-                        index: action.index._index,
-                        id: action.index._id,
-                        document: operations[i + 1] as object
-                    })
-                }
-                const items = await executor.bulk!(ops)
-                return { errors: items.some((item) => item.error !== undefined), items }
-            }
-        }
-        return createEsCatalog(client, 'products', executor)
+        return createEsCatalog(indexingClient(executor), 'products', executor)
     }
     for (const check of [...catalogConformance(factory), ...writesConformance(factory)]) {
         const refused = REFUSED[check.name]
@@ -82,3 +61,38 @@ describe('catalog conformance — Orama', () => {
         }
     }
 })
+
+// The stock suite: a condition on one level of a unit and the order by its stock, the elements read by the executor.
+describe('stock conformance — Orama', () => {
+    const factory = () => {
+        const executor = oramaExecutor()
+        return createEsStock(indexingClient(executor), 'stock', executor)
+    }
+    for (const check of stockConformance(factory)) it(check.name, () => check.run())
+})
+
+/** What the fixtures need of the official client, over the executor: create the index, and index the documents. */
+function indexingClient(executor: EsExecutor): IndexingClient {
+    return {
+        indices: {
+            // a fresh executor for each check: its index is new
+            delete: async () => undefined,
+            create: async ({ index, settings, mappings }) =>
+                executor.createIndex!({ index, settings: settings as object, mappings: mappings as object })
+        },
+        async bulk({ operations }) {
+            const ops: EsBulkOperation[] = []
+            for (let i = 0; i < operations.length; i += 2) {
+                const action = operations[i] as { index: { _index: string; _id: string } }
+                ops.push({
+                    action: 'index',
+                    index: action.index._index,
+                    id: action.index._id,
+                    document: operations[i + 1] as object
+                })
+            }
+            const items = await executor.bulk!(ops)
+            return { errors: items.some((item) => item.error !== undefined), items }
+        }
+    }
+}

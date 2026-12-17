@@ -9,12 +9,15 @@ import { DataGuard } from '../sql/DataGuard.js'
 import type { SqlExecutor } from '../sql/Statement.js'
 import {
     catalogConformance,
+    stockConformance,
     storeConformance,
     writesConformance,
     type ProductWriter,
+    type Stock,
     type Store,
     type WritingCatalog
 } from 'wdc-persistence-conformance'
+import { createSqlStock, STOCK_DDL, STOCK_RESET } from './conformanceStock.js'
 import { CONFORMANCE_DDL, CONFORMANCE_RESET, createSqlStore } from './conformanceStore.js'
 import { PglitePool } from './PglitePool.js'
 
@@ -30,7 +33,7 @@ function storeOver(pool: PglitePool | PgConnectionPool) {
             return { rows: result.rows, rowCount: result.rowCount }
         }
     })
-    return createSqlStore(executor, transactions)
+    return { ...createSqlStore(executor, transactions), stock: () => createSqlStock(executor, transactions) }
 }
 
 /**
@@ -63,10 +66,19 @@ function catalogOf(store: Store): WritingCatalog {
     }
 }
 
-/** Both suites over a factory of empty stores: the store's, and the catalog's over its products. */
-function suites(factory: () => Promise<Store>) {
+/**
+ * The suites over a factory of empty stores: the store's, the catalog's over its products, and the stock's over the
+ * products with their levels per unit (the tables of the stock suite, emptied with the store's).
+ */
+function suites(factory: () => Promise<Store & { stock: () => Stock }>) {
     const catalog = async () => catalogOf(await factory())
-    return [...storeConformance(factory), ...catalogConformance(catalog), ...writesConformance(catalog)]
+    const stock = async () => (await factory()).stock()
+    return [
+        ...storeConformance(factory),
+        ...catalogConformance(catalog),
+        ...writesConformance(catalog),
+        ...stockConformance(stock)
+    ]
 }
 
 /** A single PGlite session cannot hold a second transaction while the first is open (see PglitePool). */
@@ -77,13 +89,13 @@ describe('store conformance — SQL on PGlite, transactions of wdc-persistence-n
     let pool: PglitePool
     beforeAll(async () => {
         db = new PGlite()
-        await db.exec(CONFORMANCE_DDL)
+        await db.exec(CONFORMANCE_DDL + STOCK_DDL)
         pool = new PglitePool(db)
     })
     afterAll(() => db.close())
 
     const factory = async () => {
-        await db.exec(CONFORMANCE_RESET)
+        await db.exec(CONFORMANCE_RESET + STOCK_RESET)
         return storeOver(pool)
     }
     for (const check of suites(factory)) {
@@ -100,14 +112,15 @@ describe('store conformance — SQL on PGlite, transactions of wdc-persistence-p
     let db: PGlite
     beforeAll(async () => {
         db = new PGlite()
-        await db.exec(CONFORMANCE_DDL)
+        await db.exec(CONFORMANCE_DDL + STOCK_DDL)
     })
     afterAll(() => db.close())
 
     const factory = async () => {
-        await db.exec(CONFORMANCE_RESET)
+        await db.exec(CONFORMANCE_RESET + STOCK_RESET)
         const transactions = new PgliteTransactionService(db)
-        return createSqlStore(DataGuard.wrap(transactions.executor), transactions)
+        const executor = DataGuard.wrap(transactions.executor)
+        return { ...createSqlStore(executor, transactions), stock: () => createSqlStock(executor, transactions) }
     }
     for (const check of suites(factory)) {
         it.skipIf(NEEDS_SECOND_SESSION.test(check.name))(check.name, () => check.run(), 30_000)
@@ -125,7 +138,7 @@ describe.skipIf(!PG_URL)('store conformance — SQL on PostgreSQL (WDC_PG_URL)',
         await admin.connect()
         await admin.query(`CREATE SCHEMA "${schema}"`)
         pgPool = new pg.Pool({ connectionString: PG_URL, options: `-c search_path="${schema}"`, max: 4 })
-        await pgPool.query(CONFORMANCE_DDL)
+        await pgPool.query(CONFORMANCE_DDL + STOCK_DDL)
     })
     afterAll(async () => {
         await pgPool?.end()
@@ -134,7 +147,7 @@ describe.skipIf(!PG_URL)('store conformance — SQL on PostgreSQL (WDC_PG_URL)',
     })
 
     const factory = async () => {
-        await pgPool.query(CONFORMANCE_RESET)
+        await pgPool.query(CONFORMANCE_RESET + STOCK_RESET)
         return storeOver(new PgConnectionPool(pgPool))
     }
     for (const check of suites(factory)) {

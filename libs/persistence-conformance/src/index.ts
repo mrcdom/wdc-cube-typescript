@@ -23,3 +23,14 @@ export {
     type ProductReader
 } from './catalog.js'
 export { writesConformance, type ProductWriter, type WritingCatalog, type WritingCatalogFactory } from './writes.js'
+export {
+    stockConformance,
+    StockCriteria,
+    StockOrderBy,
+    STOCK_SEED,
+    type Stock,
+    type StockFactory,
+    type StockLevel,
+    type StockReader,
+    type StockedProduct
+} from './stock.js'

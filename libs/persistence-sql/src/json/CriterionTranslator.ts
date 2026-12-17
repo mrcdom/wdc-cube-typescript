@@ -71,7 +71,10 @@ function compared<B>(op: Operator, value: B | null | undefined): B {
     return value
 }
 
-/** The text without accents and in lower case, by `wdc_fold` (the words DDL): what `FLIKE` compares on both sides. */
+/**
+ * The text without accents and in lower case, by `wdc_fold` (the words DDL): what `FLIKE` compares on both sides. The
+ * column side is the expression of `foldIndex`, so a trigram index answers the condition.
+ */
 function folded(field: Field<unknown>): Field<string> {
     return fieldOf<string>({ render: (ctx) => `wdc_fold(${field.render(ctx)})` })
 }

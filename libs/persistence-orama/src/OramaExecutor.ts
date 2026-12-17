@@ -6,7 +6,6 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { search as oramaSearch } from '@orama/orama'
 import {
     ConcurrentUpdateException,
     ConstraintViolationException,
@@ -139,17 +138,11 @@ class Translator {
         const params = (typeof body === 'string' ? { query: body } : body) as { query?: unknown; operator?: string }
         const words = Words.split(textOf(params.query ?? ''))
         if (words.length === 0) return false
-        const limit = Math.max(this.index.docs.size, 1)
         const sets: Set<string>[] = []
         // one search a word: Orama's own search of several words drops documents for a word of one letter
         for (const word of words) {
-            const found = await oramaSearch(await this.index.database(), {
-                term: word,
-                properties: [field.prop!],
-                limit,
-                tolerance: 0
-            })
-            sets.push(new Set(found.hits.map((h) => h.id)))
+            const found = await this.index.search({ term: word, properties: [field.prop!], tolerance: 0 })
+            sets.push(new Set(found.ids))
         }
         const all = (params.operator ?? 'or').toLowerCase() === 'and'
         const ids = all
@@ -492,12 +485,7 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
             const cond = await new Translator(index).translate(query)
             if (cond === true) return new Set(index.docs.keys())
             if (cond === false) return new Set()
-            const hits = await oramaSearch(await index.database(), {
-                where: cond as never,
-                limit: Math.max(index.docs.size, 1),
-                offset: 0
-            })
-            return new Set(hits.hits.map((h) => h.id))
+            return new Set((await index.search({ where: cond })).ids)
         }
         return {
             index,
@@ -543,9 +531,8 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
         }
         if (cond === false) return answer([], 0, [])
         const after = request.search_after
-        const all = Math.max(index.docs.size, 1)
-        const found = await oramaSearch(await index.database(), {
-            ...(cond === true ? {} : { where: cond as never }),
+        const found = await index.search({
+            ...(cond === true ? {} : { where: cond }),
             ...(order.keys.length === 0
                 ? {}
                 : {
@@ -553,10 +540,9 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
                           order.compare(order.values(a[2].src), order.values(b[2].src))) as never
                   }),
             // a cursor is found among all the documents in the order; a slice is Orama's
-            limit: after === undefined ? size : all,
-            offset: after === undefined ? from : 0
+            ...(after === undefined ? { limit: size, offset: from } : {})
         })
-        let ordered = found.hits.map((h) => h.id)
+        let ordered = found.ids
         if (after !== undefined) {
             const position = ordered.findIndex(
                 (id) => order.compare(order.values(index.docs.get(id)!.source), after) > 0
@@ -578,13 +564,7 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
                 ? []
                 : cond === true
                   ? [...index.docs.keys()]
-                  : (
-                        await oramaSearch(await index.database(), {
-                            where: cond as never,
-                            limit: all,
-                            offset: 0
-                        })
-                    ).hits.map((h) => h.id)
+                  : (await index.search({ where: cond })).ids
         return answer(hits, found.count, matched)
     }
 
@@ -601,7 +581,7 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
             throw new ConstraintViolationException('a document with this id exists already')
         }
         checkVersion(existing, request.ifVersion, request.id)
-        const stored = await index.put(request.id, request.document as Obj)
+        const stored = index.put(request.id, request.document as Obj)
         return { result: existing === undefined ? 'created' : 'updated', version: versionOf(stored) }
     }
 
@@ -619,7 +599,7 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
         if (JSON.stringify(merged) === JSON.stringify(existing.source)) {
             return { result: 'noop', version: versionOf(existing) }
         }
-        const stored = await index.put(request.id, merged)
+        const stored = index.put(request.id, merged)
         return { result: 'updated', version: versionOf(stored) }
     }
 
@@ -628,7 +608,7 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
         const existing = index.docs.get(request.id)
         if (existing === undefined) return { result: 'not_found' }
         checkVersion(existing, request.ifVersion, request.id)
-        await index.delete(request.id)
+        index.delete(request.id)
         return { result: 'deleted' }
     }
 
@@ -667,7 +647,7 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
                 size: Math.max(index.docs.size, 1),
                 _source: false
             })
-            for (const hit of found.hits.hits) await index.delete(hit._id!)
+            for (const hit of found.hits.hits) index.delete(hit._id!)
             return found.hits.hits.length
         },
         async bulk(operations) {

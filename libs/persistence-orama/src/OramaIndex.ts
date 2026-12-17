@@ -9,7 +9,7 @@
 // One index of the executor: an Orama database built from the definition of an Elasticsearch index — the fields it
 // declares, each indexed by Orama as the operations of the library read it — and the documents as they were written.
 
-import { create, insert, type AnyOrama } from '@orama/orama'
+import { create, insert, search, type AnyOrama } from '@orama/orama'
 import { InvalidRequestException, UnsupportedOperationException, Words } from 'wdc-persistence-domain'
 
 import { parseDate } from './dates.js'
@@ -47,6 +47,15 @@ export interface IndexedField {
 
 /** The property of the `_id`, filtered by `in`. */
 export const KEY = 'k'
+
+/** The property of the Orama document's own id (one per write), which leaves out the documents replaced or deleted. */
+const OID = 'o'
+
+/**
+ * The fewest documents replaced or deleted that build the database again: past them, a search builds it when they are
+ * more than an eighth of the documents, a write when they are more than the documents.
+ */
+const COMPACT_AFTER = 64
 
 const NUMERIC = new Set(['integer', 'long', 'short', 'byte', 'double', 'float', 'half_float', 'scaled_float'])
 
@@ -116,21 +125,39 @@ const tokenizer = {
 export interface Stored {
     readonly source: { readonly [key: string]: unknown }
     readonly seqNo: number
+    /** The id of its Orama document: of this write, left out once the document is written again or deleted. */
+    readonly oid: string
+}
+
+/** What a search asks Orama: its conditions, the words, the order and the slice; all the documents by default. */
+export interface OramaSearch {
+    readonly where?: { readonly [key: string]: unknown }
+    readonly term?: string
+    readonly properties?: readonly string[]
+    readonly tolerance?: number
+    readonly sortBy?: unknown
+    readonly limit?: number
+    readonly offset?: number
 }
 
 /**
  * An index: its definition, the Orama database, and the documents by `_id`.
  *
  * A document is never removed from Orama: Orama 3.1's index of numbers loses documents when removals and insertions
- * alternate (with ten documents or more, a `term` over a number stops matching). An overwrite or a delete marks the
- * database stale instead, and the next search builds it again from the documents ({@link database}).
+ * alternate (with ten documents or more, a `term` over a number stops matching). So the database only grows: each
+ * write inserts an Orama document of its own id (`OID`), and the one it replaces — or the one a delete removes — stays
+ * in, left out of every search by its id ({@link search}). Past {@link COMPACT_AFTER} of them, and more than an eighth
+ * of the documents, the next search builds the database again from the documents as they are (more than the
+ * documents, the write that passes them).
  */
 export class OramaIndex {
     readonly fields: ReadonlyMap<string, IndexedField>
     readonly docs = new Map<string, Stored>()
     readonly #schema: { [prop: string]: string }
     #db: AnyOrama
-    #stale = false
+    /** The ids of the Orama documents replaced or deleted, still in the database. */
+    #left: string[] = []
+    #nextOid = 1
     /** Counts the writes, so a point in time can tell the index changed under it. */
     writes = 0
     #seqNo = 0
@@ -144,7 +171,7 @@ export class OramaIndex {
     ) {
         const found: IndexedField[] = []
         fieldsOf((mappings['properties'] ?? {}) as Definition, '', found)
-        const schema: { [prop: string]: string } = { [KEY]: 'enum' }
+        const schema: { [prop: string]: string } = { [KEY]: 'enum', [OID]: 'enum' }
         const hasOf = new Map<string, string>()
         const fields = new Map<string, IndexedField>()
         found.forEach((field, i) => {
@@ -178,15 +205,37 @@ export class OramaIndex {
         return create({ schema: this.#schema as never, components: { tokenizer } })
     }
 
-    /** The Orama database of the documents as they are now: built again when a write left it stale. */
-    async database(): Promise<AnyOrama> {
-        if (this.#stale) {
-            const db = this.#create()
-            for (const [id, stored] of this.docs) await insert(db, this.#oramaDoc(id, stored.source) as never)
-            this.#db = db
-            this.#stale = false
+    /** The Orama documents replaced or deleted, still in the database (for the tests and the measures). */
+    get left(): number {
+        return this.#left.length
+    }
+
+    /** The database built again from the documents as they are: none replaced or deleted. */
+    #compact(): void {
+        const db = this.#create()
+        for (const [id, stored] of this.docs) insertNow(db, this.#oramaDoc(id, stored.oid, stored.source))
+        this.#db = db
+        this.#left = []
+    }
+
+    /**
+     * Orama's search over the documents as they are now — those replaced or deleted left out by their Orama ids — with
+     * the `_id`s it found, in its order, and how many.
+     */
+    async search(asked: OramaSearch): Promise<{ readonly ids: string[]; readonly count: number }> {
+        if (this.#left.length > Math.max(COMPACT_AFTER, this.docs.size / 8)) this.#compact()
+        const live = this.#left.length === 0 ? undefined : { not: { [OID]: { in: this.#left } } }
+        const where = live === undefined ? asked.where : asked.where === undefined ? live : { and: [asked.where, live] }
+        const found = await search(this.#db, {
+            ...asked,
+            ...(where === undefined ? {} : { where }),
+            limit: asked.limit ?? Math.max(this.docs.size + this.#left.length, 1),
+            offset: asked.offset ?? 0
+        } as never)
+        return {
+            ids: found.hits.map((h) => (h.document as unknown as { readonly [KEY]: string })[KEY]),
+            count: found.count
         }
-        return this.#db
     }
 
     field(path: string): IndexedField | undefined {
@@ -205,8 +254,8 @@ export class OramaIndex {
     }
 
     /** The Orama document of a source: the indexed values of each field, and the source kept whole. */
-    #oramaDoc(id: string, source: { readonly [key: string]: unknown }): { [prop: string]: unknown } {
-        const doc: { [prop: string]: unknown } = { id, [KEY]: id, src: source }
+    #oramaDoc(id: string, oid: string, source: { readonly [key: string]: unknown }): { [prop: string]: unknown } {
+        const doc: { [prop: string]: unknown } = { id: oid, [KEY]: id, [OID]: oid, src: source }
         for (const field of this.fields.values()) {
             const value = valueAt(source, field.source)
             if (field.has !== undefined) doc[field.has] = present(value)
@@ -221,29 +270,47 @@ export class OramaIndex {
         return doc
     }
 
-    async put(id: string, source: { readonly [key: string]: unknown }): Promise<Stored> {
-        const doc = this.#oramaDoc(id, source)
-        if (!this.docs.has(id) && this.docs.size >= this.maxDocuments) {
+    put(id: string, source: { readonly [key: string]: unknown }): Stored {
+        const existing = this.docs.get(id)
+        const oid = String(this.#nextOid)
+        const doc = this.#oramaDoc(id, oid, source)
+        if (existing === undefined && this.docs.size >= this.maxDocuments) {
             throw new InvalidRequestException(
                 `the index ${this.name} holds up to ${this.maxDocuments} documents in the browser (maxDocuments)`
             )
         }
-        // an overwrite rebuilds the database at the next search; a new document goes straight in (unless it is stale)
-        if (this.docs.has(id)) this.#stale = true
-        else if (!this.#stale) await insert(this.#db, doc as never)
-        const stored = { source, seqNo: ++this.#seqNo }
+        // the document goes in as a new one; the one it replaces stays, left out of the searches
+        insertNow(this.#db, doc)
+        this.#nextOid++
+        const stored = { source, seqNo: ++this.#seqNo, oid }
         this.docs.set(id, stored)
         for (const folded of this.#folded.values()) folded.set(id, source)
         this.writes++
+        if (existing !== undefined) this.#leave(existing)
         return stored
     }
 
-    async delete(id: string): Promise<void> {
-        this.#stale ||= this.docs.has(id)
+    delete(id: string): void {
+        const existing = this.docs.get(id)
         this.docs.delete(id)
         for (const folded of this.#folded.values()) folded.delete(id)
         this.writes++
+        if (existing !== undefined) this.#leave(existing)
     }
+
+    /** An Orama document replaced or deleted: left out of the searches; past as many as the documents, compacted. */
+    #leave(stored: Stored): void {
+        this.#left.push(stored.oid)
+        if (this.#left.length > Math.max(COMPACT_AFTER, this.docs.size)) this.#compact()
+    }
+}
+
+/**
+ * A document inserted at once. The components of the index are synchronous, so Orama inserts synchronously: no other
+ * request runs between the steps of a write or of building the database again.
+ */
+function insertNow(db: AnyOrama, doc: { [prop: string]: unknown }): void {
+    if (insert(db, doc as never) instanceof Promise) throw new Error('Orama inserted a document asynchronously')
 }
 
 /** The value Orama indexes for a field: texts as a list, a date in epoch milliseconds, the words as one text. */

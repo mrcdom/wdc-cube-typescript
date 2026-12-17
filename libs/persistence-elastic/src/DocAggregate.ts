@@ -200,8 +200,8 @@ export async function runAggregate<G extends string, M extends string>(
         return field
     }
     const declared = groupsOf(spec, resolve)
-    const plans = plansOf(spec, resolve)
-    if (declared.length === 0 && plans.length === 0) {
+    const named = plansOf(spec, resolve)
+    if (declared.length === 0 && named.length === 0) {
         throw new InvalidRequestException('aggregate: nothing to select')
     }
     if (scopes.size > 1) {
@@ -210,7 +210,8 @@ export async function runAggregate<G extends string, M extends string>(
         )
     }
     const scope: Scope = [...scopes][0]
-    // over a nested list, a case key's conditions are over its elements: read inside the list, unwrapped
+    // over a nested list, the conditions of a case key and of a filtered measure are over its elements: read inside
+    // the list, unwrapped (a `nested` query there would ask for elements of the element)
     const groups =
         scope === undefined
             ? declared
@@ -219,8 +220,22 @@ export async function runAggregate<G extends string, M extends string>(
                       ? g
                       : {
                             ...g,
-                            conditions: g.conditions!.map((c) => overElements(c, scope, g.name)),
-                            none: overElements(g.none!, scope, g.name)
+                            conditions: g.conditions!.map((c) => overElements(c, scope, `the case key ${g.name}`)),
+                            none: overElements(g.none!, scope, `the case key ${g.name}`)
+                        }
+              )
+    const plans =
+        scope === undefined
+            ? named
+            : named.map((p) =>
+                  p.measure.where === undefined
+                      ? p
+                      : {
+                            ...p,
+                            measure: {
+                                ...p.measure,
+                                where: overElements(p.measure.where, scope, `the filtered measure ${p.name}`)
+                            }
                         }
               )
     const names = [...groups.map((g) => g.name), ...plans.map((p) => p.name)]
@@ -676,15 +691,16 @@ export function elementConditions(query: EsQuery, path: string): EsQuery[] {
 }
 
 /**
- * A case's condition read inside the nested list at `path`: its `nested` clauses on that path unwrapped, since inside
- * the list a clause is over the element. Every field it names must be the element's (`path.field`).
+ * A condition of a case or of a filtered measure (`of`, which one) read inside the nested list at `path`: its `nested`
+ * clauses on that path unwrapped, since inside the list a clause is over the element. Every field it names must be the
+ * element's (`path.field`).
  *
  * @throws InvalidRequestException if it names a field of the document, or another list
  */
-export function overElements(query: EsQuery, path: string, name: string): EsQuery {
+export function overElements(query: EsQuery, path: string, of: string): EsQuery {
     const refuse = (what: string): never => {
         throw new InvalidRequestException(
-            `aggregate: the case key ${name}, over the elements of ${path}, takes conditions over them, not ${what}`
+            `aggregate: ${of}, over the elements of ${path}, takes conditions over them, not ${what}`
         )
     }
     const walk = (q: EsQuery): EsQuery => {

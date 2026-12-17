@@ -49,9 +49,18 @@ runs in a modern browser and on Node 20.19 or later.
 - **Words:** `matchingWords`, with the domain's rule (`Words`) as Orama's tokenizer, so the answers match
   Elasticsearch's and PostgreSQL's. Each word asked is one Orama search over the beginnings of the words. The library
   intersects them itself, because Orama's own search of several words drops documents for a word of one letter.
+- **Nested lists:** a `nested` query (`nested(list).where(...)`), also inside a `bool`'s `filter`, `must`, `should`
+  and `must_not`: a document matches when one element matches the whole clause — the conditions on one element, not
+  across elements, as in Elasticsearch. Orama indexes documents, not the objects of their lists, so the executor reads
+  the elements of every document itself, with the clauses meaning what they mean outside a list: equality and lists,
+  number and date ranges, presence, `bool`, the folded `prefix` and `*text*` `wildcard`, and the words (`match`,
+  with the domain's `Words`). A field of the elements named outside a `nested` matches nothing, as in Elasticsearch.
 - **Order:** every key of the `sort`, ordered by Orama with the library's comparator. A keyword is ordered by code
   point, as Elasticsearch orders it; a field with the `wdc_sort` normalizer is ordered case and accents aside. The
-  blanks go where the clause puts them, and the id breaks the ties.
+  blanks go where the clause puts them, and the id breaks the ties. A field of a nested list
+  (`nested(list).asc(name, { where, mode, missing })`) is ordered by the elements that match the nested sort's
+  `filter`, read by its `mode` (`min`, `max`, `sum`, `avg`), with its `missing`; its value is in the hit's `sort`, so
+  the cursor and the stream read it as any other. The values of each document are read once a search.
 - **Slices and cursors:** `from`/`size`, the exact total, and `search_after` (the cursor of `fetchAfter`), found
   among the documents in the order.
 - **The semi-join and distinct values:** a `terms` aggregation over a keyword, a number, a date or a boolean (by count,
@@ -75,6 +84,12 @@ runs in a modern browser and on Node 20.19 or later.
   `createIndex` builds the index from the definition `toIndexMapping()` gives.
 - **The size:** Orama holds every index in memory, about 7 MB for a thousand short documents. An index takes up to
   `maxDocuments` (5 000 by default); a write past it is refused.
+- **The cost of a nested list:** its elements are not in Orama's index, so a `nested` clause and a nested order read
+  every document of the index, in JavaScript. For 5 000 products with 4 stock levels each (Node 24, Apple M4 Max),
+  measured over the compiled library: indexed in about 36 ms and 10 MB of heap; the products of a unit with a status,
+  ordered by the unit's stock summed (`missing: 0`) and its minimum, a first step of 50 in about 4 ms (the count alone
+  1.5 ms); a step of 50 past the first 2 500, with no filter, in about 8 ms; the whole order as a stream in steps of
+  1 000, in 50 ms. `nested.test.ts` checks the same with loose bounds.
 
 ## What it refuses
 
@@ -82,7 +97,10 @@ runs in a modern browser and on Node 20.19 or later.
 | -------------------------------------------------------------- | ---------------------------------------- |
 | a pattern: `like`, `ilike`, `containing`, `startingWith`       | `wildcard on the keyword field …`        |
 | a range over a text (`name >= 'J'`)                            | `range over the keyword field …`         |
-| a criterion inside a nested list                               | `nested`                                 |
+| a nested list read by criteria, an order or a slice            | `inner_hits (…)`                         |
+| a nested list inside a nested list                              | `the nested list … inside the nested list …` |
+| inside a `nested`: `ids`, `regexp`, a join, another `nested`   | `ids inside the nested list …`           |
+| a nested sort with `max_children` or a `nested` of its own     | `a nested sort with max_children`        |
 | the relations of a parent-child join                           | `a parent-child join`, at `createIndex`  |
 | `aggregate` (groups and measures)                              | `the composite aggregation` (or `filter`) |
 | a number or date field with many values                        | `a number field with many values`        |
@@ -94,11 +112,17 @@ repositories pass. The 7 checks of the writes suite all pass, versioned. Of the 
 same answers here, and 14 are refused with the feature they need: patterns, ranges over text, and aggregates. Three of those use a pattern only on the way to what they check (an OR
 across fields, `anyOf`, `fetchAndCount`). `orama.test.ts` checks the same without the pattern, together with the
 words, the order of every kind, cursors, dates, the semi-join, a stream, the writes and the refusals, over a synthetic
-index of books.
+index of books; `nested.test.ts` the criteria and the order over a nested list, against the same computation in
+JavaScript, over products with their stock per unit, and their cost over 5 000 of them.
 
 ## Changelog
 
 ### Unreleased
+
+Added: the criteria over a nested list (`nested`), an element matching the whole clause, also inside a `bool`; and the
+order by a field of a nested list, of the elements that match its `filter`, by `min`, `max`, `sum` or `avg`, with its
+`missing`, through the cursor and the stream. The elements read by criteria or a slice (`inner_hits`) are still
+refused, by name.
 
 Added: the folded patterns (`startingWithFolded`, `containingFolded`) on a field with a folded subfield, and the
 requests marked `not()` and `either()`, through the `bool` they become.

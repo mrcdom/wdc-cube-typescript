@@ -12,6 +12,8 @@ import {
     ConstraintViolationException,
     InvalidRequestException,
     Measure,
+    ProjectionList,
+    ProjectionValues,
     TextCriterion,
     UnsupportedOperationException
 } from 'wdc-persistence-domain'
@@ -98,6 +100,7 @@ const BOOKS: Book[] = [
     { id: 'b5', title: 'Árvore', year: 2010, price: 30, published: '2010-12-31', tags: [] }
 ]
 
+const PV = ProjectionValues.INSTANCE
 const ids = (books: readonly Book[]) => books.map((b) => b.id)
 const words = (text: string) => {
     const c = new TextCriterion<object>({}, 'title')
@@ -225,16 +228,17 @@ describe('Orama: reading', () => {
         )
     })
 
-    it('refused by name: a pattern, a range over text, a nested criterion, an aggregate', async () => {
+    it('refused by name: a pattern, a range over text, a nested list read by criteria, an aggregate', async () => {
         await expect(DOCS.fetch(null, { wildcard: { 'title.keyword': { value: 'A*' } } })).rejects.toThrow(
             UnsupportedOperationException
         )
         await expect(DOCS.fetch(null, { range: { author: { gt: 'A' } } })).rejects.toThrow(
             /range over the keyword field author/
         )
-        await expect(DOCS.fetch(null, DOCS.nested('notes').where({ term: { 'notes.text': 'x' } }))).rejects.toThrow(
-            /nested/
-        )
+        // a nested criterion is answered (nested.test.ts); the elements read by criteria or a slice (inner_hits) are not
+        await expect(
+            DOCS.fetch({ id: PV.str, notes: new ProjectionList({ text: PV.str }).withLimit(1) }, null)
+        ).rejects.toThrow(/inner_hits/)
         await expect(
             DOCS.aggregate({ groupBy: { author: 'author' }, measures: { n: Measure.count() } })
         ).rejects.toThrow(UnsupportedOperationException)

@@ -13,6 +13,10 @@ import { create, insert, type AnyOrama } from '@orama/orama'
 import { InvalidRequestException, UnsupportedOperationException, Words } from 'wdc-persistence-domain'
 
 import { parseDate } from './dates.js'
+import { FoldedIndex } from './FoldedIndex.js'
+import { present, textOf, valueAt } from './values.js'
+
+export { present, textOf, valueAt } from './values.js'
 
 export const BACKEND = 'orama'
 
@@ -108,27 +112,6 @@ const tokenizer = {
     tokenize: (raw: string) => Words.split(raw)
 }
 
-/** The value at a dotted path: a key with the dots, or the inner objects. */
-export function valueAt(source: unknown, path: string): unknown {
-    if (typeof source !== 'object' || source === null) return undefined
-    const record = source as { [key: string]: unknown }
-    if (path in record) return record[path]
-    const dot = path.indexOf('.')
-    return dot < 0 ? undefined : valueAt(record[path.slice(0, dot)], path.slice(dot + 1))
-}
-
-/** A value as the text a keyword holds: a text as it is, a number or a boolean written, anything else as JSON. */
-export function textOf(value: unknown): string {
-    if (typeof value === 'string') return value
-    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value)
-    return JSON.stringify(value) ?? ''
-}
-
-/** Whether a value is there: not null, not absent, not an empty list. */
-export function present(value: unknown): boolean {
-    return value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)
-}
-
 /** A document as it was written, with its version. */
 export interface Stored {
     readonly source: { readonly [key: string]: unknown }
@@ -151,6 +134,8 @@ export class OramaIndex {
     /** Counts the writes, so a point in time can tell the index changed under it. */
     writes = 0
     #seqNo = 0
+    /** The folded values of the fields with the `wdc_sort` normalizer, by source: built at the first folded pattern. */
+    readonly #folded = new Map<string, FoldedIndex>()
 
     constructor(
         readonly name: string,
@@ -208,6 +193,17 @@ export class OramaIndex {
         return this.fields.get(path)
     }
 
+    /** The folded values of a field's source, for its folded patterns: built from the documents the first time. */
+    folded(field: IndexedField): FoldedIndex {
+        let folded = this.#folded.get(field.source)
+        if (folded === undefined) {
+            folded = new FoldedIndex(field.source)
+            for (const [id, stored] of this.docs) folded.set(id, stored.source)
+            this.#folded.set(field.source, folded)
+        }
+        return folded
+    }
+
     /** The Orama document of a source: the indexed values of each field, and the source kept whole. */
     #oramaDoc(id: string, source: { readonly [key: string]: unknown }): { [prop: string]: unknown } {
         const doc: { [prop: string]: unknown } = { id, [KEY]: id, src: source }
@@ -237,6 +233,7 @@ export class OramaIndex {
         else if (!this.#stale) await insert(this.#db, doc as never)
         const stored = { source, seqNo: ++this.#seqNo }
         this.docs.set(id, stored)
+        for (const folded of this.#folded.values()) folded.set(id, source)
         this.writes++
         return stored
     }
@@ -244,6 +241,7 @@ export class OramaIndex {
     async delete(id: string): Promise<void> {
         this.#stale ||= this.docs.has(id)
         this.docs.delete(id)
+        for (const folded of this.#folded.values()) folded.delete(id)
         this.writes++
     }
 }

@@ -29,7 +29,7 @@ import { compileAggregations, type AggregationContext, type Row } from './Aggreg
 import { asList, clauseValue, containsPattern, single, unsupported, type Obj } from './clauses.js'
 import { parseDate } from './dates.js'
 import { ElementMatcher, elementsOf, type ElementTest } from './ElementMatcher.js'
-import { KEY, OramaIndex, present, textOf, valueAt, type IndexedField, type Stored } from './OramaIndex.js'
+import { KEY, OramaIndex, textOf, valueAt, type IndexedField, type Stored } from './OramaIndex.js'
 
 /** The options of {@link oramaExecutor}. */
 export interface OramaExecutorOptions {
@@ -118,19 +118,16 @@ class Translator {
     }
 
     /**
-     * The documents whose folded value (a keyword subfield with the `wdc_sort` normalizer) passes the test: a prefix, or
-     * a `*text*` wildcard, over the values the documents hold, folded as the normalizer folds them.
+     * The documents whose folded value (a keyword subfield with the `wdc_sort` normalizer) starts with the text, or holds
+     * it (a `*text*` wildcard): the values the documents hold, folded as the normalizer folds them, read from the
+     * index's `FoldedIndex`.
      */
-    #folded(path: string, kind: string, test: (folded: string) => boolean): Cond {
+    #folded(path: string, kind: 'prefix' | 'wildcard', text: string): Cond {
         const field = this.#field(path)
         if (field === undefined) return false
         if (field.kind !== 'sort') throw unsupported(`${kind} on the ${field.kind} field ${path}`)
-        const ids: string[] = []
-        for (const [id, stored] of this.index.docs) {
-            const raw = valueAt(stored.source, field.source)
-            const values = Array.isArray(raw) ? raw : [raw]
-            if (values.some((v) => present(v) && test(Words.fold(textOf(v))))) ids.push(id)
-        }
+        const folded = this.index.folded(field)
+        const ids = kind === 'prefix' ? folded.startingWith(text) : folded.containing(text)
         return ids.length === 0 ? false : { [KEY]: { in: ids } }
     }
 
@@ -202,13 +199,13 @@ class Translator {
             case 'prefix': {
                 const [path, params] = single(body, 'prefix')
                 const asked = textOf(clauseValue(params, 'prefix'))
-                return this.#folded(path, 'prefix', (folded) => folded.startsWith(asked))
+                return this.#folded(path, 'prefix', asked)
             }
             case 'wildcard': {
                 const [path, params] = single(body, 'wildcard')
                 const inner = containsPattern(textOf(clauseValue(params, 'wildcard')))
                 if (inner === undefined) throw unsupported('a wildcard other than *text*')
-                return this.#folded(path, 'wildcard', (folded) => folded.includes(inner))
+                return this.#folded(path, 'wildcard', inner)
             }
             case 'nested':
                 return this.#nested(body as Obj)

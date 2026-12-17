@@ -30,6 +30,13 @@ export interface IndexedField {
     readonly has?: string
     /** The format of a date field, which its texts are parsed with. */
     readonly format?: string
+    /**
+     * The path of the nested list whose elements hold the field (`levels` for `levels.quantity`): Orama does not
+     * index it, the executor reads it from the elements.
+     */
+    readonly list?: string
+    /** The path of its value inside an element of {@link list} (`quantity`). */
+    readonly inner?: string
 }
 
 /** The property of the `_id`, filtered by `in`. */
@@ -50,20 +57,28 @@ function kindOf(def: Definition): FieldKind {
     return 'other'
 }
 
-/** The fields of a definition's properties, its subfields among them. */
-function fieldsOf(properties: Definition, prefix: string, out: IndexedField[]): void {
+/**
+ * The fields of a definition's properties, its subfields among them; those of the elements of a nested list (`list`)
+ * with the list and their path inside an element.
+ */
+function fieldsOf(properties: Definition, prefix: string, out: IndexedField[], list?: string): void {
     for (const [name, value] of Object.entries(properties)) {
         const def = value as Definition
         const path = prefix + name
         const type = def['type'] as string | undefined
         if (def['properties'] !== undefined && (type === undefined || type === 'object')) {
-            fieldsOf(def['properties'] as Definition, `${path}.`, out)
+            fieldsOf(def['properties'] as Definition, `${path}.`, out, list)
             continue
         }
         const format = typeof def['format'] === 'string' ? def['format'] : undefined
-        out.push({ path, source: path, kind: kindOf(def), ...(format === undefined ? {} : { format }) })
+        const element = list === undefined ? {} : { list, inner: path.slice(list.length + 1) }
+        out.push({ path, source: path, kind: kindOf(def), ...(format === undefined ? {} : { format }), ...element })
         for (const [sub, subDef] of Object.entries((def['fields'] ?? {}) as Definition)) {
-            out.push({ path: `${path}.${sub}`, source: path, kind: kindOf(subDef as Definition) })
+            out.push({ path: `${path}.${sub}`, source: path, kind: kindOf(subDef as Definition), ...element })
+        }
+        // the elements of a nested list: read by the executor, one element at a time
+        if (type === 'nested' && def['properties'] !== undefined) {
+            fieldsOf(def['properties'] as Definition, `${path}.`, out, path)
         }
     }
 }
@@ -138,7 +153,8 @@ export class OramaIndex {
         const hasOf = new Map<string, string>()
         const fields = new Map<string, IndexedField>()
         found.forEach((field, i) => {
-            const type = ORAMA_TYPE[field.kind]
+            // Orama indexes the fields of the document; those of the elements of a nested list are read from them
+            const type = field.list === undefined ? ORAMA_TYPE[field.kind] : undefined
             let has = hasOf.get(field.source)
             if (has === undefined && type !== undefined) {
                 has = `h${hasOf.size}`

@@ -99,6 +99,94 @@ describe.skipIf(!ES_URL)('relations — Elasticsearch (WDC_ES_URL)', () => {
         expect(any).toBe(seed.schools.filter((s) => s.rooms.length > 0).length)
     })
 
+    it('an order by a field of a nested list, of the elements that match: every mode, the missing, the cursor', async () => {
+        const { SCHOOLS } = docs
+        const rooms = SCHOOLS.nested('rooms')
+        const floor2 = { term: { [rooms.field('floor').exact]: 2 } }
+        type Mode = 'min' | 'max' | 'sum' | 'avg'
+        const reduce = (values: number[], mode: Mode) =>
+            values.length === 0
+                ? null
+                : mode === 'min'
+                  ? Math.min(...values)
+                  : mode === 'max'
+                    ? Math.max(...values)
+                    : mode === 'sum'
+                      ? values.reduce((a, b) => a + b, 0)
+                      : values.reduce((a, b) => a + b, 0) / values.length
+        /** The ids in the order SQL gives: `(SELECT agg(seats) … WHERE floor = 2)`, its NULLs placed, then the id. */
+        const expected = (desc: boolean, mode: Mode, missing?: number, nulls?: 'first' | 'last') => {
+            const nullsLast = (nulls ?? (desc ? 'first' : 'last')) === 'last'
+            const keyed = seed.schools.map((s) => ({
+                id: s.id,
+                key:
+                    reduce(
+                        s.rooms.filter((r) => r.floor === 2).map((r) => r.seats),
+                        mode
+                    ) ??
+                    missing ??
+                    null
+            }))
+            return keyed
+                .sort((a, b) => {
+                    if (a.key === null || b.key === null) {
+                        if (a.key !== b.key) return (a.key === null) === nullsLast ? 1 : -1
+                    } else if (a.key !== b.key) {
+                        return desc ? b.key - a.key : a.key - b.key
+                    }
+                    return a.id < b.id ? -1 : 1
+                })
+                .map((k) => k.id)
+        }
+        let cases = 0
+        for (const desc of [false, true]) {
+            for (const mode of ['min', 'max', 'sum', 'avg'] as const) {
+                for (const variant of [{}, { missing: 0 }, { nulls: 'first' as const }, { nulls: 'last' as const }]) {
+                    const missing = 'missing' in variant ? variant.missing : undefined
+                    const nulls = 'nulls' in variant ? variant.nulls : undefined
+                    let sort = (desc ? rooms.desc : rooms.asc)('seats', { where: floor2, mode, missing })
+                    if (nulls === 'first') sort = sort.nullsFirst()
+                    if (nulls === 'last') sort = sort.nullsLast()
+                    const want = expected(desc, mode, missing, nulls)
+                    const what = `${desc ? 'desc' : 'asc'} ${mode} ${JSON.stringify(variant)}`
+                    expect(ids(await SCHOOLS.fetch({ id: PV.str }, null, { ...all, orderBy: [sort] })), what).toEqual(
+                        want
+                    )
+                    // the cursor: the sort values of the nested sort and the id, step by step
+                    const walked: (string | undefined)[] = []
+                    let after: string | null = null
+                    do {
+                        const step: Awaited<ReturnType<typeof SCHOOLS.fetchAfter>> = await SCHOOLS.fetchAfter(
+                            { id: PV.str },
+                            null,
+                            { orderBy: [sort], after, limit: 4 }
+                        )
+                        walked.push(...ids(step.items))
+                        after = step.next
+                    } while (after !== null)
+                    expect(walked, `${what}, by the cursor`).toEqual(want)
+                    cases++
+                }
+            }
+        }
+        expect(cases).toBe(32)
+        // a stream over a point in time, in the same order
+        const sort = rooms.desc('seats', { where: floor2, mode: 'sum', missing: 0 })
+        const streamed: (string | undefined)[] = []
+        for await (const s of SCHOOLS.stream({ id: PV.str }, null, { max: 100, batch: 7, orderBy: [sort] })) {
+            streamed.push(s.id)
+        }
+        expect(streamed).toEqual(expected(true, 'sum', 0))
+        // the order with the criterion on the same element: the schools with a room on floor 2, by those rooms
+        const where = rooms.where(floor2)
+        const some = await SCHOOLS.fetch({ id: PV.str }, where, {
+            ...all,
+            orderBy: [rooms.asc('seats', { where: floor2 })]
+        })
+        const withRoom = new Set(seed.schools.filter((s) => s.rooms.some((r) => r.floor === 2)).map((s) => s.id))
+        expect(ids(some)).toEqual(expected(false, 'min').filter((id) => withRoom.has(id)))
+    })
+
     it('a nested list asked whole comes from _source, in the order the document holds it', async () => {
         const { SCHOOLS } = docs
         executor.sent.length = 0

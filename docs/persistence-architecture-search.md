@@ -33,7 +33,10 @@ letters and digits, without accents or case) and declares analyzers that follow 
 **The projection becomes `_source`, and relations come in the same request.** Only the projected fields are read.
 A nested list is read from the document itself, or through `inner_hits` when it has its own criteria, order or slice;
 a parent or child document comes through `has_parent`/`has_child` with `inner_hits`; a reference to another index is
-read in a second request, in batch, for the whole page.
+read in a second request, in batch, for the whole page. A criterion over a nested list is a `nested` query — one
+element must match all of it — and an order by a field of its elements is a nested sort over the elements that match
+a condition, read by `min`, `max`, `sum` or `avg`, the documents without one placed as SQL places a `NULL` or given a
+value: SQL's correlated subquery over a child table.
 
 **The slice keeps the guarantees of SQL.** The order always ends on the id, so equal values never swap between
 pages. A fetch asks for one row more than the cap and fails if it comes, rather than being cut. `fetchAfter`
@@ -70,8 +73,9 @@ mapping it sends the sequence number of what was read, and a document changed in
 hands them to an `EsExecutor`: `elasticExecutor(client)` sends them to an Elasticsearch 9 cluster, and
 `oramaExecutor()` of `wdc-persistence-orama` answers them with [Orama](https://github.com/oramasearch/orama), in
 memory, in the browser. Orama answers the common part (filters, word search, order, cursor, export, value lists and
-writes with versions) and refuses the rest with `UnsupportedOperationException`: text patterns, ranges over keywords,
-criteria inside nested lists, parent-child relations and most aggregates.
+writes with versions); the criteria and the order over a nested list, which Orama does not index, the executor reads
+from the documents themselves. It refuses the rest with `UnsupportedOperationException`: text patterns, ranges over
+keywords, a nested list read by criteria or a slice (`inner_hits`), parent-child relations and most aggregates.
 
 ## Design decisions
 

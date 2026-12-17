@@ -167,6 +167,22 @@ class EsBookSearch extends BookSearch {
 }
 ```
 
+A document that holds a list of objects searched one by one — the stock of a product per store, as a nested list
+(`addNestedList`) — is filtered and ordered through `nested(list)`. The condition is on one element (a level of the
+store with that status, not a level of the store and another with the status), and the order reads the elements of
+the store, summed, a product with none as 0 — what SQL writes as an `EXISTS` and a correlated subquery:
+
+```ts
+const levels = PRODUCT_DOCS.nested('levels')
+const store = { term: { 'levels.store': c.store } }
+const status = T.translate(levels.field('status'), c.status())
+const where = status === null ? null : levels.where(T.and([store, status]))
+const orderBy = [levels.asc('quantity', { where: store, mode: 'sum', missing: 0 })]
+```
+
+Without `missing`, a product with no element of the store is a missing value, last ascending and first descending as
+in SQL; `nullsFirst()`/`nullsLast()` change it. The cursor and the stream work with this order as with any other.
+
 ## 5. Filling the index (back end)
 
 When the index is the only store, the mapping writes it directly: `insert`, `save` (insert or replace), `update`
@@ -234,8 +250,9 @@ search = oramaExecutor()
 ```
 
 Orama holds the index in memory and takes the same requests. It refuses, with `UnsupportedOperationException`, what
-it cannot do the same way: text patterns (`LIKE`), ranges over keywords, criteria inside nested lists, parent-child
-relations and most aggregates. See the [README of `wdc-persistence-orama`](../libs/persistence-orama/README.md).
+it cannot do the same way: text patterns (`LIKE`), ranges over keywords, a nested list read by criteria or a slice
+(`inner_hits`), parent-child relations and most aggregates. The criteria and the order over a nested list it answers,
+reading the elements of the documents itself. See the [README of `wdc-persistence-orama`](../libs/persistence-orama/README.md).
 
 ## 7. The search use cases
 

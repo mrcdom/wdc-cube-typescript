@@ -11,7 +11,6 @@ import {
     ConcurrentUpdateException,
     ConstraintViolationException,
     InvalidRequestException,
-    UnsupportedOperationException,
     Words
 } from 'wdc-persistence-domain'
 import type {
@@ -26,8 +25,10 @@ import type {
     EsWriteResult
 } from 'wdc-persistence-elastic'
 
+import { asList, clauseValue, containsPattern, single, unsupported, type Obj } from './clauses.js'
 import { parseDate } from './dates.js'
-import { BACKEND, KEY, OramaIndex, present, textOf, valueAt, type IndexedField, type Stored } from './OramaIndex.js'
+import { ElementMatcher, elementsOf, type ElementTest } from './ElementMatcher.js'
+import { KEY, OramaIndex, present, textOf, valueAt, type IndexedField, type Stored } from './OramaIndex.js'
 
 /** The options of {@link oramaExecutor}. */
 export interface OramaExecutorOptions {
@@ -36,10 +37,6 @@ export interface OramaExecutorOptions {
 }
 
 const PRIMARY_TERM = 1
-
-function unsupported(feature: string): UnsupportedOperationException {
-    return new UnsupportedOperationException(feature, BACKEND)
-}
 
 // :: Conditions — Orama's `where`, with every document and no document apart (Orama has no literal for them)
 
@@ -62,23 +59,14 @@ function not(cond: Cond): Cond {
     return cond === true ? false : cond === false ? true : { not: cond }
 }
 
-type Obj = { readonly [key: string]: unknown }
-
-const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : [value])
-
-/** The single field and its parameters of a clause such as `{ term: { field: value } }`. */
-function single(body: unknown, clause: string): [string, unknown] {
-    const entries = Object.entries((body ?? {}) as Obj)
-    if (entries.length !== 1) throw new InvalidRequestException(`${clause} takes one field`)
-    return entries[0]!
-}
-
 /** Translates the clauses the library sends into Orama's conditions; the word searches run on the way. */
 class Translator {
     constructor(private readonly index: OramaIndex) {}
 
+    /** A field of the document; one of the elements of a nested list is none here: outside a `nested`, it matches nothing. */
     #field(path: string): IndexedField | undefined {
-        return this.index.field(path)
+        const field = this.index.field(path)
+        return field?.list === undefined ? field : undefined
     }
 
     /** The condition of a value of a field: equal to it, as `term` compares. */
@@ -221,10 +209,32 @@ class Translator {
                 if (inner === undefined) throw unsupported('a wildcard other than *text*')
                 return this.#folded(path, 'wildcard', (folded) => folded.includes(inner))
             }
+            case 'nested':
+                return this.#nested(body as Obj)
             default:
-                // regexp, fuzzy, nested, has_child, has_parent, geo…: no index of Orama answers them
+                // regexp, fuzzy, has_child, has_parent, geo…: no index of Orama answers them
                 throw unsupported(kind)
         }
+    }
+
+    /**
+     * The documents with an element of the list that matches the whole query — the conditions on one element, not
+     * across elements — read from the documents, as the folded patterns are.
+     */
+    #nested(body: Obj): Cond {
+        const path = String(body['path'])
+        if (body['inner_hits'] !== undefined) throw unsupported(`inner_hits (the elements of ${path} read by criteria)`)
+        const list = this.index.field(path)
+        if (list === undefined || list.kind !== 'nested') {
+            throw new InvalidRequestException(`[nested] ${path} is not a nested list of ${this.index.name}`)
+        }
+        if (list.list !== undefined) throw unsupported(`the nested list ${path} inside the nested list ${list.list}`)
+        const test = new ElementMatcher(this.index, path).compile(body['query'] as EsQuery | undefined)
+        const ids: string[] = []
+        for (const [id, stored] of this.index.docs) {
+            if (elementsOf(stored.source, path).some(test)) ids.push(id)
+        }
+        return ids.length === 0 ? false : { [KEY]: { in: ids } }
     }
 
     async #bool(body: Obj): Promise<Cond> {
@@ -243,10 +253,15 @@ class Translator {
 
 // :: Order — the clauses of a `sort`, as Elasticsearch orders and reports them
 
+type Mode = 'min' | 'max' | 'sum' | 'avg'
+
 interface SortKey {
     readonly field: IndexedField
     readonly desc: boolean
     readonly missing: unknown
+    readonly mode: Mode
+    /** A field of a nested list: the test of the elements the order reads. */
+    readonly elements?: ElementTest
 }
 
 function compareText(a: string, b: string): number {
@@ -267,8 +282,12 @@ function compareValues(a: unknown, b: unknown): number {
     return compareText(String(a), String(b))
 }
 
+const MODES: ReadonlySet<string> = new Set(['min', 'max', 'sum', 'avg'])
+
 class Order {
     readonly keys: readonly SortKey[]
+    /** The values of each document in this order, read once a search: a sort compares a document many times. */
+    readonly #memo = new WeakMap<object, (number | string | null)[]>()
 
     constructor(index: OramaIndex, sort: readonly EsSortClause[] | undefined) {
         this.keys = (sort ?? []).map((clause) => {
@@ -284,13 +303,42 @@ class Order {
             ) {
                 throw new InvalidRequestException(`no field ${path} to order by in ${index.name}`)
             }
-            return { field, desc: params.order === 'desc', missing: params.missing ?? '_last' }
+            const desc = params.order === 'desc'
+            const mode = params.mode ?? (desc ? 'max' : 'min')
+            if (!MODES.has(mode)) throw unsupported(`the sort mode ${mode}`)
+            if ((mode === 'sum' || mode === 'avg') && field.kind !== 'number') {
+                throw new InvalidRequestException(`the sort mode ${mode} of the ${field.kind} field ${path}`)
+            }
+            const key = { field, desc, missing: params.missing ?? '_last', mode: mode as Mode }
+            const nested = params.nested as (Obj & { path?: unknown; filter?: EsQuery }) | undefined
+            if (field.list === undefined) {
+                if (nested !== undefined) throw new InvalidRequestException(`${path} is not a field of a nested list`)
+                return key
+            }
+            if (nested?.path !== field.list) {
+                throw new InvalidRequestException(`the order by ${path} names its nested list, ${field.list}`)
+            }
+            const { path: _, filter, ...rest } = nested
+            const other = Object.keys(rest)
+            if (other.length > 0) throw unsupported(`a nested sort with ${other.join(', ')}`)
+            return { ...key, elements: new ElementMatcher(index, field.list).compile(filter) }
         })
     }
 
-    /** The value a key orders a document by: the least of many ascending, the greatest descending; `null` for none. */
+    /** The values a key reads in a document: of the field, or of the elements of its list that match. */
+    #raw(key: SortKey, source: unknown): unknown[] {
+        if (key.elements === undefined) {
+            return asList(valueAt(source, key.field.source)).filter((v) => v !== null && v !== undefined)
+        }
+        const field = key.field
+        return elementsOf(source, field.list!)
+            .filter(key.elements)
+            .flatMap((e) => ElementMatcher.values(field, e))
+    }
+
+    /** The value a key orders a document by, read by its mode (the least, the greatest, the sum, the average). */
     #value(key: SortKey, source: unknown): number | string | null {
-        const values = asList(valueAt(source, key.field.source)).filter((v) => v !== null && v !== undefined)
+        const values = this.#raw(key, source)
         if (values.length === 0) return null
         const read = values.map((v): number | string => {
             switch (key.field.kind) {
@@ -307,15 +355,28 @@ class Order {
                     return textOf(v)
             }
         })
-        return read.reduce((best, v) => (compareValues(v, best) < 0 !== key.desc ? v : best))
+        switch (key.mode) {
+            case 'sum':
+                return (read as number[]).reduce((a, b) => a + b, 0)
+            case 'avg':
+                return (read as number[]).reduce((a, b) => a + b, 0) / read.length
+            case 'min':
+                return read.reduce((best, v) => (compareValues(v, best) < 0 ? v : best))
+            case 'max':
+                return read.reduce((best, v) => (compareValues(v, best) > 0 ? v : best))
+        }
     }
 
     /** The values of the hit's `sort`: a missing value as the clause asked it placed, or `null`. */
     values(source: unknown): (number | string | null)[] {
-        return this.keys.map((key) => {
+        const memo = typeof source === 'object' && source !== null ? this.#memo.get(source) : undefined
+        if (memo !== undefined) return memo
+        const values = this.keys.map((key) => {
             const v = this.#value(key, source)
             return v === null && key.missing !== '_last' && key.missing !== '_first' ? (key.missing as number) : v
         })
+        if (typeof source === 'object' && source !== null) this.#memo.set(source, values)
+        return values
     }
 
     #compareKey(key: SortKey, a: number | string | null, b: number | string | null): number {
@@ -382,35 +443,6 @@ function merge(
         const current = out[key]
         const objects = (v: unknown) => typeof v === 'object' && v !== null && !Array.isArray(v)
         out[key] = objects(current) && objects(value) ? merge(current as Obj, value as Obj) : value
-    }
-    return out
-}
-
-/** The value of a `prefix` or `wildcard` clause, refused case-insensitive (the folded subfield is the way). */
-function clauseValue(params: unknown, clause: string): unknown {
-    if (typeof params !== 'object' || params === null) return params
-    const p = params as Obj
-    if (p['case_insensitive'] === true) throw unsupported(`${clause} with case_insensitive`)
-    return p['value'] ?? p['wildcard']
-}
-
-/** The literal of a `*literal*` wildcard, its escapes undone; `undefined` for any other pattern. */
-function containsPattern(pattern: string): string | undefined {
-    if (pattern.length < 2 || !pattern.startsWith('*') || !pattern.endsWith('*')) return undefined
-    const body = pattern.slice(1, -1)
-    let out = ''
-    for (let i = 0; i < body.length; i++) {
-        const ch = body[i]!
-        if (ch === '\\') {
-            const next = body[i + 1]
-            if (next === undefined) return undefined
-            out += next
-            i++
-        } else if (ch === '*' || ch === '?') {
-            return undefined
-        } else {
-            out += ch
-        }
     }
     return out
 }
@@ -544,8 +576,9 @@ function aggregate(index: OramaIndex, plan: AggregationPlan, matched: readonly s
  * An executor of `wdc-persistence-elastic` over Orama, for a page with no server: the mappings, criteria, projections,
  * cursors and writes of a `DocQuery` work as they do over Elasticsearch, answered from Orama indices in memory. Orama
  * filters (equality, lists, number and date ranges, presence, `and`/`or`/`not`), finds the words (`matchingWords`),
- * orders and counts; what it has no index for is refused with `UnsupportedOperationException`, never answered
- * otherwise: patterns (`like`, `startingWith`), ranges over texts, `nested`, the relations of a join, and the
+ * orders and counts; the criteria and the order over a nested list it reads from the documents themselves. What it has
+ * no index for is refused with `UnsupportedOperationException`, never answered otherwise: patterns (`like`,
+ * `startingWith`), ranges over texts, a nested list read by criteria (`inner_hits`), the relations of a join, and the
  * aggregations but the values of a field (`terms`, the semi-join).
  *
  * `createIndex` creates an index from the definition `toIndexMapping()` gives. Every write is seen by the next search

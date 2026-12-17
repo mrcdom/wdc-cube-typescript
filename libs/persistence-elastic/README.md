@@ -173,6 +173,44 @@ field refuses back in `search_after`.
 A keyword orders by code point (`"Agua" < "beta" < "Água"`), as SQL's C collation. A `sort` subfield with the
 `wdc_sort` normalizer of `toIndexMapping()` orders case and accents aside.
 
+### By a field of a nested list
+
+`nested(list).asc(name, options)` and `.desc(name, options)` order the documents by a field of the elements of a
+nested list — SQL's order by a correlated subquery over the child table:
+
+- `where`: only the elements that match it are read (the nested sort's `filter`); without it, every element;
+- `mode`: how several elements are read — `min`, `max`, `sum` or `avg` (the last two of a number). By default `min`
+  ascending and `max` descending, as Elasticsearch does: the best element in the order asked;
+- `missing`: the value of a document with no element that matches (SQL's `COALESCE`), of the field's kind (a date as
+  its epoch milliseconds). Without it, such a document is a missing value, placed as any other: last ascending, first
+  descending, or as `nullsFirst()` and `nullsLast()` say.
+
+The id still breaks the ties, and the cursor (`fetchAfter`, `stream`) reads the nested sort's value from the hit's
+`sort`, as any other.
+
+```ts
+// the products of a unit, the lowest stock first: its levels summed, a product with no level there as 0
+const unit = { term: { 'levels.unitId': 3 } }
+const levels = PRODUCTS.nested('levels')
+await PRODUCTS.fetchAfter(prj, levels.where(T.and([unit, { term: { 'levels.status': 'LOW' } }])), {
+  orderBy: [levels.asc('quantity', { where: unit, mode: 'sum', missing: 0 }), levels.desc('minimum', { where: unit })],
+  after,
+  limit: 50
+})
+```
+
+```json
+"sort": [
+  { "levels.quantity": { "order": "asc", "mode": "sum", "nested": { "path": "levels", "filter": { "term": { "levels.unitId": 3 } } }, "missing": 0 } },
+  { "levels.minimum": { "order": "desc", "mode": "max", "nested": { "path": "levels", "filter": { "term": { "levels.unitId": 3 } } }, "missing": 2147483647 } },
+  { "id": { "order": "asc", "missing": "_last" } }
+]
+```
+
+A `sum` or an `avg` of a field that is not a number, an unknown mode, and a `missing` of another kind than the
+field's are refused with `InvalidRequestException` before the search is sent. `field(name).asc()` of the scope stays
+the order of the elements inside the list (a relation's `order`, read by `inner_hits`), not of the documents.
+
 ## Slices and the cursor
 
 - `fetch` without a limit asks one document past `RowCap.MAX_ROWS` (1000), so more than that is refused, not cut.
@@ -247,6 +285,8 @@ const TEACHERS = new DocMappingBuilder<Teacher>()
 | parent of a join                          | `has_parent` with `inner_hits`, in the same search; filtered (`PV.filtered`), it also keeps only the documents whose parent matches | `TEACHERS.parent('school').where(...)`: `has_parent`                           |
 | reference to another index                | one more search for the whole page, by `terms` on the target's id; none when only the id is asked                                   | —                                                                              |
 
+- **The order by a nested list.** `SCHOOLS.nested('rooms').asc('seats', { where, mode, missing })` orders the
+  documents by the rooms that match `where`, a nested sort (see [the order](#by-a-field-of-a-nested-list)).
 - **The window of inner hits.** A collection read by `inner_hits` is limited by the index's
   `max_inner_result_window` (100 by default, `setMaxInnerResultWindow`). A slice past it is refused with
   `InvalidRequestException`; a collection without a limit that holds more than the window is refused with
@@ -566,7 +606,9 @@ clusters run in production. Clusters on Elasticsearch 8.x are not tested, and so
 `pnpm test` runs the unit tests, which check the shape of each search over an executor that records them. With
 `WDC_ES_URL`, the catalog and writes conformance suites run too, on a real Elasticsearch: each check creates an index
 from `toIndexMapping()`, indexes the products, and asserts the same answers as SQL (the writes suite with a versioned
-mapping, so a write over a stale read is refused); and the relations suite, over a
+mapping, so a write over a stale read is refused); the stock suite, the products with their levels per unit as a
+nested list (a condition on one level, the order by the unit's stock, through the cursor and the stream); and the
+relations suite, over a
 synthetic index of schools (the parents, with their rooms nested), teachers (the children) and subjects (another
 index, referenced and read by semi-join); and the aggregates suite, over a synthetic index of sales, whose groups,
 months, top-N, filtered measures and distinct counts are checked against the same computation in JavaScript; and the
@@ -589,6 +631,12 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Added: the order by a field of a nested list, `nested(list).asc(name, { where, mode, missing })` and `.desc(...)`: a
+nested sort over the elements that match `where`, read by `min`, `max`, `sum` or `avg` (`min` ascending and `max`
+descending by default), a document without such an element placed as SQL places a `NULL` or given the `missing` value;
+with the id after it, through the cursor and the stream. `DocSort` carries it (`nested`), and the package exports
+`DocNestedSort`, `NestedSortMode` and `NestedSortOptions`.
 
 Added: `addRest(name, { mapping })`, the keys of a document that no field declares, read and written whole; and
 `addJson(name, path, { mapping })`, the index mapping of a json field in place of `flattened`.

@@ -6,7 +6,7 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import type { DocField, DocSort } from './DocField.js'
+import { nestedSort, type DocField, type DocSort, type NestedSortOptions } from './DocField.js'
 import { DocFieldsBuilder, makeField, type FieldDecl } from './DocFieldsBuilder.js'
 import type { EsQuery } from './EsExecutor.js'
 
@@ -96,12 +96,25 @@ export function elementScope<C>(element: DocElement<C>, path: string): DocScope<
     }
 }
 
-/** The criteria over a nested list of the document. */
+/** The criteria over a nested list of the document, and the order by a field of its elements. */
 export interface NestedScope<C> extends DocScope<C> {
     /** The documents with an element that matches the clause; `null` when the clause is (no condition). */
     where(clause: EsQuery | null | undefined): EsQuery | null
     /** The documents with at least one element. */
     any(): EsQuery
+    /**
+     * The documents in the order of a field of their elements, ascending: of the elements that match `where` (all,
+     * without it), the least value by default (`mode`). A document with none is a missing value — last, as SQL puts a
+     * `NULL` ascending, unless `nullsFirst()` — or, with `missing`, that value.
+     *
+     * ```ts
+     * // the stock of a unit, its levels summed; a product with no level there as 0
+     * PRODUCTS.nested('levels').asc('quantity', { where: { term: { 'levels.unitId': 3 } }, mode: 'sum', missing: 0 })
+     * ```
+     */
+    asc(name: keyof C & string, options?: NestedSortOptions): DocSort
+    /** As {@link asc}, descending: the greatest value by default, a document with none first unless `nullsLast()`. */
+    desc(name: keyof C & string, options?: NestedSortOptions): DocSort
 }
 
 /** The criteria over the children of the document (parent-child join). */
@@ -127,7 +140,9 @@ export function nestedScope<C>(scope: DocScope<C>, path: string): NestedScope<C>
     return {
         field: (name) => scope.field(name),
         where: (clause) => (clause == null ? null : { nested: { path, query: clause } }),
-        any: () => ({ nested: { path, query: MATCH_ALL } })
+        any: () => ({ nested: { path, query: MATCH_ALL } }),
+        asc: (name, options) => nestedSort(scope.field(name), path, 'asc', options),
+        desc: (name, options) => nestedSort(scope.field(name), path, 'desc', options)
     }
 }
 

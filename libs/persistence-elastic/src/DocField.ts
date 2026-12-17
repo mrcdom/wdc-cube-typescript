@@ -8,7 +8,7 @@
 
 import { InvalidRequestException } from 'wdc-persistence-domain'
 
-import type { EsSortClause } from './EsExecutor.js'
+import type { EsQuery, EsSortClause } from './EsExecutor.js'
 
 /**
  * The kinds of value of a document field, with the names of `wdc-persistence-sql` where they mean the same:
@@ -82,34 +82,119 @@ export interface DocField {
     desc(): DocSort
 }
 
+/**
+ * How an order by a field of a nested list reads a document with several elements: the least value (`min`), the
+ * greatest (`max`), their sum (`sum`) or their average (`avg`) — SQL's aggregate of a correlated subquery.
+ */
+export type NestedSortMode = 'min' | 'max' | 'sum' | 'avg'
+
+/** The order by a field of a nested list: the list, the elements it reads, and how it reads several. */
+export interface DocNestedSort {
+    /** The path of the nested list. */
+    readonly path: string
+    /** The condition on the elements: only those that match it are read; none, every element. */
+    readonly filter?: EsQuery
+    readonly mode: NestedSortMode
+    /**
+     * The value of a document with no element that matches (SQL's `COALESCE`): it is then ordered as that value.
+     * Unset: such a document is a missing value, placed as `nullsFirst`/`nullsLast` says.
+     */
+    readonly missing?: number | string
+}
+
+/** The options of an order by a field of a nested list (`NestedScope.asc`, `NestedScope.desc`). */
+export interface NestedSortOptions {
+    /** Only the elements that match it are read (the `filter` of the nested sort); `null`: every element. */
+    readonly where?: EsQuery | null
+    /** How several elements are read: by default `min` ascending and `max` descending, as Elasticsearch does. */
+    readonly mode?: NestedSortMode
+    /** The value of a document with no element that matches, instead of a missing value (`0` for "no stock"). */
+    readonly missing?: number | string
+}
+
 /** One key of an order: a field, its direction, and where the missing values go. */
 export class DocSort {
     constructor(
         readonly field: DocField,
         readonly order: 'asc' | 'desc',
         /** Unset: where PostgreSQL puts them — last ascending, first descending. */
-        readonly nulls?: 'first' | 'last'
+        readonly nulls?: 'first' | 'last',
+        /** The field is of a nested list: which of its elements the order reads, and how. */
+        readonly nested?: DocNestedSort
     ) {}
 
     nullsFirst(): DocSort {
-        return new DocSort(this.field, this.order, 'first')
+        return new DocSort(this.field, this.order, 'first', this.nested)
     }
 
     nullsLast(): DocSort {
-        return new DocSort(this.field, this.order, 'last')
+        return new DocSort(this.field, this.order, 'last', this.nested)
     }
 
     /**
      * The clause of the `sort`. The missing values are placed explicitly, by a value inside the kind's range where the
      * kind is a number or a date: the default (`_last`) puts `Long.MAX_VALUE` in the hit's `sort`, which a date field
-     * refuses back in `search_after`, and which a JavaScript number cannot hold.
+     * refuses back in `search_after`, and which a JavaScript number cannot hold. Over a nested list, the clause says
+     * the list, the condition on its elements and the mode; a `missing` given is the value of a document without one.
      */
     clause(): EsSortClause {
         const last = (this.nulls ?? (this.order === 'asc' ? 'last' : 'first')) === 'last'
         // a missing value "high" in the order: past every value ascending, before every value descending
         const high = last === (this.order === 'asc')
-        return { [this.field.sort]: { order: this.order, missing: missingValue(this.field.kind, high, last) } }
+        const nested = this.nested
+        if (nested === undefined) {
+            return { [this.field.sort]: { order: this.order, missing: missingValue(this.field.kind, high, last) } }
+        }
+        return {
+            [this.field.sort]: {
+                order: this.order,
+                mode: nested.mode,
+                nested: { path: nested.path, ...(nested.filter === undefined ? {} : { filter: nested.filter }) },
+                missing: nested.missing ?? missingValue(this.field.kind, high, last)
+            }
+        }
     }
+}
+
+const NUMERIC: ReadonlySet<DocKind> = new Set(['i32', 'i64', 'f64', 'dec'])
+
+/**
+ * The order by a field of the elements of a nested list (`path`), checked: a `sum` or an `avg` of a field that is not
+ * a number, or a `missing` of another kind than the field's, is refused before it is sent.
+ */
+export function nestedSort(
+    field: DocField,
+    path: string,
+    order: 'asc' | 'desc',
+    options: NestedSortOptions | undefined
+): DocSort {
+    const mode = options?.mode ?? (order === 'asc' ? 'min' : 'max')
+    if (!['min', 'max', 'sum', 'avg'].includes(mode)) {
+        throw new InvalidRequestException(
+            `an order by ${field.path} reads its elements by min, max, sum or avg, not ${String(mode)}`
+        )
+    }
+    if ((mode === 'sum' || mode === 'avg') && !NUMERIC.has(field.kind)) {
+        throw new InvalidRequestException(`an order by ${field.path} takes ${mode} of a number, not of a ${field.kind}`)
+    }
+    const missing = options?.missing
+    if (missing !== undefined) {
+        // a date as its epoch milliseconds, as the hit's `sort` holds it
+        const number = typeof missing === 'number' && Number.isFinite(missing)
+        const byNumber = NUMERIC.has(field.kind) || field.kind === 'date' || field.kind === 'odt'
+        if (byNumber ? !number : typeof missing !== 'string') {
+            throw new InvalidRequestException(
+                `the missing value of an order by ${field.path} is a value of its kind (${field.kind}), not ${JSON.stringify(missing)}`
+            )
+        }
+    }
+    const filter = options?.where ?? undefined
+    return new DocSort(field, order, undefined, {
+        path,
+        mode,
+        ...(filter === undefined ? {} : { filter }),
+        ...(missing === undefined ? {} : { missing })
+    })
 }
 
 const MISSING: Partial<Record<DocKind, readonly [low: number, high: number]>> = {

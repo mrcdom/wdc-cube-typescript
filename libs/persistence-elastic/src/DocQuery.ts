@@ -1010,7 +1010,9 @@ class BuiltDocQuery<B> implements DocQuery<B> {
         }
         const id = this.#spec.id
         if (id.path === ID_PATH) return order.map((s) => s.clause())
-        return (order.some((s) => s.field.sort === id.sort) ? order : [...order, id.asc()]).map((s) => s.clause())
+        return (
+            order.some((s) => s.nested === undefined && s.field.sort === id.sort) ? order : [...order, id.asc()]
+        ).map((s) => s.clause())
     }
 
     /** A cursor reads the position of the last document: the order must end by a field of the document unique to it. */

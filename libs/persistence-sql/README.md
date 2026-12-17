@@ -586,10 +586,14 @@ static readonly QUERY = new JsonQueryBuilder<Purchase, EnPurchase>()
 `src/test-fixtures/conformance.test.ts` runs the conformance suites of
 [`wdc-persistence-conformance`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-conformance) (a private package of the workspace: the store's domain,
 its repository contracts and the checks) over SQL, with the transactions of `wdc-persistence-node` and of
-`wdc-persistence-pglite` — the integration test of SQL + persistence. The three suites run: the store's (writes,
+`wdc-persistence-pglite` — the integration test of SQL + persistence. The four suites run: the store's (writes,
 transactions, relations, aggregates), the catalog's (the reading of the products, which
-[`wdc-persistence-elastic`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-elastic) passes too), and the writes suite (the writes of the products with
-no transaction, which Elasticsearch passes too; here each write is a transaction of its own, with no version). The fixtures (`src/test-fixtures`) are test-only and are not compiled into `lib/`.
+[`wdc-persistence-elastic`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-elastic) passes too), the writes suite (the writes of the products with
+no transaction, which Elasticsearch passes too; here each write is a transaction of its own, with no version), and the
+stock suite (`conformanceStock.ts`: the products with their levels per unit in a child table; a condition on one level
+is an `EXISTS`, the order by the unit's stock is a correlated subquery, and "no level" counts as 0 by `coalesce`). The
+stock suite is the reference for the nested lists of Elasticsearch and Orama. The fixtures (`src/test-fixtures`) are
+test-only and are not compiled into `lib/`.
 
 Every check of the suite runs here: the store's schema has what the checks need beyond the Java store (a product's
 `DETAILS JSONB` and `REPLACEMENTID BIGINT`, a loose reference with no foreign key), and the store implements

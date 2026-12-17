@@ -599,6 +599,42 @@ describe('relations: the shape of the request', () => {
         expect(rooms.where(null)).toBeNull()
     })
 
+    it('the order by a field of a nested list: its elements filtered, a mode, the missing placed or given', async () => {
+        const { SCHOOLS, rec } = docs()
+        const rooms = SCHOOLS.nested('rooms')
+        const floor2 = { term: { 'rooms.floor': 2 } }
+        expect(rooms.asc('seats', { where: floor2 }).clause()).toEqual({
+            'rooms.seats': {
+                order: 'asc',
+                mode: 'min',
+                nested: { path: 'rooms', filter: floor2 },
+                missing: 2147483647
+            }
+        })
+        // descending: the greatest by default, a school with no room first, unless nullsLast
+        expect(rooms.desc('seats').clause()).toEqual({
+            'rooms.seats': { order: 'desc', mode: 'max', nested: { path: 'rooms' }, missing: 2147483647 }
+        })
+        expect(rooms.desc('seats').nullsLast().clause()['rooms.seats']!.missing).toBe(-2147483648)
+        // a sum, a school with no room on the floor counted as 0
+        expect(rooms.desc('seats', { where: floor2, mode: 'sum', missing: 0 }).clause()).toEqual({
+            'rooms.seats': { order: 'desc', mode: 'sum', nested: { path: 'rooms', filter: floor2 }, missing: 0 }
+        })
+        expect(rooms.asc('code').clause()).toEqual({
+            'rooms.code': { order: 'asc', mode: 'min', nested: { path: 'rooms' }, missing: '_last' }
+        })
+        // the id after it, and the cursor over both values
+        await SCHOOLS.fetchAfter({ id: PV.str }, null, { orderBy: [rooms.desc('seats', { mode: 'sum' })], limit: 2 })
+        expect(rec.sent[0]!.sort).toEqual([
+            { 'rooms.seats': { order: 'desc', mode: 'sum', nested: { path: 'rooms' }, missing: 2147483647 } },
+            { id: { order: 'asc', missing: '_last' } }
+        ])
+        expect(() => rooms.asc('code', { mode: 'sum' })).toThrow(InvalidRequestException)
+        expect(() => rooms.asc('seats', { missing: 'none' })).toThrow(InvalidRequestException)
+        expect(() => rooms.asc('code', { missing: 0 })).toThrow(InvalidRequestException)
+        expect(() => rooms.asc('seats', { mode: 'median' as never })).toThrow(InvalidRequestException)
+    })
+
     it('has_child and has_parent restrict the other side by its kind, and count the children', () => {
         const { SCHOOLS, TEACHERS } = docs()
         expect(SCHOOLS.children('teachers').where(null, { min: 3 })).toEqual({

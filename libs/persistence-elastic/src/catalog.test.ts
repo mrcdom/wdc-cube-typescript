@@ -9,13 +9,14 @@
 import type { Client } from '@elastic/elasticsearch'
 import { esTestClient } from './test-fixtures/esClient.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { catalogConformance, writesConformance } from 'wdc-persistence-conformance'
+import { catalogConformance, stockConformance, writesConformance } from 'wdc-persistence-conformance'
 import { ProjectionValues, TextCriterion } from 'wdc-persistence-domain'
 
 import { DocMappingBuilder, type DocQuery } from './DocQuery.js'
 import { EsCriterionTranslator as T } from './EsCriterionTranslator.js'
 import { elasticExecutor } from './EsExecutor.js'
 import { createEsCatalog, type IndexingClient } from './test-fixtures/esCatalog.js'
+import { createEsStock } from './test-fixtures/esStock.js'
 
 // The catalog and writes suites of wdc-persistence-conformance — the same checks the SQL repositories pass — over
 // a real Elasticsearch: WDC_ES_URL=http://localhost:9200 (security off). Without it, the suite is skipped.
@@ -35,6 +36,25 @@ describe.skipIf(!ES_URL)('catalog conformance — Elasticsearch (WDC_ES_URL)', (
 
     const factory = () => createEsCatalog(client as unknown as IndexingClient, index, elasticExecutor(client))
     for (const check of [...catalogConformance(factory), ...writesConformance(factory)]) {
+        it(check.name, () => check.run(), 60_000)
+    }
+})
+
+// The stock suite: the products with their levels per unit as a nested list — a condition on one level, the order by
+// the unit's stock — against the answers of SQL.
+describe.skipIf(!ES_URL)('stock conformance — Elasticsearch (WDC_ES_URL)', () => {
+    const index = `wdc_stock_${process.pid}_${Date.now()}`
+    let client: Client
+    beforeAll(() => {
+        client = esTestClient(ES_URL)
+    })
+    afterAll(async () => {
+        await client?.indices.delete({ index, ignore_unavailable: true })
+        await client?.close()
+    })
+
+    const factory = () => createEsStock(client as unknown as IndexingClient, index, elasticExecutor(client))
+    for (const check of stockConformance(factory)) {
         it(check.name, () => check.run(), 60_000)
     }
 })

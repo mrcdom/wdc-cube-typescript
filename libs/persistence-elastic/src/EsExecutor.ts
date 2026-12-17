@@ -23,7 +23,14 @@ export type EsQuery = object
 
 /** One key of a `sort`: the field and how it orders. */
 export type EsSortClause = {
-    readonly [field: string]: { readonly order: 'asc' | 'desc'; readonly missing?: unknown }
+    readonly [field: string]: {
+        readonly order: 'asc' | 'desc'
+        readonly missing?: unknown
+        /** How several values of a document are read: `min`, `max`, `sum`, `avg`. */
+        readonly mode?: string
+        /** A field of a nested list: the list, and the condition its elements must meet to be read. */
+        readonly nested?: { readonly path: string; readonly filter?: EsQuery }
+    }
 }
 
 /** The part of a search request the library sends. */

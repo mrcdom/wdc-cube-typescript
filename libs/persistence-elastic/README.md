@@ -279,12 +279,14 @@ const TEACHERS = new DocMappingBuilder<Teacher>()
 
 | Relation                                  | Read                                                                                                                                | Searched by                                                                    |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| nested list, asked whole                  | from `_source`, in the order the document holds it                                                                                  | `SCHOOLS.nested('rooms').where(...)`: `nested`, one element matching all of it; ordered by `nested('rooms').asc('seats', { where, mode, missing })` (see [the order](#by-a-field-of-a-nested-list)) |
+| nested list, asked whole                  | from `_source`, in the order the document holds it                                                                                  | `SCHOOLS.nested('rooms').where(...)`: `nested`, one element matching all of it |
 | nested list with criteria, order or slice | `inner_hits`, in the same search                                                                                                    | the same                                                                       |
 | children of a join                        | `has_child` with `inner_hits`, in the same search; ordered by the child order, then the child id                                    | `SCHOOLS.children('teachers').where(q, { min, max })`: `has_child`             |
 | parent of a join                          | `has_parent` with `inner_hits`, in the same search; filtered (`PV.filtered`), it also keeps only the documents whose parent matches | `TEACHERS.parent('school').where(...)`: `has_parent`                           |
 | reference to another index                | one more search for the whole page, by `terms` on the target's id; none when only the id is asked                                   | —                                                                              |
 
+- **The order by a nested list.** `SCHOOLS.nested('rooms').asc('seats', { where, mode, missing })` orders the
+  documents by the rooms that match `where`, a nested sort (see [the order](#by-a-field-of-a-nested-list)).
 - **The window of inner hits.** A collection read by `inner_hits` is limited by the index's
   `max_inner_result_window` (100 by default, `setMaxInnerResultWindow`). A slice past it is refused with
   `InvalidRequestException`; a collection without a limit that holds more than the window is refused with

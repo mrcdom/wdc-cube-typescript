@@ -93,17 +93,17 @@ runs in a modern browser and on Node 20.19 or later.
 
 ## What it refuses
 
-| Asked                                                          | Refused as                               |
-| -------------------------------------------------------------- | ---------------------------------------- |
-| a pattern: `like`, `ilike`, `containing`, `startingWith`       | `wildcard on the keyword field …`        |
-| a range over a text (`name >= 'J'`)                            | `range over the keyword field …`         |
-| a nested list read by criteria, an order or a slice            | `inner_hits (…)`                         |
-| a nested list inside a nested list                              | `the nested list … inside the nested list …` |
-| inside a `nested`: `ids`, `regexp`, a join, another `nested`   | `ids inside the nested list …`           |
-| a nested sort with `max_children` or a `nested` of its own     | `a nested sort with max_children`        |
-| the relations of a parent-child join                           | `a parent-child join`, at `createIndex`  |
-| `aggregate` (groups and measures)                              | `the composite aggregation` (or `filter`) |
-| a number or date field with many values                        | `a number field with many values`        |
+| Asked                                                        | Refused as                                   |
+| ------------------------------------------------------------ | -------------------------------------------- |
+| a pattern: `like`, `ilike`, `containing`, `startingWith`     | `wildcard on the keyword field …`            |
+| a range over a text (`name >= 'J'`)                          | `range over the keyword field …`             |
+| a nested list read by criteria, an order or a slice          | `inner_hits (…)`                             |
+| a nested list inside a nested list                           | `the nested list … inside the nested list …` |
+| inside a `nested`: `ids`, `regexp`, a join, another `nested` | `ids inside the nested list …`               |
+| a nested sort with `max_children` or a `nested` of its own   | `a nested sort with max_children`            |
+| the relations of a parent-child join                         | `a parent-child join`, at `createIndex`      |
+| `aggregate` (groups and measures)                            | `the composite aggregation` (or `filter`)    |
+| a number or date field with many values                      | `a number field with many values`            |
 
 ## Tests
 

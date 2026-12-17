@@ -78,7 +78,10 @@ runs in a modern browser and on Node 20.19 or later.
   `DocQuery.distinctValues` send, with a `terms` below each label, counted over the documents that matched, each
   document once per value, with `sum_other_doc_count` past the size.
 - **The text of an autocomplete, and folded patterns:** a `prefix` and a `*text*` `wildcard` over a field with the
-  `wdc_sort` normalizer (a `sort` or `fold` subfield), compared with the value folded as the normalizer folds it. So
+  `wdc_sort` normalizer (a `sort` or `fold` subfield), compared with the value folded as the normalizer folds it.
+  The folded values of such a field are indexed at its first pattern, then kept by every write: a prefix is found by
+  binary search among the values in order, a `*text*` of three letters or more among the values that hold its rarest
+  three letters, each value then checked (a shorter text checks every distinct value). So
   `startingWithFolded` and `containingFolded` work on a field with such a subfield; on one without, the `regexp` they
   become is refused, and so is the autocomplete of `distinctValues` on such a field. The distinct values of a nested
   list (`reverse_nested`), those labelled by several fields (`multi_terms`), and those labelled from a document (a
@@ -89,8 +92,11 @@ runs in a modern browser and on Node 20.19 or later.
 - **Writes:** `insert`, `save`, `update` (the partial document merged as Elasticsearch merges it), the deletes and
   `bulk`, with versions for optimistic concurrency. Every write is seen by the next search, so there is no refresh.
   A document is never removed from Orama: Orama 3.1 loses documents from its index of numbers when removals and
-  insertions alternate. An overwrite or a delete marks the index stale instead, and the next search builds it again
-  from the documents. New documents go straight in.
+  insertions alternate. So Orama's database only grows: every write inserts a document of its own id, and the one it
+  replaces, or the one a delete removes, stays in, left out of every search by that id. Once those are more than 64
+  and more than an eighth of the documents, the next search builds the database again from the documents as they
+  are; past as many as the documents, the write does. The writes and the building are synchronous, so no search sees
+  them half done.
   `createIndex` builds the index from the definition `toIndexMapping()` gives.
 - **The size:** Orama holds every index in memory, about 7 MB for a thousand short documents. An index takes up to
   `maxDocuments` (5 000 by default); a write past it is refused.
@@ -108,7 +114,7 @@ runs in a modern browser and on Node 20.19 or later.
 
   | Aggregate                                                                  | Time   |
   | -------------------------------------------------------------------------- | ------ |
-  | the sales paid by day, 90 days, count and total (composite or histogram)  | 32 ms  |
+  | the sales paid by day, 90 days, count and total (composite or histogram)   | 32 ms  |
   | the payments by method, over the nested list                               | 17 ms  |
   | the sales by unit and status (`groupsPerKey`)                              | 9 ms   |
   | the 10 products most sold in each of 20 categories, over the items (`per`) | 53 ms  |
@@ -119,6 +125,29 @@ runs in a modern browser and on Node 20.19 or later.
 
   About 8 ms of a reading over 18 000 documents is Orama finding them; with no condition, the executor takes every
   document without asking it. `aggregate.test.ts` checks the same answers with loose bounds.
+
+- **The cost of a folded pattern and of a write:** measured over the compiled library (Node 24, Apple M4 Max,
+  `--expose-gc`, a shared machine), with 5 000 products of four folded search texts each (a name, a SKU, an EAN, a
+  category; about 1 500 match `gato`), 4 stock levels in a nested list, one executor. A word looked for is a `*word*`
+  over each of the four texts, joined by `or`; the list is ordered by name, 50 a page. Each the median of three runs;
+  before is the executor that folded every value at each search and built the database again after an overwrite:
+
+  | Reading                                                                       | Before   | Now    |
+  | ----------------------------------------------------------------------------- | -------- | ------ |
+  | the first folded search (now it indexes the four texts)                       | 14 ms    | 37 ms  |
+  | a folded search, one word (`gato`; `premium`; two letters, `ao`)              | 11–12 ms | 2–9 ms |
+  | a folded prefix (`startingWithFolded`) on the name                            | 4 ms     | 0.6 ms |
+  | three folded searches in a row, as a list and its panel: the page, two counts | 17 ms    | 4 ms   |
+  | the first reading after one overwrite (a term, ordered)                       | 115 ms   | 2 ms   |
+  | the first three (list and panel) after one overwrite                          | 130 ms   | 7 ms   |
+  | the first reading after 100 overwrites                                        | 108 ms   | 2 ms   |
+  | 100 times an overwrite and a reading                                          | 11.1 s   | 0.16 s |
+  | the heap of the index, after 200 overwrites and the folded searches           | 39 MB    | 51 MB  |
+
+  The rest of a folded search is the order of what matched: two letters match most products. The heap grows by the
+  folded values of the four texts (about 3 MB for 5 000 names) and by what the overwrites leave in Orama; the database
+  is built again once those pass an eighth of the documents (here about 110 ms, one search in 600 overwrites).
+  `folded.test.ts` and `writes.test.ts` check the answers through the writes.
 
 ## What it refuses
 
@@ -151,11 +180,25 @@ same computation in JavaScript, over products with their stock per unit, and the
 `aggregate.test.ts` the scenarios of the Elasticsearch aggregate tests over the same seeds (periods, several keys over
 pages, exact distinct counts, `terms` against the composite, partitions, the elements of a nested list, cases, `first`
 and `last`, `approximate`, `sumOf`), against the same computation in JavaScript, and the cost of a pet shop's
-aggregates.
+aggregates; `folded.test.ts` the folded prefixes and `*text*` against the same test over every document, while
+documents are written, written again and deleted; `writes.test.ts` overwrites, deletes and inserts alternating with
+searches against the documents held in JavaScript, when the database is built again, and the Orama bug that keeps the
+executor from removing documents.
 
 ## Changelog
 
 ### Unreleased
+
+Faster: the folded patterns (`startingWithFolded`, `containingFolded`) read an index of the folded values of the field
+— the values in order for a prefix, the values of each three letters for a `*text*` — built at the first pattern on
+the field and kept by every write, instead of folding every document's value at each search. The same answers.
+
+Faster: an overwrite or a delete no longer builds Orama's database again at the next search. The database only grows;
+what a write replaces or deletes is left out of every search, and the database is built again only once those pass
+an eighth of the documents (at least 64). A document written again moves to the end of the order of the index, as in
+Elasticsearch.
+
+Faster: keywords are compared by code point over their UTF-16 units, not their iterators; the same order.
 
 Added: the aggregates. The aggregations `DocQuery.aggregate` sends — composite, `terms`, `date_histogram`, `filter`,
 `filters`, `missing`, `nested`, the metrics and the script of `sumOf` — computed in memory over the documents that

@@ -12,12 +12,15 @@
 
 import {
     AbstractReadOnlyRepository,
+    Aggregates,
     ProjectionValues,
     RowCap,
+    type AggregateSpec,
+    type AggregatingRepository,
     type StreamOptions,
     type TransactionService
 } from 'wdc-persistence-domain'
-import type { Stock, StockCriteria, StockedProduct } from 'wdc-persistence-conformance'
+import type { Stock, StockCriteria, StockedProduct, StockLevel } from 'wdc-persistence-conformance'
 
 import { CriterionTranslator } from '../json/CriterionTranslator.js'
 import type { JsonQuery } from '../json/JsonQuery.js'
@@ -50,6 +53,7 @@ export class EnStockLevel extends Table {
     readonly QUANTITY = this.column<number>('QUANTITY')
     readonly MINIMUM = this.column<number>('MINIMUM')
     readonly STATUS = this.column<string>('STATUS')
+    readonly COUNTED = this.column<string>('COUNTED')
 }
 
 const EN_STOCKITEM = EnStockItem.EN_STOCKITEM
@@ -69,6 +73,7 @@ CREATE TABLE "EN_STOCKLEVEL" (
     "QUANTITY" INTEGER NOT NULL,
     "MINIMUM" INTEGER NOT NULL,
     "STATUS" VARCHAR(20) COLLATE "C" NOT NULL,
+    "COUNTED" DATE,
     CONSTRAINT "PK_STOCKLEVEL" PRIMARY KEY ("ID"),
     CONSTRAINT "FK_STOCKLEVEL_ITEM" FOREIGN KEY ("ITEMID") REFERENCES "EN_STOCKITEM" ("ID")
 );
@@ -140,6 +145,37 @@ export function createSqlStock(executor: SqlExecutor, transactions: TransactionS
         .addStr('name', (t) => t.NAME)
         .build()
 
+    /** A level of the unit (when given) with the status asked: the levels an aggregate reads. */
+    const levelConditions = (l: EnStockLevel, c: StockCriteria | null | undefined): Condition => {
+        if (c == null) return noCondition()
+        const onUnit = c.unit === undefined ? null : l.UNITID.eq(c.unit)
+        return CriterionTranslator.and([onUnit, CriterionTranslator.translate(l.STATUS, c.status())])
+    }
+
+    // prettier-ignore
+    const LEVEL: JsonQuery<StockLevel, EnStockLevel> = new JsonQueryBuilder<StockLevel, EnStockLevel>()
+        .setAlias('sl')
+        .setBeanFactory(() => ({}))
+        .setTableFactory((alias) => EN_STOCKLEVEL.as(alias))
+        .setExecutor(() => executor)
+        .addI32 ('unitId',   (t) => t.UNITID)
+        .addI32 ('quantity', (t) => t.QUANTITY)
+        .addI32 ('minimum',  (t) => t.MINIMUM)
+        .addStr ('status',   (t) => t.STATUS)
+        .addDate('counted',  (t) => t.COUNTED)
+        .build()
+
+    /** The aggregates over the levels: the rows of the child table, the criteria over one row. */
+    const levels: AggregatingRepository<StockCriteria> = {
+        aggregate<G extends string = never, M extends string = never>(
+            criteria: StockCriteria,
+            spec: AggregateSpec<G, M, StockCriteria>
+        ) {
+            const mapped = Aggregates.mapWhere(spec, (c) => (l: EnStockLevel) => levelConditions(l, c))
+            return LEVEL.aggregate({ ...mapped, where: (l, q) => q.where(levelConditions(l, criteria)) })
+        }
+    }
+
     const projection = (c: StockCriteria | null | undefined): StockedProduct =>
         c?.projection ? { ...c.projection, id: PV.i64 } : { id: PV.i64, name: PV.str }
 
@@ -181,6 +217,7 @@ export function createSqlStock(executor: SqlExecutor, transactions: TransactionS
     let nextLevel = 1
     return {
         products: new SqlStockRepository(),
+        levels,
         add: (products) =>
             transactions.required(async () => {
                 const ids: number[] = []
@@ -198,6 +235,7 @@ export function createSqlStock(executor: SqlExecutor, transactions: TransactionS
                             .set(EN_STOCKLEVEL.QUANTITY, l.quantity ?? 0)
                             .set(EN_STOCKLEVEL.MINIMUM, l.minimum ?? 0)
                             .set(EN_STOCKLEVEL.STATUS, l.status ?? '')
+                            .set(EN_STOCKLEVEL.COUNTED, l.counted ?? null)
                             .execute(executor)
                     }
                     ids.push(id)

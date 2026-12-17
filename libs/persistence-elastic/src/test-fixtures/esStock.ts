@@ -10,7 +10,18 @@
 // its levels per unit a nested list — a condition on one level is a `nested` query, and the order by the unit's
 // stock a nested sort over the unit's levels. The same repository runs over Elasticsearch and over Orama.
 
-import { AbstractReadOnlyRepository, ProjectionValues, RowCap, type StreamOptions } from 'wdc-persistence-domain'
+import {
+    AbstractReadOnlyRepository,
+    Aggregates,
+    ProjectionValues,
+    RowCap,
+    type AggregateRow,
+    type AggregateSpec,
+    type AggregatingRepository,
+    type GroupKey,
+    type Measure,
+    type StreamOptions
+} from 'wdc-persistence-domain'
 import type { Stock, StockCriteria, StockedProduct, StockLevel } from 'wdc-persistence-conformance'
 
 import type { DocSort } from '../DocField.js'
@@ -27,6 +38,7 @@ const LEVEL = new DocElementBuilder<StockLevel>()
     .addI32('quantity')
     .addI32('minimum')
     .addStr('status')
+    .addDate('counted',  'counted', { format: 'yyyy-MM-dd' })
     .build()
 
 /** The products' mapping: the id, the name, and the levels as a nested list. */
@@ -124,6 +136,55 @@ class EsStockRepository extends AbstractReadOnlyRepository<StockedProduct, Stock
     }
 }
 
+/** A level of the unit (when given) with the status asked, as one element: the levels an aggregate reads. */
+function levelConditions(docs: DocQuery<StockedProduct>, c: StockCriteria | null | undefined): EsQuery | null {
+    const levels = docs.nested('levels')
+    const status = c == null ? null : T.translate(levels.field('status'), c.status())
+    const unit = c?.unit === undefined ? null : ofUnit(docs, c.unit)
+    return status === null && unit === null ? null : levels.where(T.and([unit, status]))
+}
+
+/** A name of `StockLevel` as the mapping names the field of the elements: `levels.quantity`. */
+const level = (name: string) => `levels.${name}`
+
+/**
+ * The aggregates over the levels: the elements of the nested list, the names of `StockLevel` read as its fields, and
+ * the criteria — of the aggregate, of a case, of a filtered measure — as conditions over one element.
+ */
+class EsStockLevels implements AggregatingRepository<StockCriteria> {
+    constructor(readonly docs: DocQuery<StockedProduct>) {}
+
+    aggregate<G extends string = never, M extends string = never>(
+        criteria: StockCriteria,
+        spec: AggregateSpec<G, M, StockCriteria>
+    ) {
+        const mapped = Aggregates.mapWhere(spec, (c) => levelConditions(this.docs, c) ?? { match_all: {} })
+        const groupBy = Object.fromEntries(
+            Object.entries((mapped.groupBy ?? {}) as { [name: string]: GroupKey<EsQuery> }).map(([name, key]) => [
+                name,
+                typeof key === 'string' ? level(key) : 'field' in key ? { ...key, field: level(key.field) } : key
+            ])
+        )
+        const measures = Object.fromEntries(
+            Object.entries((mapped.measures ?? {}) as { [name: string]: Measure<string, EsQuery> }).map(([name, m]) => [
+                name,
+                {
+                    ...m,
+                    ...(m.over === undefined ? {} : { over: level(m.over) }),
+                    ...(m.by === undefined ? {} : { by: level(m.by) }),
+                    ...(m.of === undefined ? {} : { of: m.of.map(level) })
+                }
+            ])
+        )
+        return this.docs.aggregate({
+            ...mapped,
+            groupBy,
+            measures,
+            where: levelConditions(this.docs, criteria)
+        } as never) as Promise<AggregateRow<G | M>[]>
+    }
+}
+
 /** An empty stock on a fresh index: `add` indexes the products with their levels, ids from 1, seen by the next search. */
 export async function createEsStock(client: IndexingClient, index: string, executor: EsExecutor): Promise<Stock> {
     const docs = stockDocs(index, executor)
@@ -133,6 +194,7 @@ export async function createEsStock(client: IndexingClient, index: string, execu
     let next = 1
     return {
         products: new EsStockRepository(docs),
+        levels: new EsStockLevels(docs),
         async add(products) {
             const ids = products.map(() => next++)
             const operations = products.flatMap((p, i) => [
@@ -144,7 +206,8 @@ export async function createEsStock(client: IndexingClient, index: string, execu
                         unit_id: l.unitId,
                         quantity: l.quantity,
                         minimum: l.minimum,
-                        status: l.status
+                        status: l.status,
+                        counted: l.counted
                     }))
                 }
             ])

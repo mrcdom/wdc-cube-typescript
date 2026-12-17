@@ -92,3 +92,5 @@ export {
 // :: Criteria
 export { EsCriterionTranslator, type EsConverter } from './EsCriterionTranslator.js'
 export type { DocAggregateSpec, DocAggregateOptions, DocApproximate } from './DocAggregate.js'
+// for an executor that runs no Painless (wdc-persistence-orama): the script of Measure.sumOf, recognised by its source
+export { SUM_OF_SCRIPT } from './DocAggregate.js'

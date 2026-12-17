@@ -30,6 +30,8 @@ export interface IndexedField {
     readonly has?: string
     /** The format of a date field, which its texts are parsed with. */
     readonly format?: string
+    /** The scaling factor of a `scaled_float`: its values are kept rounded to it, as Elasticsearch keeps them. */
+    readonly factor?: number
     /**
      * The path of the nested list whose elements hold the field (`levels` for `levels.quantity`): Orama does not
      * index it, the executor reads it from the elements.
@@ -71,8 +73,16 @@ function fieldsOf(properties: Definition, prefix: string, out: IndexedField[], l
             continue
         }
         const format = typeof def['format'] === 'string' ? def['format'] : undefined
+        const factor = typeof def['scaling_factor'] === 'number' ? def['scaling_factor'] : undefined
         const element = list === undefined ? {} : { list, inner: path.slice(list.length + 1) }
-        out.push({ path, source: path, kind: kindOf(def), ...(format === undefined ? {} : { format }), ...element })
+        out.push({
+            path,
+            source: path,
+            kind: kindOf(def),
+            ...(format === undefined ? {} : { format }),
+            ...(factor === undefined ? {} : { factor }),
+            ...element
+        })
         for (const [sub, subDef] of Object.entries((def['fields'] ?? {}) as Definition)) {
             out.push({ path: `${path}.${sub}`, source: path, kind: kindOf(subDef as Definition), ...element })
         }

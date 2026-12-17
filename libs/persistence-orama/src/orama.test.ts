@@ -228,7 +228,7 @@ describe('Orama: reading', () => {
         )
     })
 
-    it('refused by name: a pattern, a range over text, a nested list read by criteria, an aggregate', async () => {
+    it('refused by name: a pattern, a range over text, a nested list read by criteria, a label from a document', async () => {
         await expect(DOCS.fetch(null, { wildcard: { 'title.keyword': { value: 'A*' } } })).rejects.toThrow(
             UnsupportedOperationException
         )
@@ -239,13 +239,16 @@ describe('Orama: reading', () => {
         await expect(
             DOCS.fetch({ id: PV.str, notes: new ProjectionList({ text: PV.str }).withLimit(1) }, null)
         ).rejects.toThrow(/inner_hits/)
-        await expect(
-            DOCS.aggregate({ groupBy: { author: 'author' }, measures: { n: Measure.count() } })
-        ).rejects.toThrow(UnsupportedOperationException)
-        // a label read from a document: a top_hits under a filter
+        // an aggregate is answered (aggregate.test.ts); a label read from a document is a top_hits of the _source
+        expect(await DOCS.aggregate({ groupBy: { author: 'author' }, measures: { n: Measure.count() } })).toEqual([
+            { author: 'Ana', n: 2 },
+            { author: 'Bia', n: 1 },
+            { author: 'Caio', n: 1 },
+            { author: null, n: 1 }
+        ])
         await expect(
             DOCS.distinctValues('author', null, { limit: 5, label: 'title', labelFrom: 'document' })
-        ).rejects.toThrow(UnsupportedOperationException)
+        ).rejects.toThrow(/top_hits that reads the _source/)
     })
 })
 

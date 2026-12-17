@@ -54,6 +54,54 @@ export function parseDate(value: unknown, format: string | undefined, field: str
     return ms
 }
 
+/**
+ * The text of epoch milliseconds in a date format, as Elasticsearch writes a date in an aggregation (`key_as_string`,
+ * `value_as_string`, a `docvalue_fields` value): the patterns {@link parseDate} reads, in UTC; without a format, or in
+ * the default one (`strict_date_optional_time`), ISO text; in `epoch_millis`, the number written. Of a format with
+ * alternatives (`a||b`), the first writes.
+ */
+export function formatDate(ms: number, format: string | undefined): string {
+    const first = format?.split('||')[0]
+    if (first === undefined || /date_optional_time|date_time/.test(first)) return new Date(ms).toISOString()
+    if (first === 'epoch_millis') return String(ms)
+    const d = new Date(ms)
+    const pad = (n: number, width: number) => String(n).padStart(width, '0')
+    let out = ''
+    for (const token of first.match(TOKENS) ?? []) {
+        switch (token) {
+            case 'yyyy':
+                out += pad(d.getUTCFullYear(), 4)
+                break
+            case 'MM':
+                out += pad(d.getUTCMonth() + 1, 2)
+                break
+            case 'dd':
+                out += pad(d.getUTCDate(), 2)
+                break
+            case 'HH':
+                out += pad(d.getUTCHours(), 2)
+                break
+            case 'mm':
+                out += pad(d.getUTCMinutes(), 2)
+                break
+            case 'ss':
+                out += pad(d.getUTCSeconds(), 2)
+                break
+            case 'SSS':
+                out += pad(d.getUTCMilliseconds(), 3)
+                break
+            default: {
+                const literal = token.startsWith("'") ? token.slice(1, -1) : token
+                if (/^[A-Za-z]$/.test(literal)) {
+                    throw new UnsupportedOperationException(`the date pattern ${token} (format ${format})`, 'orama')
+                }
+                out += literal
+            }
+        }
+    }
+    return out
+}
+
 function invalid(value: unknown, field: string): InvalidRequestException {
     return new InvalidRequestException(`the field ${field} takes a date, not ${JSON.stringify(value)}`)
 }

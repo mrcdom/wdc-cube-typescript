@@ -25,6 +25,7 @@ import type {
     EsWriteResult
 } from 'wdc-persistence-elastic'
 
+import { compileAggregations, type AggregationContext, type Row } from './Aggregations.js'
 import { asList, clauseValue, containsPattern, single, unsupported, type Obj } from './clauses.js'
 import { parseDate } from './dates.js'
 import { ElementMatcher, elementsOf, type ElementTest } from './ElementMatcher.js'
@@ -447,139 +448,17 @@ function merge(
     return out
 }
 
-/** An aggregation the executor computes: the values of a field (`terms`), or the documents without it (`missing`). */
-type AggregationPlan =
-    | {
-          readonly name: string
-          readonly kind: 'terms'
-          readonly field: IndexedField
-          readonly size: number
-          readonly byKey?: 'asc' | 'desc'
-          readonly sub?: AggregationPlan
-      }
-    | {
-          readonly name: string
-          readonly kind: 'missing'
-          readonly field: IndexedField | undefined
-          readonly sub?: AggregationPlan
-      }
-
-const TERMS_KINDS = new Set(['keyword', 'number', 'date', 'boolean'])
-
-function planAggregation(index: OramaIndex, name: string, agg: unknown, nested = false): AggregationPlan {
-    // one terms below a terms or a missing: the values of each label of `distinctValues`
-    const { aggs, ...rest } = agg as Obj & { aggs?: Obj }
-    const entries = Object.entries(rest)
-    const [kind, body] = entries[0] ?? []
-    const subs = aggs === undefined ? [] : Object.entries(aggs)
-    if (entries.length !== 1 || subs.length > 1 || (subs.length === 1 && nested))
-        throw unsupported(`the aggregation ${name}, with sub-aggregations`)
-    const sub = subs.length === 1 ? planAggregation(index, subs[0]![0], subs[0]![1], true) : undefined
-    if (sub !== undefined && sub.kind !== 'terms') throw unsupported(`the aggregation ${name}, with sub-aggregations`)
-    const params = body as { field?: unknown; size?: unknown; order?: unknown }
-    if (kind === 'missing') return { name, kind, field: index.field(String(params.field)), ...(sub ? { sub } : {}) }
-    if (kind !== 'terms') throw unsupported(`the ${kind} aggregation (${name})`)
-    const field = index.field(String(params.field))
-    if (field === undefined || !TERMS_KINDS.has(field.kind))
-        throw unsupported(`a terms aggregation over the ${field?.kind ?? 'unmapped'} field ${String(params.field)}`)
-    const order = params.order as { _key?: unknown } | undefined
-    if (order !== undefined && (Object.keys(order).length !== 1 || (order._key !== 'asc' && order._key !== 'desc')))
-        throw unsupported('a terms order other than by _key')
-    return {
-        name,
-        kind,
-        field,
-        size: typeof params.size === 'number' ? params.size : 10,
-        ...(order === undefined ? {} : { byKey: order._key as 'asc' | 'desc' }),
-        ...(sub ? { sub } : {})
-    }
-}
-
-type BucketOut = { key: string | number; key_as_string?: string; doc_count: number }
-
-/** A value as a bucket's key, as Elasticsearch gives it for the field's kind. */
-function bucketKey(field: IndexedField, value: unknown): Omit<BucketOut, 'doc_count'> {
-    switch (field.kind) {
-        case 'number':
-            return { key: Number(value) }
-        case 'boolean': {
-            const yes = value === true || value === 'true'
-            return { key: yes ? 1 : 0, key_as_string: String(yes) }
-        }
-        case 'date':
-            return { key: textOf(value), key_as_string: textOf(value) }
-        default:
-            return { key: textOf(value) }
-    }
-}
-
-function compareKeys(a: string | number, b: string | number): number {
-    if (typeof a === 'number' && typeof b === 'number') return a - b
-    const x = String(a)
-    const y = String(b)
-    return x === y ? 0 : x < y ? -1 : 1
-}
-
-/** An aggregation over the documents that matched, as Elasticsearch answers it. */
-function aggregate(index: OramaIndex, plan: AggregationPlan, matched: readonly string[]): object {
-    if (plan.kind === 'missing') {
-        const field = plan.field
-        const without = matched.filter(
-            (id) => field === undefined || !present(valueAt(index.docs.get(id)!.source, field.source))
-        )
-        return {
-            doc_count: without.length,
-            ...(plan.sub ? { [plan.sub.name]: aggregate(index, plan.sub, without) } : {})
-        }
-    }
-    const counts = new Map<string, BucketOut>()
-    const members = new Map<string, string[]>()
-    for (const id of matched) {
-        const raw = valueAt(index.docs.get(id)!.source, plan.field.source)
-        const seen = new Set<string>()
-        for (const value of Array.isArray(raw) ? raw : [raw]) {
-            if (!present(value)) continue
-            const key = bucketKey(plan.field, value)
-            const name = String(key.key)
-            if (seen.has(name)) continue
-            seen.add(name)
-            const bucket = counts.get(name)
-            if (bucket === undefined) counts.set(name, { ...key, doc_count: 1 })
-            else bucket.doc_count++
-            if (plan.sub) {
-                const ids = members.get(name)
-                if (ids === undefined) members.set(name, [id])
-                else ids.push(id)
-            }
-        }
-    }
-    const sorted = [...counts.values()].sort((a, b) =>
-        plan.byKey === undefined
-            ? b.doc_count - a.doc_count || compareKeys(a.key, b.key)
-            : plan.byKey === 'asc'
-              ? compareKeys(a.key, b.key)
-              : compareKeys(b.key, a.key)
-    )
-    const sub = plan.sub
-    const kept = sorted
-        .slice(0, plan.size)
-        .map((b) =>
-            sub === undefined ? b : { ...b, [sub.name]: aggregate(index, sub, members.get(String(b.key)) ?? []) }
-        )
-    const other = sorted.slice(plan.size).reduce((sum, b) => sum + b.doc_count, 0)
-    return { doc_count_error_upper_bound: 0, sum_other_doc_count: other, buckets: kept }
-}
-
 // :: The executor
 
 /**
  * An executor of `wdc-persistence-elastic` over Orama, for a page with no server: the mappings, criteria, projections,
  * cursors and writes of a `DocQuery` work as they do over Elasticsearch, answered from Orama indices in memory. Orama
  * filters (equality, lists, number and date ranges, presence, `and`/`or`/`not`), finds the words (`matchingWords`),
- * orders and counts; the criteria and the order over a nested list it reads from the documents themselves. What it has
- * no index for is refused with `UnsupportedOperationException`, never answered otherwise: patterns (`like`,
- * `startingWith`), ranges over texts, a nested list read by criteria (`inner_hits`), the relations of a join, and the
- * aggregations but the values of a field (`terms`, the semi-join).
+ * orders and counts; the criteria and the order over a nested list it reads from the documents themselves, and the
+ * aggregations `DocQuery.aggregate` and `distinctValues` send it computes in memory over the documents that matched
+ * (`Aggregations.ts`). What it has no index for is refused with `UnsupportedOperationException`, never answered
+ * otherwise: patterns (`like`, `startingWith`), ranges over texts, a nested list read by criteria (`inner_hits`), the
+ * relations of a join, a map tile, a script other than `sumOf`'s, and a date histogram outside UTC.
  *
  * `createIndex` creates an index from the definition `toIndexMapping()` gives. Every write is seen by the next search
  * (no refresh). A point in time does not keep the index as it was: a write meanwhile refuses the next step of the
@@ -606,6 +485,34 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
         }
     }
 
+    /** What the aggregations need: the documents a filter matches, one Orama search per condition of a request. */
+    const aggregationContext = (index: OramaIndex): AggregationContext => {
+        const found = new Map<string, Promise<ReadonlySet<string>>>()
+        const documents = async (query: EsQuery): Promise<ReadonlySet<string>> => {
+            const cond = await new Translator(index).translate(query)
+            if (cond === true) return new Set(index.docs.keys())
+            if (cond === false) return new Set()
+            const hits = await oramaSearch(await index.database(), {
+                where: cond as never,
+                limit: Math.max(index.docs.size, 1),
+                offset: 0
+            })
+            return new Set(hits.hits.map((h) => h.id))
+        }
+        return {
+            index,
+            documents(query) {
+                const key = JSON.stringify(query)
+                let ids = found.get(key)
+                if (ids === undefined) {
+                    ids = documents(query)
+                    found.set(key, ids)
+                }
+                return ids
+            }
+        }
+    }
+
     async function search(request: EsSearchRequest): Promise<EsSearchResponse> {
         let name = request.index
         if (request.pit !== undefined) {
@@ -623,12 +530,14 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
         const order = new Order(index, request.sort)
         const from = request.from ?? 0
         const size = request.size ?? 10
-        const aggs = Object.entries(request.aggs ?? {}).map(([aggName, agg]) => planAggregation(index, aggName, agg))
+        const asked = request.aggs !== undefined && Object.keys(request.aggs).length > 0
+        const aggregations = asked ? await compileAggregations(aggregationContext(index), request.aggs) : undefined
         const answer = (hits: EsHit[], total: number, matched: readonly string[]) => {
-            const aggregations = Object.fromEntries(aggs.map((plan) => [plan.name, aggregate(index, plan, matched)]))
+            // the aggregations read every document that matched, not the slice
+            const rows = matched.map((id): Row => ({ id, source: index.docs.get(id)!.source }))
             return {
                 hits: { total: { value: total, relation: 'eq' }, hits },
-                ...(aggs.length === 0 ? {} : { aggregations }),
+                ...(aggregations === undefined ? {} : { aggregations: aggregations(rows) }),
                 ...(request.pit === undefined ? {} : { pit_id: request.pit.id })
             }
         }
@@ -663,17 +572,19 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
                 ...(request.seq_no_primary_term === true ? { _seq_no: stored.seqNo, _primary_term: PRIMARY_TERM } : {})
             }
         })
-        // the aggregations read every document that matched, not the slice
+        // the documents the aggregations read: every one of the index, with no condition, without asking Orama
         const matched =
-            aggs.length === 0
+            aggregations === undefined
                 ? []
-                : (
-                      await oramaSearch(await index.database(), {
-                          ...(cond === true ? {} : { where: cond as never }),
-                          limit: all,
-                          offset: 0
-                      })
-                  ).hits.map((h) => h.id)
+                : cond === true
+                  ? [...index.docs.keys()]
+                  : (
+                        await oramaSearch(await index.database(), {
+                            where: cond as never,
+                            limit: all,
+                            offset: 0
+                        })
+                    ).hits.map((h) => h.id)
         return answer(hits, found.count, matched)
     }
 

@@ -35,7 +35,7 @@ const ORDERS = PRODUCT_ORDERINGS.filter((o) => o !== 'STOCK_LOW_FIRST')
 /** The categories of the goods: the products that have stock moves. */
 const STOCK_CATEGORIES = ['Office', 'Kitchen', 'Garden', 'Paper', 'Pens', 'Cookware', 'Tools']
 
-/** A scenario that needs Elasticsearch: Orama refuses what it asks, so the page does not offer it there. */
+/** A scenario that needs Elasticsearch: a parent-child join, which Orama refuses; the page does not offer it there. */
 function needsElasticsearch(ctx: ScenarioContext): void {
     if (ctx.repos.search.engine !== 'Elasticsearch') {
         throw new LabRequestError('this scenario needs Elasticsearch: start the lab in the Docker mode')
@@ -230,8 +230,7 @@ const SCENARIOS = {
         // #region demo-search-months
         async run(ctx) {
             // Groups by kind and month of release, with a measure filtered to the active products: a composite
-            // aggregation, which Elasticsearch answers and Orama does not.
-            needsElasticsearch(ctx)
+            // aggregation, which Elasticsearch answers, and Orama computes in memory over the documents that match.
             return ctx.repos.search.releasesByMonth(new ProductCriteria())
         }
         // #endregion demo-search-months

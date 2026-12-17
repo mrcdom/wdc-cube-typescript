@@ -41,9 +41,9 @@ what the two share.
 | Back end | the worker | the Vite dev server, on Node |
 
 The scenarios are the same in both. A few answer differently, on purpose. `requiresNew` inside a transaction is
-refused on PGlite and commits on a second session on PostgreSQL. The aggregation by month and the two scenarios of
-parents and children, and the dashboard's series and rankings, need Elasticsearch, so in the browser their pages say
-so instead of running them.
+refused on PGlite and commits on a second session on PostgreSQL. The two scenarios of parents and children need
+Elasticsearch — Orama refuses a parent-child join — so in the browser their pages say so instead of running them. The
+aggregates (the aggregation by month, the dashboard's series and rankings) run on both: Orama computes them in memory.
 
 The Docker mode starts the two servers of [`docker-compose.yml`](docker-compose.yml), waits until they are healthy,
 and serves the lab on them. It needs about 2 GB for the containers. On Colima, `colima start --memory 4` is enough,
@@ -199,8 +199,8 @@ The SQL track:
 | Transactions | Propagations, rollback, rollback-only, a failing participant, `requiresNew`, `afterCommit`. |
 | The typed SQL model | `select`/`join`/`groupBy`/`exists`/row values/lateral joins/`insert … returning`. |
 
-The search track. The chapters marked * have scenarios that run on Elasticsearch only, so in the browser their pages
-say so instead of running them:
+The search track. The chapter marked * has scenarios that run on Elasticsearch only (a parent-child join), so in the
+browser its pages say so instead of running them:
 
 | Chapter | Shows |
 | --- | --- |
@@ -208,9 +208,9 @@ say so instead of running them:
 | Words and filter panels | Words, accents and case aside; a filter panel, each field without its own filter, and an autocomplete. |
 | Cursor and streams | A cursor with the total; an export over a point in time. |
 | Parents and children * | The products by their stock moves and the moves by their product, parents and children of a join. |
-| Aggregates in the index * | Groups by kind and month, with a measure filtered on its own. |
+| Aggregates in the index | Groups by kind and month, with a measure filtered on its own. |
 | Writes and synchronization | The document written again after the commit; optimistic concurrency. |
-| A dashboard * | The stock moves as facts and the categories as a catalog in one index (a discriminator); a semi-join from the catalog to the facts; a panel with an OR of notes, values labelled by another field and the blank; a series by month and by named conditions with an exact distinct count by partitions; bands, a top-N per group and an approximate top-N (these two on Elasticsearch only); a cache keyed by `_id`. |
+| A dashboard | The stock moves as facts and the categories as a catalog in one index (a discriminator); a semi-join from the catalog to the facts; a panel with an OR of notes, values labelled by another field and the blank; a series by month and by named conditions with an exact distinct count by partitions; bands, a top-N per group and an approximate top-N; a cache keyed by `_id`. |
 
 ## Adding a scenario
 

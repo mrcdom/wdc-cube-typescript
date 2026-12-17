@@ -36,13 +36,6 @@ async function ledger(ctx: ScenarioContext): Promise<LedgerIndex> {
     return index
 }
 
-/** A scenario that needs Elasticsearch: Orama refuses what it asks, so the page does not offer it there. */
-function needsElasticsearch(ctx: ScenarioContext): void {
-    if (ctx.repos.search.engine !== 'Elasticsearch') {
-        throw new LabRequestError('this scenario needs Elasticsearch: start the lab in the Docker mode')
-    }
-}
-
 /** The words of a text, each the start of a word of the field: what `matchingWords` sends. */
 function wordsOf(field: DocField, words: string): EsQuery {
     const cut = Words.split(Words.fold(words))
@@ -120,7 +113,6 @@ export const dashboard: Chapter = {
         async run(ctx, params) {
             // A series: the moves by month and by direction — named conditions, each move in the first it meets — with
             // the units and how many distinct products moved, counted exactly by partitions in the same reading.
-            needsElasticsearch(ctx)
             const { MOVES } = await ledger(ctx)
             const quantity = MOVES.field('quantity').exact
             return MOVES.aggregate({
@@ -148,7 +140,6 @@ export const dashboard: Chapter = {
         async run(ctx, params) {
             // Bands of a number, in the order declared; the products that sent out the most units in each category, a
             // top-N per group over every group read; and the products with the most moves, exact and approximate.
-            needsElasticsearch(ctx)
             const { MOVES } = await ledger(ctx)
             const top = int(params, 'top', 3, 1, 10)
             const quantity = MOVES.field('quantity').exact
@@ -181,7 +172,7 @@ export const dashboard: Chapter = {
             const approximate = await MOVES.aggregate(busiest, { approximate: true })
             ctx.narrate(
                 JSON.stringify(exact) === JSON.stringify(approximate)
-                    ? 'the approximate top-5 is the exact one here: one shard'
+                    ? 'the approximate top-5 is the exact one here: one shard (on Orama, always: one index in memory)'
                     : 'the approximate top-5 differs from the exact one'
             )
             return { bands, perCategory, busiest: { exact, approximate } }

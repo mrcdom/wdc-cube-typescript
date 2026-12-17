@@ -63,16 +63,26 @@ runs in a modern browser and on Node 20.19 or later.
   the cursor and the stream read it as any other. The values of each document are read once a search.
 - **Slices and cursors:** `from`/`size`, the exact total, and `search_after` (the cursor of `fetchAfter`), found
   among the documents in the order.
-- **The semi-join and distinct values:** a `terms` aggregation over a keyword, a number, a date or a boolean (by count,
-  or by key), and a `missing` one, which `DocQuery.values` and `DocQuery.distinctValues` send, each with at most one
-  `terms` below it (the values of each label). The executor counts them itself over the documents that matched, each
+- **Aggregates:** what `DocQuery.aggregate` sends — groups by a field, by a period of a date (`Group.day`, `month`,
+  `year`), by ranges and by cases; every measure (`count`, `countDistinct`, `sum`, `sumOf`, `avg`, `min`, `max`,
+  `first`, `last`, filtered); `per`, `groupsPerKey`, `approximate`; over the elements of a nested list, the criteria
+  over the list said again inside. The executor computes the aggregations in memory over the documents that matched,
+  in the shape Elasticsearch answers: the composite aggregation with its pages (`after`), `terms` (by count, by key, or
+  by a sub-aggregation; `missing`; partitions), `date_histogram` (calendar and fixed intervals, in UTC), `filter`,
+  `filters`, `missing`, `nested`, and the metrics `sum`, `avg`, `min`, `max`, `stats`, `value_count`, `cardinality`
+  and `top_hits` (sorted, `docvalue_fields`), with the script of `Measure.sumOf` recognised by its source. A filter's
+  condition over the documents is one Orama search, over the elements a test of each element. Every answer is exact —
+  one index, so `cardinality` counts every value and `approximate` gives the exact top-N — the same as SQL's and
+  Elasticsearch's on one shard.
+- **The semi-join and distinct values:** the `terms` and `missing` aggregations that `DocQuery.values` and
+  `DocQuery.distinctValues` send, with a `terms` below each label, counted over the documents that matched, each
   document once per value, with `sum_other_doc_count` past the size.
 - **The text of an autocomplete, and folded patterns:** a `prefix` and a `*text*` `wildcard` over a field with the
   `wdc_sort` normalizer (a `sort` or `fold` subfield), compared with the value folded as the normalizer folds it. So
   `startingWithFolded` and `containingFolded` work on a field with such a subfield; on one without, the `regexp` they
   become is refused, and so is the autocomplete of `distinctValues` on such a field. The distinct values of a nested
-  list, those labelled by several fields (`nested`, `multi_terms`), and those labelled from a document (`top_hits`),
-  are refused too.
+  list (`reverse_nested`), those labelled by several fields (`multi_terms`), and those labelled from a document (a
+  `top_hits` of the `_source`), are refused too.
 - **Streams:** a point in time is an id over the index. Orama keeps no snapshot, so a write to the index during the
   reading refuses the next step with `ConcurrentUpdateException`, rather than answering from a changed index. A
   stream in the order of the index (`order: 'index'`, `_shard_doc`) is refused.
@@ -98,7 +108,7 @@ runs in a modern browser and on Node 20.19 or later.
 
   | Aggregate                                                                  | Time   |
   | -------------------------------------------------------------------------- | ------ |
-  | the sales paid by day, 90 days, count and total (composite or by `terms`)  | 32 ms  |
+  | the sales paid by day, 90 days, count and total (composite or histogram)  | 32 ms  |
   | the payments by method, over the nested list                               | 17 ms  |
   | the sales by unit and status (`groupsPerKey`)                              | 9 ms   |
   | the 10 products most sold in each of 20 categories, over the items (`per`) | 53 ms  |
@@ -121,23 +131,36 @@ runs in a modern browser and on Node 20.19 or later.
 | inside a `nested`: `ids`, `regexp`, a join, another `nested` | `ids inside the nested list …`               |
 | a nested sort with `max_children` or a `nested` of its own   | `a nested sort with max_children`            |
 | the relations of a parent-child join                         | `a parent-child join`, at `createIndex`      |
-| `aggregate` (groups and measures)                            | `the composite aggregation` (or `filter`)    |
+| a group by map tile (`Group.tile`): Orama keeps no point     | `a composite source geotile_grid`            |
+| a script other than `sumOf`'s (Painless)                     | `a script in the sum aggregation`            |
+| a `date_histogram` in a zone other than UTC, an offset       | `a date_histogram in the time zone …`        |
+| `reverse_nested`, `multi_terms`, a `top_hits` of `_source`   | `the reverse_nested aggregation`             |
 | a number or date field with many values                      | `a number field with many values`            |
 
 ## Tests
 
 `pnpm test` runs the catalog, writes and stock suites of `wdc-persistence-conformance`, the checks the SQL and
-Elasticsearch repositories pass. The 7 checks of the writes suite all pass, versioned, and the 5 of the stock suite (a
-condition on one level of a unit, the order by its stock, the cursor and the stream). Of the catalog's 40 checks, 26 give the
-same answers here, and 14 are refused with the feature they need: patterns, ranges over text, and aggregates. Three of those use a pattern only on the way to what they check (an OR
-across fields, `anyOf`, `fetchAndCount`). `orama.test.ts` checks the same without the pattern, together with the
-words, the order of every kind, cursors, dates, the semi-join, a stream, the writes and the refusals, over a synthetic
-index of books; `nested.test.ts` the criteria and the order over a nested list, against the same computation in
-JavaScript, over products with their stock per unit, and their cost over 5 000 of them.
+Elasticsearch repositories pass. The 7 checks of the writes suite all pass, versioned, and the 8 of the stock suite (a
+condition on one level of a unit, the order by its stock, the cursor and the stream, and the aggregates over the
+levels). Of the catalog's 45 checks, 37 give the same answers here, its aggregates among them, and 8 are refused with
+the feature they need: patterns and ranges over text. Four of those use a pattern only on the way to what they check
+(an OR across fields, `anyOf`, `fetchAndCount`, a case by `startingWith`). `orama.test.ts` checks the same without the
+pattern, together with the words, the order of every kind, cursors, dates, the semi-join, a stream, the writes and the
+refusals, over a synthetic index of books; `nested.test.ts` the criteria and the order over a nested list, against the
+same computation in JavaScript, over products with their stock per unit, and their cost over 5 000 of them;
+`aggregate.test.ts` the scenarios of the Elasticsearch aggregate tests over the same seeds (periods, several keys over
+pages, exact distinct counts, `terms` against the composite, partitions, the elements of a nested list, cases, `first`
+and `last`, `approximate`, `sumOf`), against the same computation in JavaScript, and the cost of a pet shop's
+aggregates.
 
 ## Changelog
 
 ### Unreleased
+
+Added: the aggregates. The aggregations `DocQuery.aggregate` sends — composite, `terms`, `date_histogram`, `filter`,
+`filters`, `missing`, `nested`, the metrics and the script of `sumOf` — computed in memory over the documents that
+matched, exact. Refused by name: a map tile, any other script, a time zone other than UTC, `reverse_nested`,
+`multi_terms`, a `top_hits` of the `_source`.
 
 Added: the criteria over a nested list (`nested`), an element matching the whole clause, also inside a `bool`; and the
 order by a field of a nested list, of the elements that match its `filter`, by `min`, `max`, `sum` or `avg`, with its

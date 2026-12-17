@@ -448,7 +448,9 @@ const rows = await SALES.aggregate(
   NOT) are said again inside it, so only the elements that meet them count. Every field of one aggregate is of the
   documents or of the elements of the same list. A case key there is over the elements: each element falls in the
   first case it meets. Its conditions are over the list's fields (a `nested` clause on the list is read inside it), and
-  one over a field of the document is refused, since inside the list it would match nothing.
+  one over a field of the document is refused, since inside the list it would match nothing. A filtered measure's
+  condition is read the same way, over the element. An aggregate is over the elements when it names a field of the
+  list: one of only counts and cases names none, and is over the documents.
 - **A distinct count by partitions:** a field declared with `partitions: { path, count }` keeps, beside its value,
   the partition of the value (a stable hash, or the `of` given — what an index loaded by others must use too). Its
   `countDistinct` is then read with the groups: a `cardinality` per partition, each exact below its precision
@@ -607,7 +609,8 @@ clusters run in production. Clusters on Elasticsearch 8.x are not tested, and so
 `WDC_ES_URL`, the catalog and writes conformance suites run too, on a real Elasticsearch: each check creates an index
 from `toIndexMapping()`, indexes the products, and asserts the same answers as SQL (the writes suite with a versioned
 mapping, so a write over a stale read is refused); the stock suite, the products with their levels per unit as a
-nested list (a condition on one level, the order by the unit's stock, through the cursor and the stream); and the
+nested list (a condition on one level, the order by the unit's stock, through the cursor and the stream, and the
+aggregates over the levels: groups, periods of a date, ranges, cases, filtered measures, `sumOf`, `per`); and the
 relations suite, over a
 synthetic index of schools (the parents, with their rooms nested), teachers (the children) and subjects (another
 index, referenced and read by semi-join); and the aggregates suite, over a synthetic index of sales, whose groups,
@@ -631,6 +634,13 @@ fails. `WDC_ES_VERSIONS=9.2.0,9.5.7` chooses the versions and `WDC_ES_CLIENTS=9`
 ## Changelog
 
 ### Unreleased
+
+Fixed: a filtered measure over the elements of a nested list. Its condition, a `nested` clause on the list, ran inside
+the `nested` aggregation, where Elasticsearch answers numbers of no meaning; it is now read over the element, as a case
+key's is, and one over a field of the document is refused.
+
+Added: the package exports `SUM_OF_SCRIPT`, the script of `Measure.sumOf`, so an executor that runs no Painless
+(`wdc-persistence-orama`) recognises it and computes the same.
 
 Added: the order by a field of a nested list, `nested(list).asc(name, { where, mode, missing })` and `.desc(...)`: a
 nested sort over the elements that match `where`, read by `min`, `max`, `sum` or `avg` (`min` ascending and `max`

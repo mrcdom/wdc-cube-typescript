@@ -74,8 +74,10 @@ hands them to an `EsExecutor`: `elasticExecutor(client)` sends them to an Elasti
 `oramaExecutor()` of `wdc-persistence-orama` answers them with [Orama](https://github.com/oramasearch/orama), in
 memory, in the browser. Orama answers the common part (filters, word search, order, cursor, export, value lists and
 writes with versions); the criteria and the order over a nested list, which Orama does not index, the executor reads
-from the documents themselves. It refuses the rest with `UnsupportedOperationException`: text patterns, ranges over
-keywords, a nested list read by criteria or a slice (`inner_hits`), parent-child relations and most aggregates.
+from the documents themselves, and the aggregates (the composite, `terms`, `date_histogram`, the filters, the metrics,
+the `nested` aggregation, the script of `sumOf`) it computes in memory over the documents that match. It refuses the
+rest with `UnsupportedOperationException`: text patterns, ranges over keywords, a nested list read by criteria or a
+slice (`inner_hits`), parent-child relations, a map tile, any other script.
 
 ## Design decisions
 

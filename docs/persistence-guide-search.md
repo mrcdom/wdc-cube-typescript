@@ -251,8 +251,9 @@ search = oramaExecutor()
 
 Orama holds the index in memory and takes the same requests. It refuses, with `UnsupportedOperationException`, what
 it cannot do the same way: text patterns (`LIKE`), ranges over keywords, a nested list read by criteria or a slice
-(`inner_hits`), parent-child relations and most aggregates. The criteria and the order over a nested list it answers,
-reading the elements of the documents itself. See the [README of `wdc-persistence-orama`](../libs/persistence-orama/README.md).
+(`inner_hits`), parent-child relations, a map tile. The criteria and the order over a nested list it answers, reading
+the elements of the documents itself; the aggregates too, computed in memory over the documents that match, exact.
+See the [README of `wdc-persistence-orama`](../libs/persistence-orama/README.md).
 
 ## 7. The search use cases
 

@@ -17,8 +17,11 @@ It holds a store example and the checks its repositories must pass, written agai
   SQL, a nested list in a search engine — read "for a unit": a condition on **one** level of the unit (not a level of
   the unit and another with the status), and the order by the unit's stock (its levels summed) or its greatest
   minimum, a product with no level placed as SQL places a `NULL` or counted as 0, both directions, the key breaking
-  the ties, through the cursor and as a stream. SQL is the reference — an `EXISTS` and a correlated subquery over the
-  levels — and Elasticsearch and Orama answer alike, with a `nested` query and a nested sort.
+  the ties, through the cursor and as a stream; and the aggregates over the levels themselves (`Stock.levels`): by
+  status, by unit and the month, day or year the level was counted, by ranges and cases, with filtered measures,
+  `sumOf`, `first`/`last` and a top-N per unit. SQL is the reference — an `EXISTS`, a correlated subquery and an
+  aggregate over the levels — and Elasticsearch and Orama answer alike, with a `nested` query, a nested sort and a
+  `nested` aggregation.
 - **The writes suite** (`writesConformance`): the writes of the products with no transaction — the insert, the
   update of the fields a projection marks or that differ from the read, the delete, and a write over a stale read.
   Every backend that writes passes it: SQL (each write a transaction of its own), Elasticsearch and Orama. Its

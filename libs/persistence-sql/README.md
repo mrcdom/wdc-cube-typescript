@@ -378,6 +378,11 @@ takes 10 MB, built in 0.6 s on PostgreSQL 19 and 1.9 s on PGlite), median of 7:
 | `%ma%` (no trigram)   | 64 000  | 252 ms                  | 247 ms (scan)    | 753 ms           | 707 ms (scan)    |
 | `%ao%` (most rows)    | 140 000 | 264 ms                  | 254 ms (scan)    | 751 ms           | 737 ms (scan)    |
 
+With no index the cost is the fold of every row. `wdc_fold(name) LIKE wdc_fold('%sao%')` over the same rows takes
+251 ms on PostgreSQL 19 and 724 ms on PGlite, where the former `wdc_fold` over `unaccent` took 87 and 321 ms, and an
+`ILIKE`, which folds nothing, 26 and 43 ms. Most of it is `normalize` and the removal of the marks (170 of the 251 ms
+on PostgreSQL); a `translate` over a list of every accented letter, tried instead, was 20 to 40 times slower.
+
 ## Aggregates
 
 `JsonQuery.aggregate(spec, options)` groups the rows of a mapping and computes measures:

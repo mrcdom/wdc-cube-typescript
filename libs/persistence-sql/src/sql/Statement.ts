@@ -518,7 +518,17 @@ export class ConflictUpdate implements ColumnSetter {
 /** The `ON CONFLICT` of an {@link Insert}, rendered after the rows. */
 interface Conflict {
     readonly target: readonly Column[]
+    readonly where: Condition | undefined
     readonly update: ConflictUpdate | undefined
+}
+
+/** Options of the conflict target: {@link Insert.onConflict}. */
+export interface ConflictTargetOptions {
+    /**
+     * The predicate of a partial unique index (`CREATE UNIQUE INDEX … WHERE a IS NOT NULL`): PostgreSQL takes the index
+     * as the conflict's only when the target carries a predicate that implies the index's — write it as the index does.
+     */
+    readonly where?: Condition
 }
 
 /** `ON CONFLICT (target)`, waiting for what to do: {@link Insert.onConflict}. */
@@ -526,12 +536,13 @@ export class OnConflict {
     constructor(
         readonly insert: Insert,
         readonly target: readonly Column[],
-        readonly apply: (conflict: Conflict) => Insert
+        readonly apply: (conflict: Conflict) => Insert,
+        readonly where?: Condition
     ) {}
 
     /** `DO NOTHING`: a row that conflicts is not inserted (nor returned). */
     doNothing(): Insert {
-        return this.apply({ target: this.target, update: undefined })
+        return this.apply({ target: this.target, where: this.where, update: undefined })
     }
 
     /**
@@ -552,7 +563,7 @@ export class OnConflict {
         if (update.values.size === 0) {
             throw new Error('ON CONFLICT DO UPDATE: no column set')
         }
-        return this.apply({ target: this.target, update })
+        return this.apply({ target: this.target, where: this.where, update })
     }
 }
 
@@ -641,12 +652,26 @@ export class Insert extends Statement {
      * `ON CONFLICT (columns) DO …`: what a row that breaks the unique index of those columns does instead of failing
      * the statement — {@link OnConflict.doNothing} or {@link OnConflict.doUpdate}. With no column, `DO NOTHING`
      * skips a row that breaks any unique index.
+     *
+     * A partial unique index needs its predicate in the target: `onConflict([t.A, t.B], { where: t.A.isNotNull() })`
+     * renders `ON CONFLICT ("a", "b") WHERE "t"."a" IS NOT NULL`.
      */
-    onConflict(...columns: Column[]): OnConflict {
-        return new OnConflict(this, columns, (conflict) => {
+    onConflict(...columns: Column[]): OnConflict
+    onConflict(columns: readonly Column[], options: ConflictTargetOptions): OnConflict
+    onConflict(...args: (Column | readonly Column[] | ConflictTargetOptions)[]): OnConflict {
+        const apply = (conflict: Conflict) => {
             this.#conflict = conflict
             return this
-        })
+        }
+        if (Array.isArray(args[0])) {
+            const columns = args[0] as readonly Column[]
+            const where = (args[1] as ConflictTargetOptions | undefined)?.where
+            if (where !== undefined && columns.length === 0) {
+                throw new Error('ON CONFLICT WHERE needs the conflict target: the columns of the partial unique index')
+            }
+            return new OnConflict(this, columns, apply, where)
+        }
+        return new OnConflict(this, args as Column[], apply)
     }
 
     /** How many rows this statement inserts; with a select, how many rows the select gives is not known before. */
@@ -681,8 +706,9 @@ export class Insert extends Statement {
     #renderConflict(ctx: RenderContext): string {
         const conflict = this.#conflict
         if (conflict === undefined) return ''
-        const target =
-            conflict.target.length === 0 ? '' : ` (${conflict.target.map((c) => quoteName(c.name)).join(', ')})`
+        const columns = conflict.target.map((c) => quoteName(c.name)).join(', ')
+        const predicate = conflict.where === undefined ? '' : ` WHERE ${conflict.where.render(ctx)}`
+        const target = conflict.target.length === 0 ? '' : ` (${columns})${predicate}`
         if (conflict.update === undefined) return ` ON CONFLICT${target} DO NOTHING`
         const sets = [...conflict.update.values].map(([name, v]) => `${quoteName(name)} = ${v.render(ctx)}`)
         return (

@@ -70,6 +70,7 @@ export {
     statement,
     type ColumnSetter,
     type Excluded,
+    type ConflictTargetOptions,
     type ForUpdateOptions,
     type JoinKind,
     type Selectable,

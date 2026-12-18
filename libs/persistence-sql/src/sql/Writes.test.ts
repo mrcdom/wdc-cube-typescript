@@ -34,15 +34,31 @@ function tables(schema: string) {
         readonly STATUS = this.column<string>('status')
     }
 
+    class Pair extends Table {
+        static readonly PAIR = new Pair()
+
+        constructor(alias?: string) {
+            super('pair', alias, schema)
+        }
+
+        readonly A = this.column<number | null>('a')
+        readonly B = this.column<number>('b')
+        readonly C = this.column<number>('c')
+        readonly N = this.column<number>('n')
+    }
+
     return {
         STOCK: Stock.STOCK,
         QUEUE: Queue.QUEUE,
+        PAIR: Pair.PAIR,
         QUEUE_SEQ: new Sequence('queue_id_seq', schema),
         ddl: `
             CREATE SCHEMA "${schema}";
             CREATE TABLE "${schema}".stock (product int, unit int, qty int NOT NULL, note text,
                                            PRIMARY KEY (product, unit));
-            CREATE TABLE "${schema}".queue (id serial PRIMARY KEY, status text NOT NULL);`
+            CREATE TABLE "${schema}".queue (id serial PRIMARY KEY, status text NOT NULL);
+            CREATE TABLE "${schema}".pair (a int, b int NOT NULL, c int NOT NULL, n int NOT NULL);
+            CREATE UNIQUE INDEX pair_abc ON "${schema}".pair (a, b, c) WHERE a IS NOT NULL;`
     }
 }
 
@@ -52,7 +68,7 @@ interface Db {
 }
 
 function writeChecks(name: string, connect: () => Promise<Db>, schema: string) {
-    const { STOCK: t, QUEUE: q, QUEUE_SEQ, ddl } = tables(schema)
+    const { STOCK: t, QUEUE: q, PAIR: pair, QUEUE_SEQ, ddl } = tables(schema)
     let db: Db
     const rows = async () =>
         (
@@ -132,6 +148,41 @@ function writeChecks(name: string, connect: () => Promise<Db>, schema: string) {
                 [1, 2, 6, null],
                 [2, 1, 4, 'new']
             ])
+        })
+
+        it('ON CONFLICT over a partial unique index: its predicate in the target, the second insert an update', async () => {
+            await db.exec(`TRUNCATE "${schema}".pair`)
+            const put = (a: number | null, n: number) =>
+                insertInto(pair)
+                    .set(pair.A, a)
+                    .set(pair.B, 2)
+                    .set(pair.C, 3)
+                    .set(pair.N, n)
+                    .onConflict([pair.A, pair.B, pair.C], { where: pair.A.isNotNull() })
+                    .doUpdate((row, excluded) => row.set(pair.N, sql<number>`${pair.N} + ${excluded(pair.N)}`))
+                    .returning(pair.N)
+            expect(await put(1, 5).fetch(db.executor)).toEqual([{ n: 5 }])
+            expect(await put(1, 7).fetch(db.executor)).toEqual([{ n: 12 }])
+            // a null a is outside the index: each insert a row of its own
+            expect(await put(null, 1).fetch(db.executor)).toEqual([{ n: 1 }])
+            expect(await put(null, 1).fetch(db.executor)).toEqual([{ n: 1 }])
+            const all = await select(pair.A, pair.N).from(pair).orderBy(pair.A.asc().nullsLast()).fetch(db.executor)
+            expect(all).toEqual([
+                { a: 1, n: 12 },
+                { a: null, n: 1 },
+                { a: null, n: 1 }
+            ])
+            // without the predicate, PostgreSQL finds no index for the target
+            await expect(
+                insertInto(pair)
+                    .set(pair.A, 1)
+                    .set(pair.B, 2)
+                    .set(pair.C, 3)
+                    .set(pair.N, 0)
+                    .onConflict(pair.A, pair.B, pair.C)
+                    .doNothing()
+                    .execute(db.executor)
+            ).rejects.toThrow(/no unique or exclusion constraint matching the ON CONFLICT specification/)
         })
 
         it('INSERT … SELECT of a VALUES of several rows, and of an unnest, with ON CONFLICT DO NOTHING', async () => {

@@ -226,6 +226,34 @@ describe('Insert ON CONFLICT', () => {
         )
     })
 
+    it('the predicate of a partial unique index, after the target', () => {
+        const q = row()
+            .onConflict([t.PRODUCT, t.UNIT], { where: t.PRODUCT.isNotNull() })
+            .doUpdate((r, excluded) => r.set(t.QTY, excluded(t.QTY)))
+        expect(q.toSql()).toEqual({
+            sql:
+                'INSERT INTO "shop"."stock" ("product", "unit", "qty") VALUES ($1, $2, $3) ' +
+                'ON CONFLICT ("product", "unit") WHERE "stock"."product" IS NOT NULL DO UPDATE SET "qty" = EXCLUDED."qty"',
+            params: [1, 2, 5]
+        })
+        expect(
+            row()
+                .onConflict([t.PRODUCT], { where: t.UNIT.gt(0) })
+                .doNothing()
+                .toSql()
+        ).toEqual({
+            sql:
+                'INSERT INTO "shop"."stock" ("product", "unit", "qty") VALUES ($1, $2, $3) ' +
+                'ON CONFLICT ("product") WHERE "stock"."unit" > $4 DO NOTHING',
+            params: [1, 2, 5, 0]
+        })
+        // the array without options is the target alone
+        expect(row().onConflict([t.PRODUCT, t.UNIT], {}).doNothing().toSql().sql).toMatch(
+            /ON CONFLICT \("product", "unit"\) DO NOTHING$/
+        )
+        expect(() => row().onConflict([], { where: t.UNIT.gt(0) })).toThrow(/needs the conflict target/)
+    })
+
     it('refuses a DO UPDATE without the conflict target, or with nothing to set', () => {
         expect(() =>
             row()

@@ -311,6 +311,8 @@ export class OramaIndex {
         insertNow(this.#db, doc)
         this.#nextOid++
         const stored = { id, source, seqNo: ++this.#seqNo, oid }
+        // a document written again moves to the end of the Map too: the order of the index, kept by building it again
+        this.docs.delete(id)
         this.docs.set(id, stored)
         this.#byOid.set(oid, stored)
         for (const folded of this.#folded.values()) folded.set(id, source)

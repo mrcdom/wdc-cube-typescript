@@ -38,8 +38,10 @@ npm install wdc-persistence-orama wdc-persistence-elastic wdc-persistence-domain
 ```
 
 `wdc-persistence-elastic` and `wdc-persistence-domain` are peer dependencies: the application installs them once, and
-the mappings it declares with the first are the ones this executor reads. `@orama/orama` comes with the package. It
-runs in a modern browser and on Node 20.19 or later.
+the mappings it declares with the first are the ones this executor reads. `@orama/orama` comes with the package,
+pinned to its 3.1 releases (`~3.1.18`): the aggregations read Orama's filter through its index component
+(`searchByWhereClause`), which is not part of Orama's documented API, so a new minor version comes in only once the
+tests pass on it. It runs in a modern browser and on Node 20.19 or later.
 
 ## What Orama answers
 
@@ -222,6 +224,13 @@ executor from removing documents.
 ## Changelog
 
 ### Unreleased
+
+Fixed: a document written again now moves to the end of the order of the index everywhere. It used to keep its first
+place among the documents read with no condition (the rows of an aggregate, so a `top_hits` with no query) and in the
+database built again, while a search found it at the end.
+
+`@orama/orama` is pinned to `~3.1.18` (it was `^3.1.18`): the aggregations read Orama's filter through its index
+component, outside Orama's documented API.
 
 Faster: an aggregate with a query no longer searches Orama again with no limit for the documents the aggregations
 read. They come from Orama's filter alone, once a request, shared by every aggregation and by the total; a request

@@ -517,7 +517,9 @@ them.
 **`ON CONFLICT`.** `onConflict(columns)` says what a row that breaks the unique index of those columns does:
 `doNothing()` skips it (with no column, a row that breaks any unique index), and `doUpdate` updates the row already
 there instead — reading the row refused through `excluded`, and the row there by the table's columns. Its `where`
-leaves rows out of the update; a `returning` gives only the rows written.
+leaves rows out of the update; a `returning` gives only the rows written. A partial unique index needs its predicate
+in the target, written as the index has it: `onConflict([t.A, t.B], { where: t.A.isNotNull() })` is
+`ON CONFLICT ("a", "b") WHERE "t"."a" IS NOT NULL` — without it, PostgreSQL finds no index for the target.
 
 ```ts
 await insertInto(STOCK)
@@ -754,6 +756,8 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: the predicate of a partial unique index in an `ON CONFLICT`, `onConflict(columns, { where })`.
 
 Added: upserts — `insertInto(…).onConflict(columns).doNothing()` and `.doUpdate((row, excluded) => …)`, with a
 `where`; the insert of a query, `insertInto(t, columns).select(query)`, and `valuesTable`/`unnestTable` to insert a

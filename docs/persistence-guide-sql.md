@@ -52,7 +52,10 @@ const SQ_AUTHOR = new Sequence('sq_author')
 const SQ_BOOK = new Sequence('sq_book')
 ```
 
-The DDL is yours to keep, in migrations or a script:
+The classes can be written for you from the database: `npx wdc-sql-tables --url … --schema public --out src/tables`
+reads the catalog and writes a class a table, with a typed column a column, the primary key and the sequences — run it
+again after each migration (see the README of `wdc-persistence-sql`). The DDL is yours to keep, in migrations or a
+script:
 
 ```sql
 CREATE SEQUENCE sq_author;

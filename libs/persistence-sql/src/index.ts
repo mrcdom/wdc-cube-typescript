@@ -37,22 +37,40 @@ export {
     row,
     type FieldOrValue
 } from './sql/Field.js'
-export { Table, Column, DerivedTable, Sequence, type TableLike, type ColumnOptions } from './sql/Table.js'
+export {
+    Table,
+    Column,
+    DerivedTable,
+    Sequence,
+    ValuesTable,
+    valuesTable,
+    unnestTable,
+    type TableLike,
+    type ColumnOptions,
+    type SqlTypeName
+} from './sql/Table.js'
 export { wordsDdl, wordsIndex, trigramDdl, foldIndex, type TrigramDdlOptions } from './sql/Words.js'
 export {
     Statement,
     Select,
     Insert,
     InsertRow,
+    OnConflict,
+    ConflictUpdate,
     Update,
     Delete,
+    CommonTableExpression,
     select,
     selectOne,
     nextval,
     insertInto,
     update,
     deleteFrom,
+    cte,
+    statement,
     type ColumnSetter,
+    type Excluded,
+    type ForUpdateOptions,
     type JoinKind,
     type Selectable,
     type SqlExecutor,
@@ -60,6 +78,12 @@ export {
     type SqlRow
 } from './sql/Statement.js'
 export { DataGuard } from './sql/DataGuard.js'
+export {
+    generateTables,
+    GENERATED_HEADER,
+    type GenerateTablesOptions,
+    type GeneratedFile
+} from './codegen/generateTables.js'
 export { diffChildren, type ChildListSpec, type ChildListDiff } from './sql/diffChildren.js'
 
 // :: JSON projection

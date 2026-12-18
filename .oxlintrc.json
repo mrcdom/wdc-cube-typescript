@@ -18,6 +18,7 @@
     "**/dist/**",
     "**/build/**",
     "**/coverage/**",
+    "**/.test-work/**",
     "**/.angular/**",
     "**/public/mockServiceWorker.js",
     ".claude/**"

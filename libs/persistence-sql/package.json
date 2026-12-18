@@ -19,6 +19,9 @@
       "default": "./lib/index.js"
     }
   },
+  "bin": {
+    "wdc-sql-tables": "lib/cli/wdc-sql-tables.js"
+  },
   "files": [
     "lib",
     "LICENSE",
@@ -61,6 +64,12 @@
     "wdc-persistence-pglite": "workspace:^"
   },
   "peerDependencies": {
-    "wdc-persistence-domain": "workspace:^"
+    "wdc-persistence-domain": "workspace:^",
+    "pg": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "pg": {
+      "optional": true
+    }
   }
 }

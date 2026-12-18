@@ -7,8 +7,8 @@
  */
 
 import { and, count, Field, inline, isNoCondition, subquery, type Condition, type SortField } from './Field.js'
-import { Param, quoteName, renderSql, type RenderContext, type RenderedSql, type SqlNode } from './Sql.js'
-import { DerivedTable, type Column, type Sequence, type Table } from './Table.js'
+import { Param, quoteName, renderSql, SqlTemplate, type RenderContext, type RenderedSql, type SqlNode } from './Sql.js'
+import { Column, DerivedTable, type Sequence, type Table, type TableLike } from './Table.js'
 
 // :: Execution
 
@@ -32,7 +32,20 @@ export interface SqlExecutor {
 
 /** A statement that renders to text and parameters. */
 export abstract class Statement implements SqlNode {
+    readonly #with: CommonTableExpression[] = []
+
     abstract render(ctx: RenderContext): string
+
+    /** Adds common table expressions, written before the statement: `WITH "a" AS (…), "b" AS (…) …`. */
+    with(...ctes: CommonTableExpression[]): this {
+        this.#with.push(...ctes)
+        return this
+    }
+
+    /** The `WITH` of the statement, ending in a space; empty with none. */
+    protected renderWith(ctx: RenderContext): string {
+        return this.#with.length === 0 ? '' : 'WITH ' + this.#with.map((c) => c.definition(ctx)).join(', ') + ' '
+    }
 
     /** The text and parameters of this statement. */
     toSql(): RenderedSql {
@@ -62,6 +75,89 @@ export abstract class Statement implements SqlNode {
 
 function renderWhere(ctx: RenderContext, condition: Condition): string {
     return isNoCondition(condition) ? '' : ` WHERE ${condition.render(ctx)}`
+}
+
+/**
+ * A common table expression: a query named, written in the `WITH` of a statement ({@link Statement.with}) and read
+ * as a table — in a `FROM`, an `UPDATE … FROM`, a subquery. Its columns are those of the query's select list, read by
+ * name with {@link field}.
+ *
+ * ```ts
+ * const next = cte('next', select(q.ID).from(q).where(q.STATUS.eq('new')).orderBy(q.ID.asc()).limit(1)
+ *     .forUpdate({ skipLocked: true }))
+ * update(q).with(next).set(q.STATUS, 'taken').from(next).where(q.ID.eq(next.field('ID'))).returningAll()
+ * ```
+ */
+export class CommonTableExpression implements TableLike {
+    constructor(
+        readonly name: string,
+        readonly query: SqlNode
+    ) {}
+
+    get qualifier(): string {
+        return this.name
+    }
+
+    /** A column of the query, by the name its select list gives it. */
+    field<T = unknown>(name: string): Column<T> {
+        return new Column<T>(this, name)
+    }
+
+    /** `"name" AS (query)`, as the `WITH` writes it. */
+    definition(ctx: RenderContext): string {
+        return `${quoteName(this.name)} AS (${this.query.render(ctx)})`
+    }
+
+    render(): string {
+        return quoteName(this.name)
+    }
+}
+
+/** A query named, for the `WITH` of a statement: see {@link CommonTableExpression}. */
+export function cte(name: string, query: SqlNode): CommonTableExpression {
+    return new CommonTableExpression(name, query)
+}
+
+/** A statement written as SQL: see {@link statement}. */
+class SqlStatement extends Statement {
+    constructor(readonly node: SqlNode) {
+        super()
+    }
+
+    render(ctx: RenderContext): string {
+        return this.renderWith(ctx) + this.node.render(ctx)
+    }
+}
+
+/**
+ * A statement written as SQL, run as the others are (`fetch`, `fetchOne`, `execute`): the template's strings are the
+ * text, a {@link SqlNode} in it (a field, a table, a query) renders in place, and any other value is a bound
+ * parameter. Either a tag, or over a node (`sql`, `condition`, a query):
+ *
+ * ```ts
+ * await statement`select * from "T" where "ID" = ${id}`.fetch(executor) // … "ID" = $1, [id]
+ * await statement(sql`select * from ${t} where ${t.ID} = ${id}`).fetchOne(executor)
+ * ```
+ *
+ * The text is sent as written: never build its strings from user input — a value goes in a `${…}`.
+ */
+export function statement(node: SqlNode): Statement
+export function statement(strings: TemplateStringsArray, ...parts: unknown[]): Statement
+export function statement(first: SqlNode | TemplateStringsArray, ...parts: unknown[]): Statement {
+    if (Array.isArray(first) && 'raw' in first) {
+        return new SqlStatement(new SqlTemplate(first as TemplateStringsArray, parts))
+    }
+    return new SqlStatement(first as SqlNode)
+}
+
+/** The row lock of a {@link Select.forUpdate}. */
+export interface ForUpdateOptions {
+    /** `OF`: the tables whose rows are locked; all those of the `FROM` when left out. */
+    readonly of?: readonly TableLike[]
+    /** `SKIP LOCKED`: a row another transaction holds is left out, not waited for (a queue's next item). */
+    readonly skipLocked?: boolean
+    /** `NOWAIT`: a row another transaction holds fails the statement, not waited for. */
+    readonly noWait?: boolean
 }
 
 // :: Select
@@ -109,10 +205,30 @@ export class Select extends Statement {
     readonly #orderBy: SortField[] = []
     #limit: number | undefined
     #offset: number | undefined
+    #distinct = false
+    #lock: ForUpdateOptions | undefined
 
     constructor(fields: readonly Selectable[]) {
         super()
         this.#fields = [...fields]
+    }
+
+    /** `SELECT DISTINCT`: each row once. */
+    distinct(): this {
+        this.#distinct = true
+        return this
+    }
+
+    /**
+     * `FOR UPDATE [OF …] [SKIP LOCKED | NOWAIT]`: the rows read are locked until the transaction ends. With
+     * `skipLocked`, two transactions reading the same query take different rows — the next item of a queue.
+     */
+    forUpdate(options: ForUpdateOptions = {}): this {
+        if (options.skipLocked === true && options.noWait === true) {
+            throw new Error('Select.forUpdate: skipLocked or noWait, not both')
+        }
+        this.#lock = options
+        return this
     }
 
     /** Adds tables to the `FROM`. */
@@ -233,7 +349,9 @@ export class Select extends Statement {
             this.#having.length === 0 &&
             this.#orderBy.length === 0 &&
             this.#limit === undefined &&
-            this.#offset === undefined
+            this.#offset === undefined &&
+            !this.#distinct &&
+            this.#lock === undefined
         )
     }
 
@@ -248,7 +366,8 @@ export class Select extends Statement {
     }
 
     render(ctx: RenderContext): string {
-        let out = 'SELECT ' + this.#fields.map((f) => f.render(ctx)).join(', ')
+        let out = this.renderWith(ctx) + (this.#distinct ? 'SELECT DISTINCT ' : 'SELECT ')
+        out += this.#fields.map((f) => f.render(ctx)).join(', ')
         if (this.#from.length > 0) {
             out +=
                 ' FROM ' +
@@ -275,6 +394,13 @@ export class Select extends Statement {
         }
         if (this.#offset !== undefined) {
             out += ' OFFSET ' + ctx.bind(this.#offset)
+        }
+        if (this.#lock !== undefined) {
+            out += ' FOR UPDATE'
+            const of = this.#lock.of ?? []
+            if (of.length > 0) out += ' OF ' + of.map((t) => quoteName(t.qualifier)).join(', ')
+            if (this.#lock.skipLocked === true) out += ' SKIP LOCKED'
+            else if (this.#lock.noWait === true) out += ' NOWAIT'
         }
         return out
     }
@@ -313,8 +439,25 @@ function valueNode(value: unknown): SqlNode {
     return value instanceof Field ? value : new Param(value)
 }
 
-function renderReturning(ctx: RenderContext, returning: readonly Column[]): string {
-    return returning.length === 0 ? '' : ' RETURNING ' + returning.map((c) => quoteName(c.name)).join(', ')
+/** What a `RETURNING` lists: columns, or every column of the table (`*`). */
+type Returning = readonly Column[] | 'all'
+
+/**
+ * The `RETURNING` of a write. The columns by their names alone, as the table written has them; `qualified` (an
+ * `UPDATE … FROM` reads other tables, whose columns may have the same names) by the table's alias or name.
+ */
+function renderReturning(ctx: RenderContext, returning: Returning, table: Table, qualified: boolean): string {
+    if (returning === 'all') return ' RETURNING ' + (qualified ? `${quoteName(table.qualifier)}.*` : '*')
+    if (returning.length === 0) return ''
+    return ' RETURNING ' + returning.map((c) => (qualified ? c.render() : quoteName(c.name))).join(', ')
+}
+
+function addConditions(to: Condition[], conditions: readonly (Condition | null | undefined)[]): void {
+    for (const c of conditions) {
+        if (c != null) {
+            to.push(c)
+        }
+    }
 }
 
 /** Sets the columns of a row being written: what {@link Insert}, {@link Update} and an {@link InsertRow} share. */
@@ -334,8 +477,87 @@ export class InsertRow implements ColumnSetter {
     }
 }
 
+/** The value a conflicting row would have been inserted with: `EXCLUDED."C"`, for {@link OnConflict.doUpdate}. */
+export type Excluded = <T>(column: Column<T>) => Field<T>
+
+class ExcludedField<T> extends Field<T> {
+    constructor(readonly column: Column<T>) {
+        super()
+    }
+
+    render(): string {
+        return `EXCLUDED.${quoteName(this.column.name)}`
+    }
+}
+
+const excluded: Excluded = (column) => new ExcludedField(column)
+
 /**
- * An `INSERT INTO table (…) VALUES (…), (…)`, set column by column.
+ * What `ON CONFLICT … DO UPDATE` sets on the row already there. A value that reads that row names the table's columns
+ * (`t.COUNT`); one that reads the row refused, {@link Excluded}. Its `where` keeps rows from the update: a row it
+ * leaves out is neither updated nor inserted.
+ */
+export class ConflictUpdate implements ColumnSetter {
+    /** @internal */
+    readonly values = new Map<string, SqlNode>()
+    /** @internal */
+    readonly conditions: Condition[] = []
+
+    set<T>(column: Column<T>, value: T | Field<T> | null): this {
+        this.values.set(column.name, valueNode(value))
+        return this
+    }
+
+    /** `DO UPDATE SET … WHERE conditions` (joined by `AND`); `null`s are skipped. */
+    where(...conditions: (Condition | null | undefined)[]): this {
+        addConditions(this.conditions, conditions)
+        return this
+    }
+}
+
+/** The `ON CONFLICT` of an {@link Insert}, rendered after the rows. */
+interface Conflict {
+    readonly target: readonly Column[]
+    readonly update: ConflictUpdate | undefined
+}
+
+/** `ON CONFLICT (target)`, waiting for what to do: {@link Insert.onConflict}. */
+export class OnConflict {
+    constructor(
+        readonly insert: Insert,
+        readonly target: readonly Column[],
+        readonly apply: (conflict: Conflict) => Insert
+    ) {}
+
+    /** `DO NOTHING`: a row that conflicts is not inserted (nor returned). */
+    doNothing(): Insert {
+        return this.apply({ target: this.target, update: undefined })
+    }
+
+    /**
+     * `DO UPDATE SET …`: the row already there is updated instead, as `set` writes it.
+     *
+     * ```ts
+     * insertInto(t).set(t.A, a).set(t.B, b).set(t.C, c)
+     *     .onConflict(t.A, t.B)
+     *     .doUpdate((row, excluded) => row.set(t.C, excluded(t.C)))
+     * ```
+     */
+    doUpdate(set: (row: ConflictUpdate, excluded: Excluded) => unknown): Insert {
+        if (this.target.length === 0) {
+            throw new Error('ON CONFLICT DO UPDATE needs the conflict target: the columns of a unique index')
+        }
+        const update = new ConflictUpdate()
+        set(update, excluded)
+        if (update.values.size === 0) {
+            throw new Error('ON CONFLICT DO UPDATE: no column set')
+        }
+        return this.apply({ target: this.target, update })
+    }
+}
+
+/**
+ * An `INSERT INTO table (…) VALUES (…), (…)`, set column by column, or `INSERT INTO table (…) SELECT …`.
  *
  * One row with {@link set}; several with {@link values}, which renders a single statement:
  *
@@ -348,20 +570,34 @@ export class InsertRow implements ColumnSetter {
  * The column list is the union of the columns the rows set, in the order they are first met; a row that leaves one
  * out gets its `DEFAULT`. With no row at all, nothing is sent to the database ({@link execute} answers `0`,
  * {@link fetch} an empty list). Every value is a bound parameter: PostgreSQL takes at most 65535 per statement, so
- * split bulk loads in batches (rows × columns below that).
+ * split bulk loads in batches (rows × columns below that), or insert from an {@link unnestTable}.
+ *
+ * The rows of a query, with the columns given to {@link insertInto}: `insertInto(t, [t.A, t.B]).select(query)`.
+ * Either way, {@link onConflict} says what a row that breaks a unique index does.
  */
 export class Insert extends Statement {
     readonly #table: Table
+    readonly #columns: readonly Column[] | undefined
     readonly #rows: InsertRow[] = []
-    #returning: Column[] = []
+    #query: SqlNode | undefined
+    #conflict: Conflict | undefined
+    #returning: Returning = []
 
-    constructor(table: Table) {
+    constructor(table: Table, columns?: readonly Column[]) {
         super()
         this.#table = table
+        this.#columns = columns
+    }
+
+    #checkRows(what: string): void {
+        if (this.#query !== undefined) {
+            throw new Error(`INSERT INTO ${this.#table.tableName}: ${what} and a select, not both`)
+        }
     }
 
     /** Sets a column of the current row (the last one added; the first one when none was) to a value or an expression. */
     set<T>(column: Column<T>, value: T | Field<T> | null): this {
+        this.#checkRows('set')
         let current = this.#rows.at(-1)
         if (current === undefined) {
             current = new InsertRow()
@@ -376,6 +612,7 @@ export class Insert extends Statement {
      * kept: `insertInto(t).values(items, …)` inserts exactly the items.
      */
     values<R>(items: Iterable<R>, set: (row: InsertRow, item: R, index: number) => void): this {
+        this.#checkRows('values')
         if (this.#rows.length === 1 && this.#rows[0].values.size === 0) {
             this.#rows.length = 0
         }
@@ -388,56 +625,110 @@ export class Insert extends Statement {
         return this
     }
 
-    /** How many rows this statement inserts. */
+    /**
+     * `INSERT INTO table (columns) SELECT …`: the rows of a query (of a {@link valuesTable}, say), its select list in
+     * the order of the columns given to {@link insertInto} — all of the table's, in its order, when none were.
+     */
+    select(query: SqlNode): this {
+        if (this.#rows.length > 0) {
+            throw new Error(`INSERT INTO ${this.#table.tableName}: set or values and a select, not both`)
+        }
+        this.#query = query
+        return this
+    }
+
+    /**
+     * `ON CONFLICT (columns) DO …`: what a row that breaks the unique index of those columns does instead of failing
+     * the statement — {@link OnConflict.doNothing} or {@link OnConflict.doUpdate}. With no column, `DO NOTHING`
+     * skips a row that breaks any unique index.
+     */
+    onConflict(...columns: Column[]): OnConflict {
+        return new OnConflict(this, columns, (conflict) => {
+            this.#conflict = conflict
+            return this
+        })
+    }
+
+    /** How many rows this statement inserts; with a select, how many rows the select gives is not known before. */
     rowCount(): number {
         return this.#rows.length
     }
 
-    /** `RETURNING columns`. */
+    /** `RETURNING columns`. With `DO NOTHING`, a row not inserted is not returned. */
     returning(...columns: Column[]): this {
         this.#returning = columns
         return this
     }
 
+    /** `RETURNING *`: every column of the rows written. */
+    returningAll(): this {
+        this.#returning = 'all'
+        return this
+    }
+
+    #empty(): boolean {
+        return this.#query === undefined && this.#rows.length === 0
+    }
+
     override async fetch(executor: SqlExecutor): Promise<SqlRow[]> {
-        return this.#rows.length === 0 ? [] : super.fetch(executor)
+        return this.#empty() ? [] : super.fetch(executor)
     }
 
     override async execute(executor: SqlExecutor): Promise<number> {
-        return this.#rows.length === 0 ? 0 : super.execute(executor)
+        return this.#empty() ? 0 : super.execute(executor)
+    }
+
+    #renderConflict(ctx: RenderContext): string {
+        const conflict = this.#conflict
+        if (conflict === undefined) return ''
+        const target =
+            conflict.target.length === 0 ? '' : ` (${conflict.target.map((c) => quoteName(c.name)).join(', ')})`
+        if (conflict.update === undefined) return ` ON CONFLICT${target} DO NOTHING`
+        const sets = [...conflict.update.values].map(([name, v]) => `${quoteName(name)} = ${v.render(ctx)}`)
+        return (
+            ` ON CONFLICT${target} DO UPDATE SET ${sets.join(', ')}` +
+            renderWhere(ctx, and(...conflict.update.conditions))
+        )
     }
 
     render(ctx: RenderContext): string {
-        if (this.#rows.length === 0) {
-            throw new Error(`INSERT INTO ${this.#table.tableName}: no row to insert`)
-        }
-        const columns: string[] = []
-        const seen = new Set<string>()
-        for (const row of this.#rows) {
-            for (const name of row.values.keys()) {
-                if (!seen.has(name)) {
-                    seen.add(name)
-                    columns.push(name)
+        // the table as it renders: its schema, and its alias, which a DO UPDATE reads the row already there by
+        const head = this.renderWith(ctx) + `INSERT INTO ${this.#table.render()}`
+        let body: string
+        if (this.#query !== undefined) {
+            const columns =
+                this.#columns === undefined ? '' : ` (${this.#columns.map((c) => quoteName(c.name)).join(', ')})`
+            body = `${columns} ${this.#query.render(ctx)}`
+        } else {
+            if (this.#rows.length === 0) {
+                throw new Error(`INSERT INTO ${this.#table.tableName}: no row to insert`)
+            }
+            const columns: string[] = []
+            const seen = new Set<string>()
+            for (const row of this.#rows) {
+                for (const name of row.values.keys()) {
+                    if (!seen.has(name)) {
+                        seen.add(name)
+                        columns.push(name)
+                    }
                 }
             }
+            const tuples = this.#rows.map(
+                (row) => '(' + columns.map((name) => row.values.get(name)?.render(ctx) ?? 'DEFAULT').join(', ') + ')'
+            )
+            body = ` (${columns.map(quoteName).join(', ')}) VALUES ${tuples.join(', ')}`
         }
-        const tuples = this.#rows.map(
-            (row) => '(' + columns.map((name) => row.values.get(name)?.render(ctx) ?? 'DEFAULT').join(', ') + ')'
-        )
-        const table = quoteName(this.#table.tableName)
-        return (
-            `INSERT INTO ${table} (${columns.map(quoteName).join(', ')}) VALUES ${tuples.join(', ')}` +
-            renderReturning(ctx, this.#returning)
-        )
+        return head + body + this.#renderConflict(ctx) + renderReturning(ctx, this.#returning, this.#table, false)
     }
 }
 
-/** An `UPDATE table SET … WHERE …`. */
+/** An `UPDATE table SET … [FROM …] WHERE …`. */
 export class Update extends Statement implements ColumnSetter {
     readonly #table: Table
     readonly #values = new Map<string, SqlNode>()
+    readonly #from: SqlNode[] = []
     readonly #conditions: Condition[] = []
-    #returning: Column[] = []
+    #returning: Returning = []
 
     constructor(table: Table) {
         super()
@@ -450,13 +741,18 @@ export class Update extends Statement implements ColumnSetter {
         return this
     }
 
+    /**
+     * `FROM tables`: other tables the update reads (a {@link cte}, say), joined to the table by the `WHERE`. With
+     * them, a `RETURNING` names its columns by the table (`"q"."ID"`), as they may share names with the others'.
+     */
+    from(...tables: SqlNode[]): this {
+        this.#from.push(...tables)
+        return this
+    }
+
     /** Adds conditions (joined by `AND`). */
     where(...conditions: (Condition | null | undefined)[]): this {
-        for (const c of conditions) {
-            if (c != null) {
-                this.#conditions.push(c)
-            }
-        }
+        addConditions(this.#conditions, conditions)
         return this
     }
 
@@ -466,17 +762,27 @@ export class Update extends Statement implements ColumnSetter {
         return this
     }
 
+    /** `RETURNING *` (`RETURNING "q".*` with a `FROM`): every column of the rows updated. */
+    returningAll(): this {
+        this.#returning = 'all'
+        return this
+    }
+
     /** Whether any column was set: an `UPDATE` with nothing to set is not a statement. */
     hasValues(): boolean {
         return this.#values.size > 0
     }
 
     render(ctx: RenderContext): string {
+        const head = this.renderWith(ctx) + `UPDATE ${this.#table.render()} SET `
         const sets = [...this.#values.entries()].map(([name, v]) => `${quoteName(name)} = ${v.render(ctx)}`)
+        const from = this.#from.length === 0 ? '' : ' FROM ' + this.#from.map((t) => t.render(ctx)).join(', ')
         return (
-            `UPDATE ${this.#table.render()} SET ${sets.join(', ')}` +
+            head +
+            sets.join(', ') +
+            from +
             renderWhere(ctx, and(...this.#conditions)) +
-            renderReturning(ctx, this.#returning)
+            renderReturning(ctx, this.#returning, this.#table, this.#from.length > 0)
         )
     }
 }
@@ -485,6 +791,7 @@ export class Update extends Statement implements ColumnSetter {
 export class Delete extends Statement {
     readonly #table: Table
     readonly #conditions: Condition[] = []
+    #returning: Returning = []
 
     constructor(table: Table) {
         super()
@@ -493,22 +800,38 @@ export class Delete extends Statement {
 
     /** Adds conditions (joined by `AND`). */
     where(...conditions: (Condition | null | undefined)[]): this {
-        for (const c of conditions) {
-            if (c != null) {
-                this.#conditions.push(c)
-            }
-        }
+        addConditions(this.#conditions, conditions)
+        return this
+    }
+
+    /** `RETURNING columns`: of the rows deleted. */
+    returning(...columns: Column[]): this {
+        this.#returning = columns
+        return this
+    }
+
+    /** `RETURNING *`: every column of the rows deleted. */
+    returningAll(): this {
+        this.#returning = 'all'
         return this
     }
 
     render(ctx: RenderContext): string {
-        return `DELETE FROM ${this.#table.render()}` + renderWhere(ctx, and(...this.#conditions))
+        return (
+            this.renderWith(ctx) +
+            `DELETE FROM ${this.#table.render()}` +
+            renderWhere(ctx, and(...this.#conditions)) +
+            renderReturning(ctx, this.#returning, this.#table, false)
+        )
     }
 }
 
-/** `INSERT INTO table`. */
-export function insertInto(table: Table): Insert {
-    return new Insert(table)
+/**
+ * `INSERT INTO table`. With columns, the column list of an insert from a query ({@link Insert.select}); the rows
+ * {@link Insert.set} or {@link Insert.values} write make their own.
+ */
+export function insertInto(table: Table, columns?: readonly Column[]): Insert {
+    return new Insert(table, columns)
 }
 
 /** `UPDATE table`. */

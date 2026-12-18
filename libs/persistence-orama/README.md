@@ -38,8 +38,10 @@ npm install wdc-persistence-orama wdc-persistence-elastic wdc-persistence-domain
 ```
 
 `wdc-persistence-elastic` and `wdc-persistence-domain` are peer dependencies: the application installs them once, and
-the mappings it declares with the first are the ones this executor reads. `@orama/orama` comes with the package. It
-runs in a modern browser and on Node 20.19 or later.
+the mappings it declares with the first are the ones this executor reads. `@orama/orama` comes with the package,
+pinned to its 3.1 releases (`~3.1.18`): the aggregations read Orama's filter through its index component
+(`searchByWhereClause`), which is not part of Orama's documented API, so a new minor version comes in only once the
+tests pass on it. It runs in a modern browser and on Node 20.19 or later.
 
 ## What Orama answers
 
@@ -71,7 +73,9 @@ runs in a modern browser and on Node 20.19 or later.
   by a sub-aggregation; `missing`; partitions), `date_histogram` (calendar and fixed intervals, in UTC), `filter`,
   `filters`, `missing`, `nested`, and the metrics `sum`, `avg`, `min`, `max`, `stats`, `value_count`, `cardinality`
   and `top_hits` (sorted, `docvalue_fields`), with the script of `Measure.sumOf` recognised by its source. A filter's
-  condition over the documents is one Orama search, over the elements a test of each element. Every answer is exact —
+  condition over the documents is Orama's filter, over the elements a test of each element. The documents that
+  matched are read from Orama's filter alone, once a request: the same rows for every aggregation it carries and for
+  its total. Every answer is exact —
   one index, so `cardinality` counts every value and `approximate` gives the exact top-N — the same as SQL's and
   Elasticsearch's on one shard.
 - **The semi-join and distinct values:** the `terms` and `missing` aggregations that `DocQuery.values` and
@@ -106,11 +110,11 @@ runs in a modern browser and on Node 20.19 or later.
   ordered by the unit's stock summed (`missing: 0`) and its minimum, a first step of 50 in about 4 ms (the count alone
   1.5 ms); a step of 50 past the first 2 500, with no filter, in about 8 ms; the whole order as a stream in steps of
   1 000, in 50 ms. `nested.test.ts` checks the same with loose bounds.
-- **The cost of an aggregate:** the documents that match are read once from Orama, then grouped in JavaScript. Measured
-  over the compiled library (Node 24, Apple M4 Max, `--expose-gc`), with 5 000 products with 4 stock levels each and
-  20 000 lean sales — a day, a unit, a status, a total, 2 or 3 items and 1 or 2 payments in nested lists — in one
-  executor (`maxDocuments: 20000`): the products indexed in about 50 ms and 16 MB of heap, the sales in 220 ms and
-  60 MB. Then, each the median of five readings after the first (the first is 10–25% slower):
+- **The cost of an aggregate:** the documents that match are read once from Orama's filter, then grouped in
+  JavaScript. Measured over the compiled library (Node 24, Apple M4 Max, `--expose-gc`), with 5 000 products with 4
+  stock levels each and 20 000 lean sales — a day, a unit, a status, a total, 2 or 3 items and 1 or 2 payments in
+  nested lists — in one executor (`maxDocuments: 20000`): the products indexed in about 50 ms and 16 MB of heap, the
+  sales in 220 ms and 60 MB. Then, each the median of five readings after the first (the first is 10–25% slower):
 
   | Aggregate                                                                  | Time   |
   | -------------------------------------------------------------------------- | ------ |
@@ -123,8 +127,39 @@ runs in a modern browser and on Node 20.19 or later.
   | the products in three price bands (`Group.ranges`)                         | 7 ms   |
   | the stock of a unit by status, over the levels                             | 7 ms   |
 
-  About 8 ms of a reading over 18 000 documents is Orama finding them; with no condition, the executor takes every
-  document without asking it. `aggregate.test.ts` checks the same answers with loose bounds.
+  Those were measured before the aggregations read Orama's filter alone (below). The first readings of the test's
+  seven — by day as a composite and as a histogram, by payment method, the top 10 per category exact and approximate,
+  the four facets together, the distinct units of the sales paid — went from 36, 34, 22, 67, 42, 22 and 15 ms to 27,
+  22, 19, 58, 32, 16 and 6 ms; the heap of the indices grew by 1–3 MB (the map of the documents by their
+  Orama id). With no condition, the executor takes every document without asking Orama. `aggregate.test.ts` checks
+  the same answers with loose bounds.
+
+- **The cost of an aggregate under a condition:** Orama's search finds the documents in two steps, its filter (the
+  `where`) and then a hit for each one, in order, with its document. An aggregate used to run it twice: for the slice
+  and the total, then with no limit for every document the aggregations read, a hit built for each and its `_id` read
+  back. It now runs the filter alone (the index's `searchByWhereClause`), each Orama document found taken to the
+  document it holds (one written again or deleted is no longer one), and those documents are the rows: shared by every
+  aggregation of the request and by the total, with no search when no hit is asked (`size: 0`, as an aggregate and a
+  count send). They are put in the order of the index only for a `top_hits`, whose ties keep it. A `terms` with
+  nothing below it counts its groups in one pass, keeping no rows. Measured over the compiled library (Node 24, Apple
+  M4 Max, `--expose-gc`, a shared machine) with 5 000 products — a name, a SKU, an EAN and a category's name, each
+  with a folded subfield; 4 stock levels in a nested list — after 200 overwrites, so Orama holds documents no longer
+  there. Each the median of 21 readings after 5, in two runs; the heap is what one request allocates:
+
+  | Request (`size: 0`)                                                | Before | Now    | Heap before | Heap now |
+  | ------------------------------------------------------------------ | ------ | ------ | ----------- | -------- |
+  | the count under a folded `*gato*` (1 374 products)                 | 0.6 ms | 0.3 ms | 1.8 MB      | 0.8 MB   |
+  | a `terms` (20 categories) under it                                 | 6.8 ms | 0.2 ms | 7.7 MB      | 0.5 MB   |
+  | three `terms` (categories, brands, statuses) under it, one request | 6.8 ms | 0.3 ms | 9.0 MB      | 0.5 MB   |
+  | a `terms` under `*racao*` over the four texts (1 788)              | 8.7 ms | 0.4 ms | 9.9 MB      | 0.8 MB   |
+  | a `terms` under a nested condition (unit 2 low, 1 618)             | 8.6 ms | 1.1 ms | 18 MB       | 10 MB    |
+  | the count under that nested condition                              | 1.4 ms | 1.0 ms | 11 MB       | 10 MB    |
+  | a `terms` with no query (5 000)                                    | 0.6 ms | 0.1 ms | 3.8 MB      | 0.1 MB   |
+  | a `terms` by a sum, a `filter`, a `top_hits`, a `nested`, nested   | 16 ms  | 2.7 ms | 31 MB       | 13.5 MB  |
+
+  The answers are the same, compared whole. Under a nested condition the rest is the condition itself: its elements
+  are read from every document, for the count as for the aggregate. `matched.test.ts` checks the aggregations under a
+  condition against an index holding only the documents it matches, while documents are written again and deleted.
 
 - **The cost of a folded pattern and of a write:** measured over the compiled library (Node 24, Apple M4 Max,
   `--expose-gc`, a shared machine), with 5 000 products of four folded search texts each (a name, a SKU, an EAN, a
@@ -177,10 +212,11 @@ the feature they need: patterns and ranges over text. Four of those use a patter
 pattern, together with the words, the order of every kind, cursors, dates, the semi-join, a stream, the writes and the
 refusals, over a synthetic index of books; `nested.test.ts` the criteria and the order over a nested list, against the
 same computation in JavaScript, over products with their stock per unit, and their cost over 5 000 of them;
-`aggregate.test.ts` the scenarios of the Elasticsearch aggregate tests over the same seeds (periods, several keys over
-pages, exact distinct counts, `terms` against the composite, partitions, the elements of a nested list, cases, `first`
-and `last`, `approximate`, `sumOf`), against the same computation in JavaScript, and the cost of a pet shop's
-aggregates; `folded.test.ts` the folded prefixes and `*text*` against the same test over every document, while
+`matched.test.ts` the aggregations under a condition against an index of only the documents it matches, through
+writes; `aggregate.test.ts` the scenarios of the Elasticsearch aggregate tests over the same seeds (periods, several
+keys over pages, exact distinct counts, `terms` against the composite, partitions, the elements of a nested list,
+cases, `first` and `last`, `approximate`, `sumOf`), against the same computation in JavaScript, and the cost of a pet
+shop's aggregates; `folded.test.ts` the folded prefixes and `*text*` against the same test over every document, while
 documents are written, written again and deleted; `writes.test.ts` overwrites, deletes and inserts alternating with
 searches against the documents held in JavaScript, when the database is built again, and the Orama bug that keeps the
 executor from removing documents.
@@ -188,6 +224,19 @@ executor from removing documents.
 ## Changelog
 
 ### Unreleased
+
+Fixed: a document written again now moves to the end of the order of the index everywhere. It used to keep its first
+place among the documents read with no condition (the rows of an aggregate, so a `top_hits` with no query) and in the
+database built again, while a search found it at the end.
+
+`@orama/orama` is pinned to `~3.1.18` (it was `^3.1.18`): the aggregations read Orama's filter through its index
+component, outside Orama's documented API.
+
+Faster: an aggregate with a query no longer searches Orama again with no limit for the documents the aggregations
+read. They come from Orama's filter alone, once a request, shared by every aggregation and by the total; a request
+with no hit asked (`size: 0`: an aggregate, a count) runs no search at all, and a `terms` with nothing below it counts
+its groups in one pass. A `terms` under a folded search of 1 400 of 5 000 products: from about 7 ms to 0.2 ms, and
+from 8 MB allocated to 0.5 MB. The same answers.
 
 Faster: the folded patterns (`startingWithFolded`, `containingFolded`) read an index of the folded values of the field
 — the values in order for a prefix, the values of each three letters for a `*text*` — built at the first pattern on

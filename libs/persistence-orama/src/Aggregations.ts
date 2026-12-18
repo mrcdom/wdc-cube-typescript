@@ -54,13 +54,31 @@ interface Compiled {
 /** Where the rows are: the documents, or the elements of the nested list at that path. */
 type Scope = string | undefined
 
+/** The aggregations of a request, compiled: run over the documents that matched, all of them over the same rows. */
+export interface Aggregation {
+    run(rows: readonly Row[]): Output
+    /**
+     * Whether an answer depends on the order of the rows (a `top_hits`, whose ties keep it): then the rows come in the
+     * order of the index; otherwise in any order, the answers the same.
+     */
+    readonly ordered: boolean
+}
+
 /** Compiles the aggregations of a request (`aggs`), over the documents. */
 export async function compileAggregations(
     context: AggregationContext,
     aggs: { readonly [name: string]: object } | undefined
-): Promise<(rows: readonly Row[]) => Output> {
+): Promise<Aggregation> {
     const compiled = await compileAll(context, aggs, undefined)
-    return (rows) => runAll(compiled, rows)
+    return { run: (rows) => runAll(compiled, rows), ordered: holds(aggs, 'top_hits') }
+}
+
+/** Whether the aggregations, or those they hold, have one of a kind. */
+function holds(aggs: { readonly [name: string]: object } | undefined, kind: string): boolean {
+    return Object.values(aggs ?? {}).some((agg) => {
+        const { aggs: sub, aggregations, ...rest } = agg as Obj & { aggs?: Obj; aggregations?: Obj }
+        return kind in rest || holds((sub ?? aggregations) as { readonly [name: string]: object } | undefined, kind)
+    })
 }
 
 function runAll(compiled: readonly Compiled[], rows: readonly Row[]): Output {
@@ -204,19 +222,46 @@ function typed(field: IndexedField, raw: unknown): Value {
     }
 }
 
+/** The raw value of a field in a row: of the element inside a nested list, of the document outside. */
+function rawOf(field: IndexedField, row: Row): unknown {
+    return field.list === undefined ? valueAt(row.source, field.source) : valueAt(row.element, field.inner!)
+}
+
 /** The values of a field in a row, each one apart: of the element inside a nested list, of the document outside. */
 function valuesOf(field: IndexedField | undefined, row: Row): Value[] {
     if (field === undefined) return []
-    const raw = field.list === undefined ? valueAt(row.source, field.source) : valueAt(row.element, field.inner!)
+    const raw = rawOf(field, row)
     if (raw === null || raw === undefined) return []
-    return asList(raw)
-        .filter(present)
-        .map((v) => typed(field, v))
+    if (!Array.isArray(raw)) return [typed(field, raw)]
+    return raw.filter(present).map((v) => typed(field, v))
+}
+
+/**
+ * Each value of a field in a row once (a keyword's values are a set, as its doc values are), or `missing` for a row
+ * with none if given: a single value with no list made, as most are.
+ */
+function eachDistinct(
+    field: IndexedField | undefined,
+    row: Row,
+    missing: Value | undefined,
+    visit: (value: Value) => void
+): void {
+    const raw = field === undefined ? undefined : rawOf(field, row)
+    if (raw !== null && raw !== undefined && !Array.isArray(raw)) {
+        visit(typed(field!, raw))
+        return
+    }
+    const values = distinct(valuesOf(field, row))
+    if (values.length === 0) {
+        if (missing !== undefined) visit(missing)
+        return
+    }
+    for (const v of values) visit(v)
 }
 
 /** The values of a row, each once: a keyword's values are a set, as its doc values are. */
-function distinct(values: readonly Value[]): Value[] {
-    return values.length < 2 ? [...values] : [...new Set(values)]
+function distinct(values: Value[]): Value[] {
+    return values.length < 2 ? values : [...new Set(values)]
 }
 
 function compareText(a: string, b: string): number {
@@ -261,21 +306,30 @@ function hash(text: string): number {
     return h
 }
 
-/** The rows of each value of a field: a row once per value it has; a row with none, under `missing` if given. */
-function groupRows(field: IndexedField | undefined, rows: readonly Row[], missing: Value | undefined) {
-    const groups = new Map<Value, Row[]>()
-    for (const row of rows) {
-        let values = distinct(valuesOf(field, row))
-        if (values.length === 0) {
-            if (missing === undefined) continue
-            values = [missing]
-        }
-        for (const v of values) {
-            const list = groups.get(v)
-            if (list === undefined) groups.set(v, [row])
-            else list.push(row)
+/** A group of a `terms`: its key, how many rows it has, and the rows themselves when aggregations read them. */
+interface Group {
+    readonly key: Value
+    count: number
+    readonly held: Row[] | undefined
+}
+
+/**
+ * The groups of the values of a field, in one pass over the rows: a row once per value it has; a row with none, under
+ * `missing` if given. The rows of each group are kept only when `keep` (aggregations below read them); otherwise
+ * each group is a count.
+ */
+function groupRows(field: IndexedField | undefined, rows: readonly Row[], missing: Value | undefined, keep: boolean) {
+    const groups = new Map<Value, Group>()
+    let row: Row
+    const visit = (key: Value) => {
+        const group = groups.get(key)
+        if (group === undefined) groups.set(key, { key, count: 1, held: keep ? [row] : undefined })
+        else {
+            group.count++
+            group.held?.push(row)
         }
     }
+    for (row of rows) eachDistinct(field, row, missing, visit)
     return groups
 }
 
@@ -389,16 +443,17 @@ function termsAgg(
     return {
         name,
         run(rows) {
-            const groups = groupRows(field, rows, missing)
-            let buckets = [...groups].map(([key, held]) => ({
+            const groups = groupRows(field, rows, missing, inner.length > 0)
+            let buckets = [...groups.values()].map(({ key, count, held }) => ({
                 key,
-                held,
-                out: { ...termsKey(field!, key, format), doc_count: held.length } as Output
+                count,
+                held: held ?? [],
+                out: { ...termsKey(field!, key, format), doc_count: count } as Output
             }))
             if (partitions !== undefined) {
                 buckets = buckets.filter((b) => hash(textOf(b.key)) % partitions === partition)
             }
-            buckets = buckets.filter((b) => b.held.length >= minCount)
+            buckets = buckets.filter((b) => b.count >= minCount)
             if (byInner) for (const b of buckets) Object.assign(b.out, runAll(inner, b.held))
             buckets.sort((a, b) => {
                 for (const o of order) {
@@ -412,7 +467,7 @@ function termsAgg(
             })
             const kept = buckets.slice(0, size)
             if (!byInner) for (const b of kept) Object.assign(b.out, runAll(inner, b.held))
-            const other = buckets.slice(size).reduce((n, b) => n + b.held.length, 0)
+            const other = buckets.slice(size).reduce((n, b) => n + b.count, 0)
             return { doc_count_error_upper_bound: 0, sum_other_doc_count: other, buckets: kept.map((b) => b.out) }
         }
     }

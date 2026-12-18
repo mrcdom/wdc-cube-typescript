@@ -680,7 +680,7 @@ importers:
   libs/persistence-orama:
     dependencies:
       '@orama/orama':
-        specifier: ^3.1.18
+        specifier: ~3.1.18
         version: 3.1.18
     devDependencies:
       vitest:

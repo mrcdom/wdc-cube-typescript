@@ -134,6 +134,51 @@ describe('Orama: the writes over a database that only grows', () => {
         }
     })
 
+    it('a document written again moves to the end of the order of the index: searched, aggregated, built again', async () => {
+        const executor = oramaExecutor()
+        // prettier-ignore
+        const DOCS: DocQuery<Item> = new DocMappingBuilder<Item>()
+            .setIndex('order')
+            .setBeanFactory(() => ({}))
+            .setExecutor(() => executor)
+            .setId('id')
+            .addStr('id')
+            .addI32('n')
+            .build()
+        await DOCS.createIndex()
+        await DOCS.bulk(Array.from({ length: 6 }, (_, i) => ({ insert: { id: `d${i}`, n: i } })))
+        await DOCS.save({ id: 'd1', n: 10 })
+        await DOCS.save({ id: 'd3', n: 30 })
+        const want = ['d0', 'd2', 'd4', 'd5', 'd1', 'd3']
+        const searched = async () =>
+            ((await executor.search({ index: 'order', size: 10 })).hits.hits as { _id: string }[]).map((h) => h._id)
+        const topHits = async (query?: object) => {
+            const found = await executor.search({
+                index: 'order',
+                ...(query === undefined ? {} : { query }),
+                size: 0,
+                aggs: { top: { top_hits: { size: 10, _source: false, docvalue_fields: ['n'] } } }
+            } as never)
+            const top = (found.aggregations as { top: { hits: { hits: { _id: string }[] } } }).top
+            return top.hits.hits.map((h) => h._id)
+        }
+        expect(await searched()).toEqual(want)
+        // the rows of an aggregate: every document with no query, Orama's filter with one
+        expect(await topHits()).toEqual(want)
+        expect(await topHits({ range: { n: { gte: 0 } } })).toEqual(want)
+        // the database built again keeps the order: 70 written again, past the floor (64), built at the next search
+        const index = new OramaIndex('t', { properties: { n: { type: 'integer' } } }, 1000)
+        for (let i = 0; i < 200; i++) index.put(`d${i}`, { n: i })
+        const again = Array.from({ length: 70 }, (_, i) => i * 2)
+        for (const i of again) index.put(`d${i}`, { n: i })
+        const kept = Array.from({ length: 200 }, (_, i) => i).filter((i) => !again.includes(i))
+        const order = [...kept, ...again].map((i) => `d${i}`)
+        expect([...index.docs.keys()]).toEqual(order)
+        expect(index.left).toBe(70)
+        expect((await index.search({})).ids).toEqual(order)
+        expect(index.left).toBe(0)
+    })
+
     it('leaves out what it replaces, builds the database again past a share of it, and never past the documents', async () => {
         const index = new OramaIndex('t', { properties: { n: { type: 'integer' } } }, 1000)
         for (let i = 0; i < 400; i++) index.put(`d${i}`, { n: i })

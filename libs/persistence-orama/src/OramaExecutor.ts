@@ -24,7 +24,7 @@ import type {
     EsWriteResult
 } from 'wdc-persistence-elastic'
 
-import { compileAggregations, type AggregationContext, type Row } from './Aggregations.js'
+import { compileAggregations, type AggregationContext } from './Aggregations.js'
 import { asList, clauseValue, containsPattern, single, unsupported, type Obj } from './clauses.js'
 import { parseDate } from './dates.js'
 import { ElementMatcher, elementsOf, type ElementTest } from './ElementMatcher.js'
@@ -478,14 +478,16 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
         }
     }
 
-    /** What the aggregations need: the documents a filter matches, one Orama search per condition of a request. */
+    /** The documents a condition matches, as rows of the aggregations: Orama's filter, no search (`matching`). */
+    const rowsOf = (index: OramaIndex, cond: Cond, ordered: boolean): readonly Stored[] =>
+        cond === true ? [...index.docs.values()] : cond === false ? [] : index.matching(cond, ordered)
+
+    /** What the aggregations need: the documents a filter matches, Orama's filter once per condition of a request. */
     const aggregationContext = (index: OramaIndex): AggregationContext => {
         const found = new Map<string, Promise<ReadonlySet<string>>>()
         const documents = async (query: EsQuery): Promise<ReadonlySet<string>> => {
             const cond = await new Translator(index).translate(query)
-            if (cond === true) return new Set(index.docs.keys())
-            if (cond === false) return new Set()
-            return new Set((await index.search({ where: cond })).ids)
+            return cond === true ? new Set(index.docs.keys()) : new Set(rowsOf(index, cond, false).map((s) => s.id))
         }
         return {
             index,
@@ -520,17 +522,20 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
         const size = request.size ?? 10
         const asked = request.aggs !== undefined && Object.keys(request.aggs).length > 0
         const aggregations = asked ? await compileAggregations(aggregationContext(index), request.aggs) : undefined
-        const answer = (hits: EsHit[], total: number, matched: readonly string[]) => {
-            // the aggregations read every document that matched, not the slice
-            const rows = matched.map((id): Row => ({ id, source: index.docs.get(id)!.source }))
-            return {
-                hits: { total: { value: total, relation: 'eq' }, hits },
-                ...(aggregations === undefined ? {} : { aggregations: aggregations(rows) }),
-                ...(request.pit === undefined ? {} : { pit_id: request.pit.id })
-            }
-        }
-        if (cond === false) return answer([], 0, [])
         const after = request.search_after
+        const counted = size === 0 && after === undefined
+        // the documents the aggregations read, every one that matched, not the slice: Orama's filter alone, once, the
+        // rows the documents themselves; with no condition, every document of the index, without asking Orama. With
+        // no hit asked (a count, an aggregate), the same rows give the total: no search, nothing ordered
+        const rows =
+            aggregations !== undefined || counted ? rowsOf(index, cond, aggregations?.ordered ?? false) : undefined
+        const answer = (hits: EsHit[], total: number) => ({
+            hits: { total: { value: total, relation: 'eq' }, hits },
+            ...(aggregations === undefined ? {} : { aggregations: aggregations.run(rows!) }),
+            ...(request.pit === undefined ? {} : { pit_id: request.pit.id })
+        })
+        if (cond === false) return answer([], 0)
+        if (counted) return answer([], rows!.length)
         const found = await index.search({
             ...(cond === true ? {} : { where: cond }),
             ...(order.keys.length === 0
@@ -558,14 +563,7 @@ export function oramaExecutor(options: OramaExecutorOptions = {}): EsExecutor {
                 ...(request.seq_no_primary_term === true ? { _seq_no: stored.seqNo, _primary_term: PRIMARY_TERM } : {})
             }
         })
-        // the documents the aggregations read: every one of the index, with no condition, without asking Orama
-        const matched =
-            aggregations === undefined
-                ? []
-                : cond === true
-                  ? [...index.docs.keys()]
-                  : (await index.search({ where: cond })).ids
-        return answer(hits, found.count, matched)
+        return answer(hits, found.count)
     }
 
     async function writeWhole(request: {

@@ -54,13 +54,31 @@ interface Compiled {
 /** Where the rows are: the documents, or the elements of the nested list at that path. */
 type Scope = string | undefined
 
+/** The aggregations of a request, compiled: run over the documents that matched, all of them over the same rows. */
+export interface Aggregation {
+    run(rows: readonly Row[]): Output
+    /**
+     * Whether an answer depends on the order of the rows (a `top_hits`, whose ties keep it): then the rows come in the
+     * order of the index; otherwise in any order, the answers the same.
+     */
+    readonly ordered: boolean
+}
+
 /** Compiles the aggregations of a request (`aggs`), over the documents. */
 export async function compileAggregations(
     context: AggregationContext,
     aggs: { readonly [name: string]: object } | undefined
-): Promise<(rows: readonly Row[]) => Output> {
+): Promise<Aggregation> {
     const compiled = await compileAll(context, aggs, undefined)
-    return (rows) => runAll(compiled, rows)
+    return { run: (rows) => runAll(compiled, rows), ordered: holds(aggs, 'top_hits') }
+}
+
+/** Whether the aggregations, or those they hold, have one of a kind. */
+function holds(aggs: { readonly [name: string]: object } | undefined, kind: string): boolean {
+    return Object.values(aggs ?? {}).some((agg) => {
+        const { aggs: sub, aggregations, ...rest } = agg as Obj & { aggs?: Obj; aggregations?: Obj }
+        return kind in rest || holds((sub ?? aggregations) as { readonly [name: string]: object } | undefined, kind)
+    })
 }
 
 function runAll(compiled: readonly Compiled[], rows: readonly Row[]): Output {

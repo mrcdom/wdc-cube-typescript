@@ -9,7 +9,7 @@
 // One index of the executor: an Orama database built from the definition of an Elasticsearch index — the fields it
 // declares, each indexed by Orama as the operations of the library read it — and the documents as they were written.
 
-import { create, insert, search, type AnyOrama } from '@orama/orama'
+import { components, create, insert, search, type AnyOrama } from '@orama/orama'
 import { InvalidRequestException, UnsupportedOperationException, Words } from 'wdc-persistence-domain'
 
 import { parseDate } from './dates.js'
@@ -121,8 +121,9 @@ const tokenizer = {
     tokenize: (raw: string) => Words.split(raw)
 }
 
-/** A document as it was written, with its version. */
+/** A document as it was written, with its `_id` and its version. */
 export interface Stored {
+    readonly id: string
     readonly source: { readonly [key: string]: unknown }
     readonly seqNo: number
     /** The id of its Orama document: of this write, left out once the document is written again or deleted. */
@@ -157,6 +158,8 @@ export class OramaIndex {
     #db: AnyOrama
     /** The ids of the Orama documents replaced or deleted, still in the database. */
     #left: string[] = []
+    /** The documents as they are, by the id of their Orama document: those replaced or deleted are not here. */
+    readonly #byOid = new Map<string, Stored>()
     #nextOid = 1
     /** Counts the writes, so a point in time can tell the index changed under it. */
     writes = 0
@@ -223,7 +226,7 @@ export class OramaIndex {
      * the `_id`s it found, in its order, and how many.
      */
     async search(asked: OramaSearch): Promise<{ readonly ids: string[]; readonly count: number }> {
-        if (this.#left.length > Math.max(COMPACT_AFTER, this.docs.size / 8)) this.#compact()
+        this.#compactIfDue()
         const live = this.#left.length === 0 ? undefined : { not: { [OID]: { in: this.#left } } }
         const where = live === undefined ? asked.where : asked.where === undefined ? live : { and: [asked.where, live] }
         const found = await search(this.#db, {
@@ -236,6 +239,31 @@ export class OramaIndex {
             ids: found.hits.map((h) => (h.document as unknown as { readonly [KEY]: string })[KEY]),
             count: found.count
         }
+    }
+
+    #compactIfDue(): void {
+        if (this.#left.length > Math.max(COMPACT_AFTER, this.docs.size / 8)) this.#compact()
+    }
+
+    /**
+     * The documents a condition matches, as they are now, without a search: Orama's filter alone (the index's
+     * `searchByWhereClause`, the step of its search before the hits), each Orama document found taken to the document
+     * it holds — one replaced or deleted is no longer one. No hit is built, nothing is ordered, no `_id` is read. In
+     * the order of the index (the Orama documents' order, as a search with no `sortBy` gives them) when `ordered`;
+     * in the filter's own order otherwise, cheaper.
+     */
+    matching(where: { readonly [key: string]: unknown }, ordered: boolean): Stored[] {
+        this.#compactIfDue()
+        const db = this.#db
+        const found = db.index.searchByWhereClause(db.data.index, db.tokenizer, where as never, undefined)
+        const internal = ordered ? [...found].sort((a, b) => Number(a) - Number(b)) : found
+        const ids = db.internalDocumentIDStore
+        const out: Stored[] = []
+        for (const n of internal) {
+            const stored = this.#byOid.get(components.internalDocumentIDStore.getDocumentIdFromInternalId(ids, n))
+            if (stored !== undefined) out.push(stored)
+        }
+        return out
     }
 
     field(path: string): IndexedField | undefined {
@@ -282,8 +310,9 @@ export class OramaIndex {
         // the document goes in as a new one; the one it replaces stays, left out of the searches
         insertNow(this.#db, doc)
         this.#nextOid++
-        const stored = { source, seqNo: ++this.#seqNo, oid }
+        const stored = { id, source, seqNo: ++this.#seqNo, oid }
         this.docs.set(id, stored)
+        this.#byOid.set(oid, stored)
         for (const folded of this.#folded.values()) folded.set(id, source)
         this.writes++
         if (existing !== undefined) this.#leave(existing)
@@ -300,6 +329,7 @@ export class OramaIndex {
 
     /** An Orama document replaced or deleted: left out of the searches; past as many as the documents, compacted. */
     #leave(stored: Stored): void {
+        this.#byOid.delete(stored.oid)
         this.#left.push(stored.oid)
         if (this.#left.length > Math.max(COMPACT_AFTER, this.docs.size)) this.#compact()
     }

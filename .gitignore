@@ -28,3 +28,6 @@ libs/*/dist
 
 # Scratch consumers, rebuilt on every run
 verify/.work
+
+# Files a test writes and deletes (the classes the SQL generator writes, compiled and run)
+libs/*/.test-work

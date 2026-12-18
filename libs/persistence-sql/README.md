@@ -7,11 +7,14 @@ without jOOQ. It builds on [`wdc-persistence-domain`](https://github.com/mrcdom/
   (`EN_PRODUCT.as('p')`). Conditions (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `between`, `in`, `isNull`, `like`,
   `likeIgnoreCase`, `and`/`or`/`not`, `exists`, `noCondition`), row values (`row(a, b).in(subquery)`), sort fields
   (`asc`/`desc`, nulls first/last), and `select` (with `join`/`leftJoin`/`leftJoinLateral`, `groupBy`, `having`),
-  `insertInto` (one row with `set`, many with `values`), `update` and `deleteFrom` builders with `returning`, plus
-  sequences. Statements render to PostgreSQL text with bound parameters (`$1`, `$2`, …) and quoted identifiers. Values
-  are never inlined; the one number written in the text is a select's `LIMIT`, so that the plan of a prepared statement
-  knows the size of the page. A list of values is one parameter, an array (`x = ANY($1)`): the text does not change
-  with the size of the list.
+  `insertInto` (one row with `set`, many with `values`, or the rows of a query; `ON CONFLICT` to upsert), `update`
+  (with `FROM`) and `deleteFrom` builders with `returning`, common table expressions (`WITH`), row locks
+  (`FOR UPDATE … SKIP LOCKED`), statements written as SQL (`statement`), sequences, and tables in a schema of their
+  own. `wdc-sql-tables` writes the `Table` classes of a schema from the database's catalog. Statements render to
+  PostgreSQL text with bound parameters (`$1`, `$2`, …) and quoted identifiers. Values are never inlined; the one
+  number written in the text is a select's `LIMIT`, so that the plan of a prepared statement knows the size of the
+  page. A list of values is one parameter, an array (`x = ANY($1)`): the text does not change with the size of the
+  list.
 - **`JsonQueryBuilder` / `JsonQuery`.** You declare the bean ↔ table mapping once, one line per field (`addI64`,
   `addI32`, `addEnm`, `addStr`, `addBit`, `addOdt`, `addLdt`, `addDate`, `addF64`, `addDec`, `addBin`, `addJson` —
   `addXxx('name', (t) => t.COLUMN)` over the bean property of the same name — and `addScalar`), with
@@ -66,6 +69,9 @@ npm install wdc-persistence-sql wdc-persistence-domain
 `wdc-persistence-domain` is a peer dependency: the application installs it once, and every persistence library uses
 that copy. Statements run through an executor: [`wdc-persistence-node`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-node) on a server, over
 `pg`, or [`wdc-persistence-pglite`](https://github.com/mrcdom/wdc-cube-typescript/tree/master/libs/persistence-pglite) in the browser. Node 20.19 or later.
+
+`pg` is an optional peer dependency: only the `wdc-sql-tables` command needs it (see
+[Generating the tables](#generating-the-tables)), and only where it runs, a development dependency.
 
 ## Usage
 
@@ -501,6 +507,126 @@ The store example in `src/test-fixtures` shows complete repositories, including 
 `br.com.wdc.store` and is the model to follow: users, products, purchases with their items, and items with their
 purchase and product.
 
+## Upserts, queries as rows, and statements of your own
+
+**A table in a schema.** A `Table` subclass names the schema as the third argument of `super` — `super('stock',
+alias, 'shop')` — and every statement writes `"shop"."stock"`; its columns stay qualified by the alias, or the table's
+name. `new Sequence('stock_seq', 'shop')` does the same for `nextval`. Left out, the session's `search_path` finds
+them.
+
+**`ON CONFLICT`.** `onConflict(columns)` says what a row that breaks the unique index of those columns does:
+`doNothing()` skips it (with no column, a row that breaks any unique index), and `doUpdate` updates the row already
+there instead — reading the row refused through `excluded`, and the row there by the table's columns. Its `where`
+leaves rows out of the update; a `returning` gives only the rows written.
+
+```ts
+await insertInto(STOCK)
+  .set(STOCK.PRODUCT, p).set(STOCK.UNIT, u).set(STOCK.QTY, n)
+  .onConflict(STOCK.PRODUCT, STOCK.UNIT)
+  .doUpdate((row, excluded) => row.set(STOCK.QTY, sql<number>`${STOCK.QTY} + ${excluded(STOCK.QTY)}`))
+  .returning(STOCK.QTY)
+  .fetch(executor)
+// INSERT INTO "shop"."stock" ("product", "unit", "qty") VALUES ($1, $2, $3)
+//   ON CONFLICT ("product", "unit") DO UPDATE SET "qty" = "stock"."qty" + EXCLUDED."qty" RETURNING "qty"
+```
+
+**The rows of a query.** `insertInto(t, [t.A, t.B]).select(query)` inserts what a query gives, `ON CONFLICT` as above.
+`valuesTable` and `unnestTable` read a list of rows as a table, each column of its SQL type — a parameter of `VALUES`
+alone is text, so every value is cast:
+
+```ts
+const v = valuesTable('v', { product: 'bigint', unit: 'bigint' }, rows) // rows: [[1, 10], [2, 10], …]
+await insertInto(STOCK, [STOCK.PRODUCT, STOCK.UNIT])
+  .select(select(v.field('product'), v.field('unit')).from(v))
+  .onConflict(STOCK.PRODUCT, STOCK.UNIT)
+  .doNothing()
+  .execute(executor)
+// … SELECT "v"."product", "v"."unit" FROM (VALUES ($1::bigint, $2::bigint), ($3::bigint, $4::bigint))
+//   AS "v"("product", "unit") ON CONFLICT ("product", "unit") DO NOTHING
+```
+
+`valuesTable` binds a parameter a value; `unnestTable` an array a column (`unnest($1::bigint[], $2::bigint[])`): the
+same text whatever the number of rows, and no limit of 65535 parameters — the one for a bulk load. No row is a table
+of none. A type is checked to be a type name (`bigint`, `numeric(10, 2)`, `shop.status`), since it is inlined.
+
+**A statement written as SQL.** `statement` runs SQL of your own as the builders run theirs (`fetch`, `fetchOne`,
+`execute`): the template's strings are the text, a field, table or query in it renders in place, and any other value
+is a bound parameter.
+
+```ts
+await statement`select * from ${STOCK} where product = ${id}`.fetch(executor) // … where product = $1, [id]
+await statement(sql`select ${STOCK.QTY} from ${STOCK} where ${STOCK.UNIT} = ${u}`).fetchOne(executor)
+```
+
+**`DISTINCT`, row locks, `WITH`, `UPDATE … FROM`.** `select(…).distinct()` is `SELECT DISTINCT`;
+`forUpdate({ of, skipLocked, noWait })` locks the rows read (`FOR UPDATE [OF …] [SKIP LOCKED | NOWAIT]`). `cte(name,
+query)` names a query, which a statement's `with` writes before it and which reads as a table (`field(name)` for its
+columns); `update(t).from(…)` joins other tables to the update. Together, the next item of a queue, each transaction
+taking a different one:
+
+```ts
+const next = cte('nxt',
+  select(Q.ID).from(Q).where(Q.STATUS.eq('new')).orderBy(Q.ID.asc()).limit(1).forUpdate({ skipLocked: true }))
+const taken = await update(Q).with(next).set(Q.STATUS, 'taken').from(next)
+  .where(Q.ID.eq(next.field('id'))).returningAll().fetch(executor)
+// WITH "nxt" AS (SELECT "queue"."id" FROM "queue" WHERE … LIMIT 1 FOR UPDATE SKIP LOCKED)
+//   UPDATE "queue" SET "status" = $2 FROM "nxt" WHERE "queue"."id" = "nxt"."id" RETURNING "queue".*
+```
+
+With a `FROM`, an update's `returning` names its columns by the table, as the other tables may have the same names;
+`deleteFrom` takes a `returning` too.
+
+## Generating the tables
+
+`wdc-sql-tables` writes the `Table` classes of a schema from the database's catalog, into a folder: a file a table,
+named by its class, and an `index.ts` that exports them all. Run it again after a migration: it rewrites the files it
+wrote whose text changed, deletes those of the tables gone, and leaves alone any file it did not write.
+
+```sh
+npx wdc-sql-tables --url postgres://user:password@localhost:5432/app --schema dbo --out src/tables
+```
+
+```ts
+// Generated by wdc-sql-tables from the schema dbo: run it again after a migration, do not edit.
+
+import { Sequence, Table } from 'wdc-persistence-sql'
+
+/** dbo.en_item */
+export class EnItem extends Table {
+  static readonly EN_ITEM = new EnItem()
+
+  constructor(alias?: string) {
+    super('en_item', alias, 'dbo')
+  }
+
+  /** bigint, not null, primary key, generated by default as identity */
+  readonly ID = this.column<number>('id', { primaryKey: true })
+
+  /** text */
+  readonly NOTE = this.column<string | null>('note')
+}
+
+export const EN_ITEM = EnItem.EN_ITEM
+
+/** The sequence of en_item.id: dbo.en_item_id_seq. */
+export const EN_ITEM_ID_SEQ = new Sequence('en_item_id_seq', 'dbo')
+```
+
+- A class a table (a partitioned one, not its partitions); the columns in the table's order, named in capitals, with
+  their SQL type and what else the catalog says in a comment (not null, primary key, a default, identity, generated,
+  the column's comment); the primary key marked, a composite one too; a `Sequence` for each sequence a column owns
+  (`serial`, identity).
+- The types: the numbers (`smallint` to `bigint`, `numeric`, `real`, `double precision`) are `number`, as the mappings
+  read them; texts, dates, times and timestamps (their ISO text), `uuid` and the like `string`; `boolean`;
+  `json`/`jsonb` `unknown`; `bytea` `Uint8Array`; an enum the union of its labels; a domain its base type's; an array
+  its element's, `T[]`; anything else `unknown`. A column that may be null is `T | null`.
+- `--schema` is `public` by default. The classes name their schema, except `public`, which the `search_path` finds
+  (`--qualify`, `--no-qualify` to choose). `--import` changes the module they import from; `--url` falls back to
+  `$DATABASE_URL`.
+
+`generateTables(executor, options)` is the same, as a function: it reads the catalog through any `SqlExecutor` and
+answers the files, to write them as you like.
+
 ## Semantics
 
 What the repositories guarantee, checked end to end by the conformance suite (see [Conformance](#conformance)):
@@ -628,6 +754,19 @@ server, whatever its locale. With the default collation of a server, ordering an
 ## Changelog
 
 ### Unreleased
+
+Added: upserts — `insertInto(…).onConflict(columns).doNothing()` and `.doUpdate((row, excluded) => …)`, with a
+`where`; the insert of a query, `insertInto(t, columns).select(query)`, and `valuesTable`/`unnestTable` to insert a
+list of rows as a table; `statement`, a statement written as SQL run as the others (`fetch`, `fetchOne`, `execute`);
+`Select.distinct()` and `Select.forUpdate({ of, skipLocked, noWait })`; `cte` and the `with` of every statement;
+`Update.from`; `returningAll()`, and `Delete.returning`. A `Table` and a `Sequence` may name a schema (`super(name,
+alias, schema)`, `new Sequence(name, schema)`).
+
+Added: `wdc-sql-tables`, a command that writes the `Table` classes of a schema from the database's catalog, and
+`generateTables(executor, options)`, the same as a function. `pg` is an optional peer dependency, for the command.
+
+Changed: an `INSERT` writes the table as a `FROM` does, with its alias (`INSERT INTO "T" AS "t"`) — a `DO UPDATE`
+reads the row already there by it; it used to drop it. An `UPDATE … FROM` qualifies the columns of its `RETURNING`.
 
 Added: `trigramDdl()` and `foldIndex(index, table, column)`, a trigram index of `wdc_fold(column)` (`pg_trgm`) that
 answers the folded patterns and the text of `distinctValues`, in custom and generic plans: `%falcao 1999%` over

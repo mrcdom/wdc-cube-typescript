@@ -321,7 +321,10 @@ export async function generateTables(
     const index = [
         `${GENERATED_HEADER} from the schema ${schema}: run it again after a migration, do not edit.`,
         '',
-        ...files.map((f) => `export * from './${f.path.replace(/\.ts$/, '.js')}'`)
+        ...files.map((f) => {
+            const module = `./${f.path.replace(/\.ts$/, '.js')}`
+            return `export * from '${module}'`
+        })
     ]
     files.push({ path: 'index.ts', source: index.join('\n') + '\n' })
     return files

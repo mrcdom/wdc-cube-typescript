@@ -11,6 +11,10 @@
  * That is how 1.2.0 was published. Every tarball had code in it, and none of it
  * could be imported outside a bundler. This is the check that was missing:
  * cheap, static, and specific to the mistake.
+ *
+ * A specifier with `${` in it is not one: it is code written as text, inside a
+ * template literal — a generator's output (`export * from './${name}.js'`) —
+ * which the pattern below would otherwise cut at its first inner quote.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -28,6 +32,7 @@ const walk = (dir) => {
         } else if (name.endsWith('.js') || name.endsWith('.jsx')) {
             const source = readFileSync(path, 'utf8')
             for (const [, spec] of source.matchAll(/(?:from|import\()\s*['"](\.[^'"]*)['"]/g)) {
+                if (spec.includes('${')) continue
                 if (!spec.endsWith('.js') && !spec.endsWith('.json')) {
                     bad.push(`${path.slice(root.length + 1)}  →  ${spec}`)
                 }

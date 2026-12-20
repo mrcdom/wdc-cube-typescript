@@ -1,0 +1,119 @@
+# Publishes the persistence libraries (`wdc-persistence-*`) to npmjs.com.
+#
+# Apart from the cube's release (publish.yml) on purpose: the two are versioned
+# apart, and a persistence beta must not wait for, or break, a cube release.
+# A tag `persistence-v<version>` starts it, and the version in the tag has to be
+# the one every persistence manifest declares.
+#
+# A prerelease (1.0.0-beta.0) goes out under the dist-tag named by its first
+# identifier (`beta`), a release under `latest`. One caveat the registry adds:
+# the first version a package ever gets becomes `latest` too, whatever the tag,
+# because a package cannot be without one.
+#
+# No token, as in publish.yml: trusted publishing exchanges GitHub's OIDC
+# identity for a short-lived credential. Each package names this repository and
+# this file under Trusted Publisher on npmjs.com, so renaming the file breaks
+# publishing until the six are updated. That can only be set on a package that
+# exists, so a package's first version is published by hand.
+name: Publish persistence
+
+on:
+  push:
+    tags: ['persistence-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # Without this there is no OIDC token to exchange.
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    # The engines the libraries are tested against, so a release runs the tests
+    # that need a server rather than skipping them.
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      elasticsearch:
+        image: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
+        env:
+          discovery.type: single-node
+          xpack.security.enabled: 'false'
+          ES_JAVA_OPTS: -Xms1g -Xmx1g
+        ports: ['9200:9200']
+        options: >-
+          --health-cmd "curl -fs http://localhost:9200/_cluster/health"
+          --health-interval 10s --health-timeout 5s --health-retries 30
+
+    env:
+      WDC_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
+      WDC_ES_URL: http://localhost:9200
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # The npm on PATH has to understand OIDC: 11.5.1 or later.
+      - run: npm install --global npm@latest
+
+      - run: corepack enable pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The tag names the version, and the manifests have to agree with it;
+      # the dist-tag comes from the version.
+      - id: version
+        run: |
+          node --input-type=module -e "
+            import { readdirSync, readFileSync, appendFileSync } from 'node:fs'
+            const ref = process.env.GITHUB_REF_NAME
+            const manifests = readdirSync('libs')
+              .map((name) => JSON.parse(readFileSync('libs/' + name + '/package.json', 'utf8')))
+              .filter((m) => !m.private && m.name.startsWith('wdc-persistence-'))
+            const versions = [...new Set(manifests.map((m) => m.version))]
+            if (versions.length !== 1) throw new Error('the persistence libraries declare ' + versions.join(', '))
+            const [version] = versions
+            if (ref.startsWith('persistence-v') && ref !== 'persistence-v' + version) {
+              throw new Error('the tag ' + ref + ' does not match the manifests, which declare ' + version)
+            }
+            const pre = version.split('-')[1]
+            const tag = pre ? pre.split('.')[0] : 'latest'
+            console.log(manifests.map((m) => m.name).join(', ') + ' at ' + version + ' under ' + tag)
+            appendFileSync(process.env.GITHUB_OUTPUT, 'tag=' + tag + '\n')
+          "
+
+      # pg_trgm is what the folded and the infix patterns of the SQL tests use.
+      - run: >-
+          docker exec ${{ job.services.postgres.id }}
+          psql -U postgres -c 'create extension if not exists pg_trgm'
+
+      - run: pnpm compile
+      - run: pnpm lint
+      - run: pnpm --filter "wdc-persistence-*" run test
+
+      # Before publishing: install what would be published into projects that
+      # are not this one. `persistence` runs the six in an ES module project;
+      # `commonjs` runs the server's four from `require()`, and the
+      # `wdc-sql-tables` bin through npx.
+      - run: node verify/run.mjs persistence commonjs
+
+      # `--filter` keeps the persistence libraries; the conformance suite and
+      # the lab are private and skipped anyway. `--no-git-checks` because the
+      # tag is the ref, so the working tree is detached.
+      - run: >-
+          pnpm publish -r --filter "wdc-persistence-*" --access public
+          --tag ${{ steps.version.outputs.tag }} --no-git-checks
+
+      # A green publish step is not a release: ask the registry (see the script).
+      - run: node scripts/check-published.mjs --family persistence --tag ${{ steps.version.outputs.tag }}

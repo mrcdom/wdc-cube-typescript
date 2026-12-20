@@ -226,9 +226,8 @@ if (typeof Logger.get('probe').info !== 'function') fail('logger')
      * The persistence libraries, in plain Node: the six installed from their
      * tarballs with the peers they declare, type-checked by a consumer that is
      * not this repository (`nodenext`, strict), and run — a document written
-     * and read back over Orama, and a transaction on PGlite. They are not
-     * released with the cube (see publish.yml); this is what tells whether
-     * they would install when they are.
+     * and read back over Orama, and a transaction on PGlite. They are
+     * released apart from the cube (publish-persistence.yml), which runs this.
      */
     persistence(tarballs) {
         const libraries = [
@@ -314,6 +313,131 @@ if (RowCap.MAX_BATCH !== 10000) fail('RowCap')
         run('npx', ['tsc', '-p', '.'], dir)
         // Node runs the TypeScript itself (type stripping), the same file that was checked
         run('node', ['check.ts'], dir)
+    },
+
+    /**
+     * The persistence libraries a server installs, the way the first one to
+     * install them is built: `"type": "commonjs"`, TypeScript with `nodenext`,
+     * the 8.19 Elasticsearch client and `pg` 8. The libraries are ES modules,
+     * so what this settles is that `require()` reaches them (Node 24 loads ES
+     * modules from `require`, as long as none of them awaits at the top level)
+     * and that the declarations resolve for a CommonJS file.
+     *
+     * It also runs the `wdc-sql-tables` bin as `npx` would, against PGlite
+     * served over the Postgres protocol, and compiles and uses what it wrote:
+     * a bin is the part of a package that is easiest to publish broken.
+     */
+    commonjs(tarballs) {
+        const libraries = ['wdc-persistence-domain', 'wdc-persistence-sql', 'wdc-persistence-node', 'wdc-persistence-elastic']
+        const dir = project('commonjs', {
+            'package.json': JSON.stringify({ name: 'verify-commonjs', private: true, type: 'commonjs' }, null, 2),
+            'tsconfig.json': JSON.stringify(
+                {
+                    compilerOptions: {
+                        target: 'ES2023',
+                        module: 'nodenext',
+                        moduleResolution: 'nodenext',
+                        strict: true,
+                        outDir: 'dist',
+                        skipLibCheck: true,
+                        types: ['node']
+                    },
+                    include: ['check.ts', 'tables']
+                },
+                null,
+                2
+            ),
+            // PGlite on a socket, a table in it, and the bin run against it by npx
+            'tables.mjs': `
+import { spawn } from 'node:child_process'
+import { PGlite } from '@electric-sql/pglite'
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
+
+const db = await PGlite.create()
+await db.exec('create table pet (id serial primary key, name text not null, born date)')
+const server = new PGLiteSocketServer({ db, port: 0, host: '127.0.0.1' })
+await server.start()
+const port = server.server?.address()?.port ?? server.port
+const url = 'postgres://postgres@127.0.0.1:' + port + '/postgres'
+const bin = ['--no-install', 'wdc-sql-tables', '--url', url, '--schema', 'public', '--out', 'tables']
+const ran = await new Promise((resolve) => spawn('npx', bin, { stdio: 'inherit' }).on('exit', resolve))
+await server.stop()
+await db.close()
+process.exit(ran ?? 1)
+`,
+            'check.ts': `
+import { Client } from '@elastic/elasticsearch'
+import pg from 'pg'
+import { InvalidRequestException, ProjectionValues, RowCap } from 'wdc-persistence-domain'
+import { insertInto, JsonQueryBuilder, PostgresJsonDialect, statement } from 'wdc-persistence-sql'
+import { TransactionAwareConnectionProvider, TransactionServiceImpl } from 'wdc-persistence-node'
+import { PgConnectionPool } from 'wdc-persistence-node/pg'
+import { DocMappingBuilder, elasticExecutor, EsCriterionTranslator } from 'wdc-persistence-elastic'
+import { PET } from './tables/index.js'
+
+const fail = (what: string) => { console.error('  FAILED ' + what); process.exitCode = 1 }
+
+async function main() {
+    // CommonJS through and through: what tsc wrote is require(), and the libraries are what it reached
+    if (typeof require !== 'function' || typeof module === 'undefined') fail('not CommonJS')
+    const exported = { InvalidRequestException, ProjectionValues, JsonQueryBuilder, PostgresJsonDialect, TransactionAwareConnectionProvider, TransactionServiceImpl, PgConnectionPool, DocMappingBuilder, EsCriterionTranslator }
+    for (const [name, value] of Object.entries(exported)) if (value == null) fail(name)
+    if (RowCap.MAX_BATCH !== 10000) fail('RowCap')
+
+    // the 8.19 client is what the executor takes, by its types; nothing is sent
+    const es = elasticExecutor(new Client({ node: 'http://127.0.0.1:9' }))
+    if (typeof es.search !== 'function') fail('elasticExecutor')
+
+    // the generated table, written and read through pg, in a transaction of wdc-persistence-node
+    const port = process.argv[2]
+    const driver = new pg.Pool({ connectionString: 'postgres://postgres@127.0.0.1:' + port + '/postgres', max: 1 })
+    const pool = new PgConnectionPool(driver)
+    const transactions = new TransactionServiceImpl(pool)
+    const connections = new TransactionAwareConnectionProvider(pool)
+    const rows = await transactions.required(async () => {
+        await insertInto(PET).set(PET.NAME, 'Rex').execute(connections)
+        return statement\`select \${PET.NAME} as name from \${PET} where \${PET.ID} = \${1}\`.fetch(connections)
+    })
+    if (rows[0]?.name !== 'Rex') fail('sql: ' + JSON.stringify(rows))
+    await driver.end()
+}
+main().catch((error) => { console.error(error); process.exitCode = 1 })
+`,
+            'run.mjs': `
+import { spawn } from 'node:child_process'
+import { PGlite } from '@electric-sql/pglite'
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
+
+const db = await PGlite.create()
+await db.exec('create table pet (id serial primary key, name text not null, born date)')
+const server = new PGLiteSocketServer({ db, port: 0, host: '127.0.0.1' })
+await server.start()
+const port = server.server?.address()?.port ?? server.port
+const code = await new Promise((resolve) => spawn('node', ['dist/check.js', String(port)], { stdio: 'inherit' }).on('exit', resolve))
+await server.stop()
+await db.close()
+process.exit(code ?? 1)
+`
+        })
+        run(
+            'npm',
+            [
+                'install',
+                '--silent',
+                ...libraries.map((n) => tarballs[n]),
+                '@elastic/elasticsearch@~8.19.0',
+                'pg@^8.23.0',
+                '@types/pg',
+                '@types/node@^24',
+                'typescript@~6.0.3',
+                '@electric-sql/pglite',
+                '@electric-sql/pglite-socket'
+            ],
+            dir
+        )
+        run('node', ['tables.mjs'], dir)
+        run('npx', ['tsc', '-p', '.'], dir)
+        run('node', ['run.mjs'], dir)
     },
 
     /**

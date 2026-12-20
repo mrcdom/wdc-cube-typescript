@@ -26,21 +26,48 @@
  * - **The version is there and `latest` still points at the old one.** The
  *   half-release that is easiest to miss: the tarball exists, and everyone
  *   running `npm install` keeps getting the previous version.
+ *
+ * ## Two families
+ *
+ * The cube's libraries (`wdc-cube*`) and the persistence ones
+ * (`wdc-persistence-*`) are released apart, by two workflows, and the
+ * persistence ones under a dist-tag of their own while they are in beta:
+ *
+ *     node scripts/check-published.mjs                                  the cube, on latest
+ *     node scripts/check-published.mjs --family persistence --tag beta   the persistence libraries, on beta
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { argv, exit, stdout } from 'node:process'
+import { parseArgs } from 'node:util'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-const BUDGET_MS = Number(argv[2] ?? 20 * 60_000)
-const FIRST_WAIT_MS = Number(argv[3] ?? 10_000)
-const MAX_WAIT_MS = Number(argv[4] ?? 60_000)
+const { values: options } = parseArgs({
+    args: argv.slice(2),
+    options: {
+        family: { type: 'string', default: 'cube' },
+        tag: { type: 'string', default: 'latest' },
+        budget: { type: 'string', default: String(20 * 60_000) },
+        'first-wait': { type: 'string', default: String(10_000) },
+        'max-wait': { type: 'string', default: String(60_000) }
+    }
+})
+const FAMILIES = { cube: 'wdc-cube', persistence: 'wdc-persistence-' }
+const prefix = FAMILIES[options.family]
+if (prefix == null) {
+    stdout.write(`no family named ${options.family}: ${Object.keys(FAMILIES).join(' or ')}\n`)
+    exit(1)
+}
+const TAG = options.tag
+const BUDGET_MS = Number(options.budget)
+const FIRST_WAIT_MS = Number(options['first-wait'])
+const MAX_WAIT_MS = Number(options['max-wait'])
 
 const expected = readdirSync(join(root, 'libs'))
     .map((name) => JSON.parse(readFileSync(join(root, 'libs', name, 'package.json'), 'utf8')))
-    // the libraries the publish workflow releases: the cube's, not the persistence ones (see publish.yml)
-    .filter((manifest) => !manifest.private && manifest.name.startsWith('wdc-cube'))
+    // the libraries one workflow releases: publish.yml the cube's, publish-persistence.yml the persistence ones
+    .filter((manifest) => !manifest.private && manifest.name.startsWith(prefix))
     .map((manifest) => ({ name: manifest.name, version: manifest.version }))
 
 /** `absent`, `unpublished` and `stale-tag` are three different conversations. */
@@ -55,13 +82,13 @@ async function look({ name, version }) {
     }
 
     const document = await response.json()
-    const latest = document['dist-tags']?.latest
+    const tagged = document['dist-tags']?.[TAG]
 
     if (!Object.hasOwn(document.versions ?? {}, version)) {
-        return { state: 'unpublished', why: `not on the registry; latest is ${latest}` }
+        return { state: 'unpublished', why: `not on the registry; ${TAG} is ${tagged}` }
     }
-    if (latest !== version) {
-        return { state: 'stale-tag', why: `published, but latest still points at ${latest}` }
+    if (tagged !== version) {
+        return { state: 'stale-tag', why: `published, but ${TAG} still points at ${tagged}` }
     }
     return { state: 'published' }
 }
@@ -128,7 +155,7 @@ if (pending.length > 0) {
     const stale = pending.filter((pkg) => pkg.state === 'stale-tag')
     if (stale.length > 0) {
         stdout.write(
-            '\nA version that exists while `latest` points elsewhere installs for nobody.\n' +
+            `\nA version that exists while \`${TAG}\` points elsewhere installs for nobody.\n` +
                 'Check `npm dist-tag ls` for those packages.\n'
         )
     }

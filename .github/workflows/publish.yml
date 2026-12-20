@@ -1,10 +1,9 @@
 # Publishes the six cube libraries (`wdc-cube*`) to npmjs.com.
 #
 # Only those: the persistence libraries (`wdc-persistence-*`) live in the same
-# workspace but are not released with the cube. They have no release of their
-# own yet, and their names have no Trusted Publisher on npmjs.com; publishing
-# them from here would put a beta under the `latest` tag, or fail half-way and
-# leave a cube release red.
+# workspace but are released apart, by publish-persistence.yml and a tag of
+# their own (`persistence-v*`), so a persistence beta neither waits for a cube
+# release nor leaves one red.
 #
 # No token. npm's trusted publishing exchanges GitHub's OIDC identity for a
 # short-lived credential, so what authorises a release is this workflow in this

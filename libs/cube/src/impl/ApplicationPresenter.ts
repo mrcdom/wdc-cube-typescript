@@ -17,7 +17,15 @@ import { Scope } from './Scope.js'
 import { ScopeUpdateManager } from './Presenter.js'
 import { ChildPresenters } from './ChildPresenter.js'
 
-import { type IDisposable, type IUpdateManager, type ICubePresenter, mkAction, deliverAnswer } from './IPresenter.js'
+import {
+    type IDisposable,
+    type IUpdateManager,
+    type ICubePresenter,
+    mkAction,
+    deliverAnswer,
+    runLoad,
+    type LoadBody
+} from './IPresenter.js'
 import { ActionQueue } from './ActionQueue.js'
 
 const LOG = Logger.get('ApplicationPresenter')
@@ -119,6 +127,13 @@ export class ApplicationPresenter<S extends Scope> extends Application implement
         fail?: (caught: unknown) => unknown
     ): Promise<void> {
         return deliverAnswer(this, answer, apply, fail)
+    }
+
+    /** Runs a load in several steps without holding the turn while it waits: see `CubePresenter.loadInSteps`. */
+    public loadInSteps(body: LoadBody): Promise<void>
+    public loadInSteps(key: string, body: LoadBody): Promise<void>
+    public loadInSteps(keyOrBody: string | LoadBody, body?: LoadBody): Promise<void> {
+        return typeof keyOrBody === 'string' ? runLoad(this, keyOrBody, body!) : runLoad(this, undefined, keyOrBody)
     }
 
     protected doUpdate(optionalScope?: Scope) {

@@ -17,7 +17,9 @@ import {
     type IPresenter,
     AlertSeverity,
     mkAction,
-    deliverAnswer
+    deliverAnswer,
+    runLoad,
+    type LoadBody
 } from './IPresenter.js'
 
 const LOG = Logger.get('Presenter')
@@ -141,6 +143,13 @@ export class Presenter<S extends Scope, OWNER extends IPresenterOwner = IPresent
         fail?: (caught: unknown) => unknown
     ): Promise<void> {
         return deliverAnswer(this, answer, apply, fail)
+    }
+
+    /** Runs a load in several steps without holding the turn while it waits: see `CubePresenter.loadInSteps`. */
+    public loadInSteps(body: LoadBody): Promise<void>
+    public loadInSteps(key: string, body: LoadBody): Promise<void>
+    public loadInSteps(keyOrBody: string | LoadBody, body?: LoadBody): Promise<void> {
+        return typeof keyOrBody === 'string' ? runLoad(this, keyOrBody, body!) : runLoad(this, undefined, keyOrBody)
     }
 
     protected doUpdate(optionalScope?: Scope) {

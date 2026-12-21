@@ -50,7 +50,15 @@ export { FLIP_PROBE, type FlipProbe } from './impl/Application.js'
 export { observableArrayItems } from './impl/ObservableArray.js'
 
 export type { ScopeSlot } from './impl/ScopeSlot.js'
-export type { IPresenter, ICubePresenter, IPresenterOwner, IUpdateManager, AlertSeverity } from './impl/IPresenter.js'
+export type {
+    IPresenter,
+    ICubePresenter,
+    IPresenterOwner,
+    IUpdateManager,
+    AlertSeverity,
+    LoadStep,
+    LoadBody
+} from './impl/IPresenter.js'
 
 // :: Conveniencias
 export * as events from './events-react-compatible.js'

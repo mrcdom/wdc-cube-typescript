@@ -91,7 +91,7 @@ Whoever governs the child is the OWNER, not the cube:
 The child can be a general-purpose component, hosted by several screens, or dedicated to
 the module itself. It extends `ChildPresenter<Owner, Scope>`, which does what a child
 written by hand had to remember and broke silently when it did not: its scope redraws in
-the owner's cycle, its `action`, `deliver` and `afterCommit` take the owner's turns, and it
+the owner's cycle, its `action`, `deliver`, `loadInSteps` and `afterCommit` take the owner's turns, and it
 is released with the owner - and by the undo of a failed flip that created it. Which
 children exist and which is active is still written in the owner, with the templates in
 [references/patterns.md](references/patterns.md); it is as much a part of the architecture
@@ -402,6 +402,13 @@ More items, organized for review: [references/review-checklist.md](references/re
       writes with `untracked`. A bare `await` that writes when it lands bypasses the turns:
       it can land in the middle of a flip, and a flip that fails takes it back. The undo
       probe cannot see this, so it is a rule to keep, not a check;
+    - a load in several steps, where each answer is written and the next request depends
+      on it, is `this.loadInSteps(key, async (step) => { ... })`, not nested `deliver`s:
+      each `await step(request)` lets go of the turn while it waits, and the part after it
+      runs in a turn of its own. Under a key, the last load asked for wins: an older one
+      stops at its next step. It also stops once the presenter is released. One step at a
+      time (`step(Promise.all([a, b]))` for requests in flight together), and nothing
+      awaits it from inside a turn;
     - a load the flip itself awaits, and a load inside an action, write directly: the flip
       or the action already holds the turn;
     - an action NEVER awaits another action, nor a `deliver`: the other one waits for this

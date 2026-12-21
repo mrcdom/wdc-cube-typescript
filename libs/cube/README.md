@@ -271,10 +271,16 @@ the entries before it stay stops for Back: the History API does not show a page 
 entries before it, and a document opened by a full navigation finds no state on its
 first entry. A page loaded onto an entry left behind - a session restored there -
 steps back over it before the application opens (`kickStart` waits for it), so the
-place it left is not drawn. A page put away in the browser's cache of pages with a
-step back on its way drops that step when it is restored, instead of writing over
-the entry it is restored on; restored onto an entry left behind, the `popstate` the
-browser fires steps back over it as any other.
+place it left is not drawn. The browser's cache of pages never restores a page
+onto an entry left behind in Chromium, which restores a page only onto the entry it
+was put away on (the framework always steps off an entry it leaves behind, so the
+page is never put away there); a traversal onto one loads the page, and the step
+above applies - measured. A browser may, by the standard, restore a page onto
+another of its entries, with a `popstate` before or after the `pageshow`: the
+`popstate` steps back over an entry left behind as any other. A page put away with a
+step back on its way drops that step when it is restored, whichever event comes
+first, instead of taking the `popstate` for its landing or letting its timer write
+over the entry it is restored on.
 
 A `PageHistoryManager` whose application was
 released - an old page module still listening after a hot reload - does nothing

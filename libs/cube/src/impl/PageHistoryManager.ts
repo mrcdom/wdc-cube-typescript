@@ -110,13 +110,26 @@ export class PageHistoryManager extends HistoryManager {
             }
         })
         globalThis.addEventListener?.('pageshow', (event) => {
-            const traversal = this.__traversal
-            if ((event as PageTransitionEvent).persisted && traversal?.hidden) {
-                clearTimeout(traversal.timer)
-                this.__traversal = undefined
-                this.endSettling()
+            if ((event as PageTransitionEvent).persisted) {
+                this.dropHiddenTraversal()
             }
         })
+    }
+
+    /**
+     * Drops a step back that was on its way when the page was put away: restored, the
+     * page is wherever the browser restored it, and that step never lands. Chromium
+     * restores a page only onto the entry it was put away on; the standard lets a browser
+     * restore it onto another entry of the page, with a `popstate` before or after the
+     * `pageshow` - either way, the step is dropped first.
+     */
+    private dropHiddenTraversal(): void {
+        const traversal = this.__traversal
+        if (traversal?.hidden) {
+            clearTimeout(traversal.timer)
+            this.__traversal = undefined
+            this.endSettling()
+        }
     }
 
     protected override settling(): Promise<void> | undefined {
@@ -281,6 +294,8 @@ export class PageHistoryManager extends HistoryManager {
         if (this.__publishing) {
             return
         }
+        // A `popstate` of a page restored from the cache of pages, before its `pageshow`
+        this.dropHiddenTraversal()
 
         const traversal = update.action === Action.Pop ? this.__traversal : undefined
         if (traversal?.entry) {

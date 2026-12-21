@@ -241,16 +241,20 @@ nothing is known of the entry before - an entry an older build wrote, the tab's
 storage unavailable - the address is written over the form's entry instead, and the
 list before it stays a stop for Back.
 
-**After a reload, the step back reloads the page.** Entries a page added before it
-was reloaded (F5 on the form, then save) belong to the document it was then, and the
-browser can only step back to one of them by loading the page again. The framework
-steps back anyway, so the result is the same as without the reload: before
+**After a reload, the step back may reload the page.** Entries a page added before
+it was reloaded (F5 on the form, then save) belong, by the HTML standard, to the
+document it was then, and a browser may step back to one of them by loading the page
+again. (Chromium does not, for entries that differ only in the hash: measured in the
+pet shop, the step back after F5 stays in the reloaded page, as any other.) The
+framework steps back anyway, so the result is the same as without the reload: before
 stepping, it leaves in the tab's `sessionStorage` (for one landing, a minute at
 most) the address to write over the list's entry, and the page that loads writes it
 there in `PageHistoryManager`'s constructor, before the application reads the
 address - the list opens with the destination's parameters, no entry is added, and
-the form is never drawn. The cost is that load: the page reloads, with whatever the
-application does at start (fetching the session, the first screen's data). Forward
+the form is never drawn. The cost, where the browser does reload, is that load, with
+whatever the application does at start (fetching the session, the first screen's
+data); where it does not, the manager settles the return in the page and clears what
+it left. Forward
 onto the form's entry afterwards loads the page there too; the manager steps back
 over it at once and `kickStart` waits for that step, so the form is not opened
 either - two loads instead of none, which only this sequence pays. A page restored

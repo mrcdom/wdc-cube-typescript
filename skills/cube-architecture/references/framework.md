@@ -130,10 +130,11 @@ decorator plugin in Babel BREAKS it.
   it, but Forward steps back over it (the form does not reopen, the screen does not change),
   and the next push removes it; the Forward button stays enabled until then - a browser
   limitation: a page can drop the entries ahead only by pushing one. After a reload (F5 on
-  the form, then save), the entry before belongs to another document: the framework steps
-  back anyway and the page reloads on the list - the destination's parameters are left in
-  `sessionStorage` and written over the list's entry before the application opens, so the
-  result is the same, at the cost of that load. Use it for
+  the form, then save), the entry before may belong to another document: the framework steps
+  back anyway; where the browser reloads the page for it (Chromium does not, for hash
+  entries), the destination's parameters are left in `sessionStorage` and written over the
+  list's entry before the application opens, so the result is the same, at the cost of that
+  load. Use it for
   every save that flips to another place; not for a flip the reader asked for (a menu, a
   link), which is a step for Back. Use it for every close and cancel of a
   dialog too, and write a record's tabs over the record's entry (`updateHistory({ replace:

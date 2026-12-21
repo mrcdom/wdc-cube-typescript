@@ -91,7 +91,8 @@ decorator plugin in Babel BREAKS it.
   `apply`, and of a flip that follows the browser (Back, Forward, an address typed or
   opened), write the address over the entry while the place stays the same, so a value the
   screen opens with costs neither Back nor Forward; an ordinary update in the same publish
-  keeps its entry. A flip the application asks for adds one. The one choice left to a
+  keeps its entry if it moved the address, and one that moved nothing does not count - a view
+  callback such as a map telling it mounted is an action like any other, nothing to choose. A flip the application asks for adds one. The one choice left to a
   presenter is `updateHistory({ replace: true })`, after a gesture that completes the address.
 - `publishParameters(intent)`: each live presenter writes what it shows. The URL is the sum.
 - `this.updateHistory()`: republishes the URL from the state, without navigating. It is

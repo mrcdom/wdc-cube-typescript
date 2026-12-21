@@ -370,6 +370,65 @@ describe('PageHistoryManager replacing the entry', () => {
         expect(window.history.length).toBe(before + 2)
     })
 
+    it('does not let an ordinary update that moved nothing turn a background one into a new entry', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+        const completed = appWith(() => 'state=todo&year=2026')
+
+        vi.useFakeTimers()
+        try {
+            // the flip that followed the browser completes the address, and a callback
+            // of the view - an action that writes nothing to the address - ends right after
+            manager.update(completed, place, BACKGROUND_UPDATE)
+            manager.update(completed, place)
+            flush()
+            // and the other way round: an action that moved nothing, then an answer
+            manager.update(completed, place)
+            manager.update(
+                appWith(() => 'state=todo&year=2025'),
+                place,
+                BACKGROUND_UPDATE
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.search).toBe('?state=todo&year=2025')
+        expect(window.history.length).toBe(before)
+    })
+
+    it('still lets an ordinary update that moved the address after a background one keep its entry', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+
+        vi.useFakeTimers()
+        try {
+            manager.update(
+                appWith(() => 'state=todo&year=2026'),
+                place,
+                BACKGROUND_UPDATE
+            )
+            // the same address once more, then a gesture that moves it
+            manager.update(
+                appWith(() => 'state=todo&year=2026'),
+                place
+            )
+            manager.update(
+                appWith(() => 'state=done&year=2026'),
+                place
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.search).toBe('?state=done&year=2026')
+        expect(window.history.length).toBe(before + 1)
+    })
+
     it('adds an entry when a background update lands on another place', () => {
         window.history.replaceState(null, '', '/todos?state=todo')
         const manager = new PageHistoryManager()

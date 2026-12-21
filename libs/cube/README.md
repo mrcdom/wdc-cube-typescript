@@ -182,7 +182,9 @@ The turn of a `deliver`'s `apply` is not a gesture's: it writes the address over
 the current history entry while the place stays the same, so a screen that
 completes its address once the answer arrives leaves one stop for Back, not two.
 An ordinary update folded into the same publish, a gesture's or a flip's, keeps
-its entry.
+its entry when it moved the address; one that moved nothing — the end of an action
+that wrote nothing there, a callback of the view such as a map telling it has
+mounted — does not count, and is never a reason for a second entry.
 
 **A segment of a screen can have a presenter of its own.** A tab, a filter bar or
 a selector extends `ChildPresenter<Owner, Scope>`, with no place: the presenter on
@@ -326,8 +328,8 @@ The framework does the same by itself, with nothing to ask for, where no gesture
 started the turn: at the end of a `deliver`'s `apply`, and of a flip that followed
 the browser - Back, Forward, an address typed or opened - since the browser is
 already on that entry. There it writes over the entry on the same place but gives
-way to an ordinary update folded into the same publish, a gesture's or a flip's.
-A flip the application asks for adds an entry, as before. A history manager of
+way to an ordinary update folded into the same publish that moved the address, a
+gesture's or a flip's. A flip the application asks for adds an entry, as before. A history manager of
 one's own tells these updates apart with the protected `isBackgroundUpdate(options)`.
 
 Pressing Back onto an address sealed under the codec that was just replaced

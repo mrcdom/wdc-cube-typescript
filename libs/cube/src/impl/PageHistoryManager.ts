@@ -24,8 +24,11 @@ export class PageHistoryManager extends HistoryManager {
     /** Whether the updates waiting out the debounce came only from turns no gesture started. */
     private __backgroundPending = false
 
-    /** Whether one of the updates waiting out the debounce was an ordinary one. */
+    /** Whether one of the updates waiting out the debounce was an ordinary one that moved the address. */
     private __plainPending = false
+
+    /** The address, in plain text, as the last update waiting out the debounce left it. */
+    private __pendingState?: string
 
     public constructor(useHash = false) {
         super()
@@ -51,14 +54,34 @@ export class PageHistoryManager extends HistoryManager {
         // one, and the ordinary update every action ends with
         // (`actionOnFinally`) would otherwise turn a requested replace back into
         // a push.
+        //
+        // An ordinary update counts as a move only if it moved the address: the
+        // one every action ends with changes nothing there when the action did
+        // not, and a callback of the view - a map telling it has mounted - is no
+        // move at all. Folded with a background update, it would otherwise turn
+        // the entry the background one completes into a second one.
+        const state = this.stateOf(app, place)
+        const before = this.__pendingState ?? this.stateOnScreen()
+        this.__pendingState = state
         if (options?.replace) {
             this.__replacePending = true
         } else if (this.isBackgroundUpdate(options)) {
             this.__backgroundPending = true
-        } else {
+        } else if (state !== before) {
             this.__plainPending = true
         }
         this.__debounceHandler = setTimeout(this.doUpdate.bind(this, app, place), 16)
+    }
+
+    /** The address `place` would publish now, in plain text. */
+    private stateOf(app: Application, place: Place): string {
+        return `${place.name}?${app.newFlipIntent(place).getQueryString()}`
+    }
+
+    /** The address on screen, in plain text, in the same form as {@link stateOf}. */
+    private stateOnScreen(): string {
+        const location = this.__history.location
+        return `${location.pathname}?${this.decodeQuery(location.search.replace(/^\?/, ''))}`
     }
 
     private clearDebounceHandler() {
@@ -76,6 +99,7 @@ export class PageHistoryManager extends HistoryManager {
         this.__replacePending = false
         this.__backgroundPending = false
         this.__plainPending = false
+        this.__pendingState = undefined
 
         const currentUri = app.newFlipIntent(place)
         const oldLocation = this.__history.location

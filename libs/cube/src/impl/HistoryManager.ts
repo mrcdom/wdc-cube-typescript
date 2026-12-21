@@ -144,8 +144,9 @@ export class HistoryManager {
      * applied, the flip that followed the browser - rather than from the application.
      * Such an update writes over the current entry while the place stays the same,
      * so the states a screen passes through on its way in are one stop for Back; but
-     * it gives way to an ordinary update folded into the same publish, a gesture's or
-     * a flip's, which keeps its entry. For a history manager of one's own.
+     * it gives way to an ordinary update folded into the same publish that moved the
+     * address, a gesture's or a flip's, which keeps its entry; one that moved nothing
+     * does not count. For a history manager of one's own.
      */
     protected isBackgroundUpdate(options?: HistoryUpdateOptions): boolean {
         return (options as { [BACKGROUND]?: boolean } | undefined)?.[BACKGROUND] === true

@@ -475,7 +475,9 @@ published, `publishFolded` publishes it, and it supplies `entryOnScreen()` and
 `writeEntry(entry, replace)` (and `addressOf`, to read the intent another way);
 for a flip that replaces a place, `placesBefore()`, `isNewestEntry()` and
 `returnTo(entry, steps)`, which ends with `settleReturn(entry)` once back. `PageHistoryManager`
-and the `TestHistoryManager` of `wdc-cube-test` are both written so.
+and the `TestHistoryManager` of `wdc-cube-test` are both written so. These protected
+methods carry no compatibility guarantee: they may change in a minor version, as
+the rule does.
 
 Pressing Back onto an address sealed under the codec that was just replaced
 gives `undefined` from `decode`, and the place opens in its default state,
@@ -554,7 +556,9 @@ What behaves differently:
   share, through protected methods (`foldUpdate`, `publishFolded`, `writeEntry`,
   `placesBefore`, `returnTo`, `settleReturn`, `settling`, `isNewestEntry`,
   `isFlipUpdate`, `isRedirectUpdate`, `isSupersedeUpdate`), and `PLACES_BEFORE` is
-  exported. One that overrides only `update` behaves as before.
+  exported. They carry no compatibility guarantee: they may change in a minor
+  version, as the rule does. One that overrides only `update` behaves as before and
+  does not depend on them.
 - **`TestHistoryManager` (`wdc-cube-test`) keeps entries, as the browser does:**
   `navigate()` adds one, assigning `location` writes over the entry on screen,
   `back()` and `forward()` throw when there is nowhere to go, and `entries` and

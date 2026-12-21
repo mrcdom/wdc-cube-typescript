@@ -157,6 +157,19 @@ export function historySettling(manager: HistoryManager): Promise<void> | undefi
     return (manager as unknown as { settling(): Promise<void> | undefined }).settling()
 }
 
+/**
+ * Where the application's address goes: the browser's history (`PageHistoryManager`),
+ * a test's (`TestHistoryManager`, in wdc-cube-test), or nowhere (`NOOP`).
+ *
+ * A history manager of one's own overrides `update` and `location`, and calls
+ * `notifyChanges` when the address moves. The protected methods that publish entries
+ * by the rule the framework's managers share - `foldUpdate`, `publishFolded`, the
+ * `is…Update` questions, `addressOf`, `entryOnScreen`, `writeEntry`, `placesBefore`,
+ * `isNewestEntry`, `returnTo`, `settleReturn`, `settling` - and `PLACES_BEFORE` are
+ * there for such a manager to keep that rule too, without a compatibility guarantee:
+ * they may change in a minor version, as the rule does. One that overrides only
+ * `update` does not depend on them.
+ */
 export class HistoryManager {
     public static NOOP = new HistoryManager()
 

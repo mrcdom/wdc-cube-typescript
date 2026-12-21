@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { Place } from './Place.js'
 import { FlipIntent } from './FlipIntent.js'
-import { HistoryManager } from './HistoryManager.js'
+import { HistoryManager, type HistoryUpdateOptions } from './HistoryManager.js'
 import { Application } from './Application.js'
 import { ApplicationPresenter } from './ApplicationPresenter.js'
 import { CubePresenter } from './CubePresenter.js'
@@ -19,14 +19,17 @@ import { Scope } from './Scope.js'
 class MemoryHistory extends HistoryManager {
     public current = ''
     public readonly published: string[] = []
+    // how each publish was asked for: a plain push, or over the entry on screen
+    public readonly asked: string[] = []
 
     public override get location() {
         return this.current
     }
 
-    public override update(app: Application, place: Place): void {
+    public override update(app: Application, place: Place, options?: HistoryUpdateOptions): void {
         this.current = app.newFlipIntent(place).toString()
         this.published.push(this.current)
+        this.asked.push(this.isBackgroundUpdate(options) ? 'background' : options?.replace ? 'replace' : 'plain')
     }
 
     /** What a browser does on Back, Forward or an edited address. */
@@ -441,6 +444,52 @@ describe('ApplicationPresenter.kickStart', () => {
 
         expect(app.lastPlace).toBe(KickPlaces.SAFE)
         expect((app.historyManager as MemoryHistory).current).toBe('safe')
+    })
+})
+
+describe('the address a flip publishes', () => {
+    it('writes over the entry the browser opened on, and over the one Back or Forward reached', async () => {
+        const app = new KickApp('target')
+        const history = app.historyManager as MemoryHistory
+
+        await app.kickStart(KickPlaces.SAFE)
+        expect(history.asked).toEqual(['background'])
+
+        // a move the application asks for adds an entry
+        await app.flipToIntent(app.newIntentFromString('safe'))
+        expect(history.asked).toEqual(['background', 'plain'])
+
+        // Back: the browser is already on the entry
+        history.navigate('target')
+        await until(() => app.lastPlace === KickPlaces.TARGET)
+        await until(() => history.asked.length > 2)
+        expect(app.lastPlace).toBe(KickPlaces.TARGET)
+        expect(history.asked).toEqual(['background', 'plain', 'background'])
+    })
+
+    it('adds an entry for the safe place a broken address falls back to', async () => {
+        const app = new KickApp('target?bad=1')
+        const history = app.historyManager as MemoryHistory
+
+        await app.kickStart(KickPlaces.SAFE)
+
+        // the failed attempt republishes where the application still is, over the
+        // browser's entry when that is the same place; the safe place is a move
+        expect(history.asked).toEqual(['background', 'plain'])
+    })
+
+    it('adds an entry for the place a broken move in the history returns to', async () => {
+        const app = new KickApp('safe')
+        const history = app.historyManager as MemoryHistory
+        await app.kickStart(KickPlaces.SAFE)
+        history.asked.length = 0
+
+        history.navigate('target?bad=1')
+        await until(() => history.asked.length > 1)
+
+        expect(app.lastPlace).toBe(KickPlaces.SAFE)
+        // the failed attempt as above; the way back is a move the application makes
+        expect(history.asked).toEqual(['background', 'plain'])
     })
 })
 

@@ -25,7 +25,7 @@ class MemoryHistory extends HistoryManager {
 
     public override update(app: Application, place: Place, options?: HistoryUpdateOptions): void {
         this.current = app.newFlipIntent(place).toString()
-        this.asked.push(options?.background ? 'background' : options?.replace ? 'replace' : 'plain')
+        this.asked.push(this.isBackgroundUpdate(options) ? 'background' : options?.replace ? 'replace' : 'plain')
     }
 
     public navigate(location: string) {

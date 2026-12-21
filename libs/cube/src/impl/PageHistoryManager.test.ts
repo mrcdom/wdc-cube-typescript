@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { PageHistoryManager } from './PageHistoryManager.js'
+import { BACKGROUND_UPDATE } from './HistoryManager.js'
 import type { HistoryCodec } from './HistoryCodec.js'
 import type { Application } from './Application.js'
 import type { Place } from './Place.js'
@@ -315,13 +316,13 @@ describe('PageHistoryManager replacing the entry', () => {
             manager.update(
                 appWith(() => 'state=todo&year=2026'),
                 place,
-                { background: true }
+                BACKGROUND_UPDATE
             )
             flush()
             manager.update(
                 appWith(() => 'state=todo&year=2025'),
                 place,
-                { background: true }
+                BACKGROUND_UPDATE
             )
             flush()
         } finally {
@@ -344,7 +345,7 @@ describe('PageHistoryManager replacing the entry', () => {
             manager.update(
                 appWith(() => 'state=todo&year=2026'),
                 place,
-                { background: true }
+                BACKGROUND_UPDATE
             )
             manager.update(
                 appWith(() => 'state=done&year=2026'),
@@ -358,7 +359,7 @@ describe('PageHistoryManager replacing the entry', () => {
             manager.update(
                 appWith(() => 'state=todo&year=2025'),
                 place,
-                { background: true }
+                BACKGROUND_UPDATE
             )
             flush()
         } finally {
@@ -379,7 +380,7 @@ describe('PageHistoryManager replacing the entry', () => {
             manager.update(
                 appWith(() => 'id=7'),
                 { name: '/detail' } as Place,
-                { background: true }
+                BACKGROUND_UPDATE
             )
             flush()
         } finally {

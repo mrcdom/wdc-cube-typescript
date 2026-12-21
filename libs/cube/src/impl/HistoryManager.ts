@@ -29,17 +29,19 @@ export interface HistoryUpdateOptions {
      * open again, because nothing changed for it.
      */
     readonly replace?: boolean
-
-    /**
-     * The update comes from a turn that no gesture started: the `apply` of a
-     * `deliver`, a part of `loadInSteps` after a step. It writes over the
-     * current entry while the place on screen stays the same, so the states a
-     * load passes through do not each become a stop for Back; but, unlike
-     * {@link replace}, it gives way to an ordinary update folded into the same
-     * publish, which is a gesture's and keeps its entry.
-     */
-    readonly background?: boolean
 }
+
+/** The key of the internal mark {@link BACKGROUND_UPDATE} carries; no application writes it. */
+const BACKGROUND: unique symbol = Symbol('wdc-cube:background-update')
+
+/**
+ * How the framework publishes after a turn no gesture started: the `apply` of a
+ * `deliver`, a part of `loadInSteps` after a step, the flip that follows the browser
+ * to an entry it is already on (Back, Forward, an address typed or opened). Internal
+ * to the package: a presenter never chooses it, and a history manager reads it with
+ * {@link HistoryManager.isBackgroundUpdate}.
+ */
+export const BACKGROUND_UPDATE = Object.freeze({ [BACKGROUND]: true }) as HistoryUpdateOptions
 
 export class HistoryManager {
     public static NOOP = new HistoryManager()
@@ -135,6 +137,18 @@ export class HistoryManager {
         }
 
         return decoded
+    }
+
+    /**
+     * Whether `options` come from a turn no gesture started - the answer a `deliver`
+     * applied, the flip that followed the browser - rather than from the application.
+     * Such an update writes over the current entry while the place stays the same,
+     * so the states a screen passes through on its way in are one stop for Back; but
+     * it gives way to an ordinary update folded into the same publish, a gesture's or
+     * a flip's, which keeps its entry. For a history manager of one's own.
+     */
+    protected isBackgroundUpdate(options?: HistoryUpdateOptions): boolean {
+        return (options as { [BACKGROUND]?: boolean } | undefined)?.[BACKGROUND] === true
     }
 
     public update(app: Application, place: Place, options?: HistoryUpdateOptions): void {

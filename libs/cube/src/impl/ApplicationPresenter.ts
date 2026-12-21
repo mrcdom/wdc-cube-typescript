@@ -11,7 +11,7 @@ import { NOOP_VOID } from './utils/EmptyFunctions.js'
 import { Place } from './Place.js'
 import { FlipIntent } from './FlipIntent.js'
 import { HistoryManager } from './HistoryManager.js'
-import { Application } from './Application.js'
+import { Application, followAddress } from './Application.js'
 import { FlipContext } from './FlipContext.js'
 import { Scope } from './Scope.js'
 import { ScopeUpdateManager } from './Presenter.js'
@@ -214,7 +214,7 @@ export class ApplicationPresenter<S extends Scope> extends Application implement
 
             if (intent.place !== this.rootPlace) {
                 intent.attributes.clear()
-                await this.flipToIntent(intent)
+                await followAddress(this, () => this.flipToIntent(intent))
             }
         } catch (caught) {
             LOG.error(`Opening ${intent}; going to ${safePlace} instead`, caught)

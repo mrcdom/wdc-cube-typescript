@@ -10,7 +10,7 @@ import { Logger } from './utils/Logger.js'
 import { Comparators } from './utils/Comparators.js'
 import { Place } from './Place.js'
 import { FlipIntent, ValidParamTypes } from './FlipIntent.js'
-import { HistoryManager, type HistoryUpdateOptions } from './HistoryManager.js'
+import { BACKGROUND_UPDATE, HistoryManager, type HistoryUpdateOptions } from './HistoryManager.js'
 import { FlipContext } from './FlipContext.js'
 import { ScopeJournal } from './ScopeJournal.js'
 import { ActionQueue } from './ActionQueue.js'
@@ -18,6 +18,23 @@ import { ActionQueue } from './ActionQueue.js'
 import type { AlertSeverity, ICubePresenter, IPresenterOwner } from './IPresenter.js'
 
 const LOG = Logger.get('Application')
+
+/** The applications whose next top-level flip follows an address the browser is already on. */
+const FOLLOWING_ADDRESS = new WeakSet<Application>()
+
+/**
+ * Runs `flip` as a move to an address the browser is already on - Back, Forward, an
+ * address typed or opened - so the address it publishes writes over that entry while
+ * the place stays the same, instead of adding one. Internal to the package.
+ */
+export async function followAddress(app: Application, flip: () => Promise<unknown>): Promise<void> {
+    FOLLOWING_ADDRESS.add(app)
+    try {
+        await flip()
+    } finally {
+        FOLLOWING_ADDRESS.delete(app)
+    }
+}
 
 /**
  * What test tooling sees of a top-level flip, before it runs. Not application API:
@@ -305,6 +322,9 @@ export class Application implements IPresenterOwner {
     }
 
     private async doTopLevelFlip(intent: FlipIntent) {
+        // Taken first, before a rehearsal or a joined flip can see it
+        const followingAddress = FOLLOWING_ADDRESS.delete(this)
+
         const probe = this[FLIP_PROBE]
         if (probe && !this.__rehearsing) {
             await probe(intent, () => this.rehearse(intent))
@@ -349,7 +369,11 @@ export class Application implements IPresenterOwner {
                 } else {
                     // A failed attempt drops the pending move: it was asked of a
                     // state that never came to be.
-                    this.updateHistory()
+                    //
+                    // A flip that followed the browser lands on an entry the browser
+                    // already has: what it publishes there completes that entry rather
+                    // than adding one after it, which would cost Forward.
+                    this.updateHistory(followingAddress ? BACKGROUND_UPDATE : undefined)
                 }
             } finally {
                 // Last, once the flip is over and its address published, and even
@@ -436,7 +460,7 @@ export class Application implements IPresenterOwner {
         const previousIntent = this.newFlipIntent(this.lastPlace)
 
         try {
-            await this.flipToIntentString(location)
+            await followAddress(this, () => this.flipToIntentString(location))
         } catch (caught) {
             LOG.error(`Invalid history location intent=${location}`, caught)
 

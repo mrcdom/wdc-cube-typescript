@@ -84,9 +84,13 @@ decorator plugin in Babel BREAKS it.
   action. Rule 19 of the skill.
 - `this.deliver(key?, answer, apply, fail?)`: `answer` is a promise or a function that makes
   the requests, awaiting one after another outside the turns, and returns what `apply`
-  writes. Under a key, only the last one asked for is applied. The `apply` publishes the
-  address with `{ background: true }`: written over the entry while the place stays the
-  same; an ordinary update in the same publish keeps its entry. `loadInSteps` is deprecated.
+  writes. Under a key, only the last one asked for is applied. `loadInSteps` is deprecated.
+- History entries, decided by the framework with nothing to ask for: the end of a `deliver`'s
+  `apply`, and of a flip that follows the browser (Back, Forward, an address typed or
+  opened), write the address over the entry while the place stays the same, so a value the
+  screen opens with costs neither Back nor Forward; an ordinary update in the same publish
+  keeps its entry. A flip the application asks for adds one. The one choice left to a
+  presenter is `updateHistory({ replace: true })`, after a gesture that completes the address.
 - `publishParameters(intent)`: each live presenter writes what it shows. The URL is the sum.
 - `this.updateHistory()`: republishes the URL from the state, without navigating. It is
   what you call after changing the state of your own place. It adds a history entry when

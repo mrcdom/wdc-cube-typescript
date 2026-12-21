@@ -127,6 +127,14 @@ export const REDIRECT_UPDATE = mark('redirect')
  */
 export const SUPERSEDE_UPDATE = mark('supersede')
 
+/**
+ * What the opening of the application waits for, for `manager`: see
+ * {@link HistoryManager.settling}. Internal to the package.
+ */
+export function historySettling(manager: HistoryManager): Promise<void> | undefined {
+    return (manager as unknown as { settling(): Promise<void> | undefined }).settling()
+}
+
 export class HistoryManager {
     public static NOOP = new HistoryManager()
 
@@ -428,6 +436,16 @@ export class HistoryManager {
      */
     protected returnTo(entry: HistoryEntry): void {
         this.writeEntry(entry, true)
+    }
+
+    /**
+     * What the opening of the application waits for before it reads the address, if
+     * anything: a step back the manager takes while the page loads - over an entry a
+     * flip that replaced its place left behind - so that place is never opened. For a
+     * history manager that keeps entries; the default has nothing to wait for.
+     */
+    protected settling(): Promise<void> | undefined {
+        return undefined
     }
 
     /**

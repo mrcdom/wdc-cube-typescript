@@ -10,7 +10,7 @@ import { Logger } from './utils/Logger.js'
 import { NOOP_VOID } from './utils/EmptyFunctions.js'
 import { Place } from './Place.js'
 import { FlipIntent } from './FlipIntent.js'
-import { HistoryManager, REDIRECT_UPDATE } from './HistoryManager.js'
+import { HistoryManager, REDIRECT_UPDATE, historySettling } from './HistoryManager.js'
 import { Application, followAddress, redirectFromAddress } from './Application.js'
 import { FlipContext } from './FlipContext.js'
 import { Scope } from './Scope.js'
@@ -184,6 +184,13 @@ export class ApplicationPresenter<S extends Scope> extends Application implement
     }
 
     private async doKickStart(safePlace: Place) {
+        // A step back the history takes while the page loads, over an entry left behind:
+        // the address is read where it lands
+        const settling = historySettling(this.historyManager)
+        if (settling) {
+            await settling
+        }
+
         let intent = this.newIntentFromString(this.historyManager.location)
         try {
             // A flip the root asks for while it opens - to the sign-in, or to a default

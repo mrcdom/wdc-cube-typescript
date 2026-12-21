@@ -10,7 +10,7 @@ import { Logger } from './utils/Logger.js'
 import { Comparators } from './utils/Comparators.js'
 import { Place } from './Place.js'
 import { FlipIntent, ValidParamTypes } from './FlipIntent.js'
-import { BACKGROUND_UPDATE, HistoryManager, type HistoryUpdateOptions } from './HistoryManager.js'
+import { BACKGROUND_UPDATE, HistoryManager, REDIRECT_UPDATE, type HistoryUpdateOptions } from './HistoryManager.js'
 import { FlipContext } from './FlipContext.js'
 import { ScopeJournal } from './ScopeJournal.js'
 import { ActionQueue } from './ActionQueue.js'
@@ -19,18 +19,35 @@ import type { AlertSeverity, ICubePresenter, IPresenterOwner } from './IPresente
 
 const LOG = Logger.get('Application')
 
-/** The applications whose next top-level flip follows an address the browser is already on. */
-const FOLLOWING_ADDRESS = new WeakSet<Application>()
+/**
+ * The applications whose next top-level flip follows an address the browser is
+ * already on: to that address, or away from it as a redirect.
+ */
+const FOLLOWING_ADDRESS = new WeakMap<Application, 'follow' | 'redirect'>()
 
 /**
  * Runs `flip` as a move to an address the browser is already on - Back, Forward, an
  * address typed or opened - so the address it publishes writes over that entry while
- * the place stays the same, instead of adding one. Internal to the package.
+ * the place stays the same, instead of adding one; and over it wherever it lands when
+ * a presenter redirected on the way in. Internal to the package.
  */
 export async function followAddress(app: Application, flip: () => Promise<unknown>): Promise<void> {
-    FOLLOWING_ADDRESS.add(app)
+    await following(app, 'follow', flip)
+}
+
+/**
+ * Runs `open` - the root's initialization at the address the application opened on -
+ * so a top-level flip it asks for is a redirect from the entry the browser is on, and
+ * writes over it. Internal to the package.
+ */
+export async function redirectFromAddress(app: Application, open: () => Promise<unknown>): Promise<void> {
+    await following(app, 'redirect', open)
+}
+
+async function following(app: Application, mode: 'follow' | 'redirect', run: () => Promise<unknown>) {
+    FOLLOWING_ADDRESS.set(app, mode)
     try {
-        await flip()
+        await run()
     } finally {
         FOLLOWING_ADDRESS.delete(app)
     }
@@ -323,7 +340,8 @@ export class Application implements IPresenterOwner {
 
     private async doTopLevelFlip(intent: FlipIntent) {
         // Taken first, before a rehearsal or a joined flip can see it
-        const followingAddress = FOLLOWING_ADDRESS.delete(this)
+        const followingAddress = FOLLOWING_ADDRESS.get(this)
+        FOLLOWING_ADDRESS.delete(this)
 
         const probe = this[FLIP_PROBE]
         if (probe && !this.__rehearsing) {
@@ -372,8 +390,12 @@ export class Application implements IPresenterOwner {
                     //
                     // A flip that followed the browser lands on an entry the browser
                     // already has: what it publishes there completes that entry rather
-                    // than adding one after it, which would cost Forward.
-                    this.updateHistory(followingAddress ? BACKGROUND_UPDATE : undefined)
+                    // than adding one after it, which would cost Forward. One a
+                    // presenter redirected on the way in writes over it wherever it
+                    // landed: the address the browser is on was never a state one can
+                    // visit, and left as an entry it would send Back to the redirect
+                    // again - and push away what Forward had.
+                    this.updateHistory(this.historyOptionsOf(followingAddress, committed, context.level > 0))
                 }
             } finally {
                 // Last, once the flip is over and its address published, and even
@@ -382,6 +404,26 @@ export class Application implements IPresenterOwner {
                 this.runEffects(effects)
             }
         }
+    }
+
+    /**
+     * How the address of a top-level flip is published: added as an entry when the
+     * application asked for it; over the browser's entry while the place stays the same
+     * when it followed the browser; over it wherever it landed when it followed the
+     * browser and was redirected - inside the flip, or as the flip the root asked for
+     * while opening.
+     */
+    private historyOptionsOf(
+        following: 'follow' | 'redirect' | undefined,
+        committed: boolean,
+        redirected: boolean
+    ): HistoryUpdateOptions | undefined {
+        if (!following) {
+            return undefined
+        }
+        // A failed attempt republishes where the application still is: no redirect
+        // landed, and a move elsewhere is still a move
+        return committed && (following === 'redirect' || redirected) ? REDIRECT_UPDATE : BACKGROUND_UPDATE
     }
 
     /**

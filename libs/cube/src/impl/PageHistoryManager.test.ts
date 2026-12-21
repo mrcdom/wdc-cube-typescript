@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { PageHistoryManager } from './PageHistoryManager.js'
-import { BACKGROUND_UPDATE } from './HistoryManager.js'
+import { BACKGROUND_UPDATE, REDIRECT_UPDATE } from './HistoryManager.js'
 import type { HistoryCodec } from './HistoryCodec.js'
 import type { Application } from './Application.js'
 import type { Place } from './Place.js'
@@ -447,6 +447,55 @@ describe('PageHistoryManager replacing the entry', () => {
         }
 
         expect(window.location.pathname).toBe('/detail')
+        expect(window.history.length).toBe(before + 1)
+    })
+
+    it('writes over the entry for a flip that followed the browser into a redirect, on any place', async () => {
+        window.history.replaceState(null, '', '/store')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+
+        vi.useFakeTimers()
+        try {
+            // the concept the browser is on sent the reader to its default screen
+            manager.update(
+                appWith(() => 'page=1'),
+                { name: '/store/customers' } as Place,
+                REDIRECT_UPDATE
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.pathname).toBe('/store/customers')
+        expect(window.history.length).toBe(before)
+    })
+
+    it('lets an ordinary update that moved the address keep its entry over a redirect', async () => {
+        window.history.replaceState(null, '', '/store')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+        const customers = { name: '/store/customers' } as Place
+
+        vi.useFakeTimers()
+        try {
+            // a gesture's update folded into the same publish, before the redirect
+            manager.update(
+                appWith(() => 'tab=2'),
+                { name: '/store' } as Place
+            )
+            manager.update(
+                appWith(() => 'page=1'),
+                customers,
+                REDIRECT_UPDATE
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.pathname).toBe('/store/customers')
         expect(window.history.length).toBe(before + 1)
     })
 })

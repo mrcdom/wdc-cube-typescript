@@ -329,8 +329,17 @@ started the turn: at the end of a `deliver`'s `apply`, and of a flip that follow
 the browser - Back, Forward, an address typed or opened - since the browser is
 already on that entry. There it writes over the entry on the same place but gives
 way to an ordinary update folded into the same publish that moved the address, a
-gesture's or a flip's. A flip the application asks for adds an entry, as before. A history manager of
-one's own tells these updates apart with the protected `isBackgroundUpdate(options)`.
+gesture's or a flip's. A flip that followed the browser and ended in a redirect -
+one a presenter asked for from inside `applyParameters`: a root or a concept that
+sends the reader to its default screen, a screen without permission, the sign-in,
+and the flip the root asks for while the application opens - writes over the
+browser's entry even when the place changes. That entry was never a state one can
+visit: left behind, Back would land on it only to be redirected again, pushing
+away what Forward had. A redirect done before the flip, rewriting the address
+text in `newIntentFromString`, leaves no entry either. A flip the application
+asks for adds an entry, as before, redirected or not. A history manager of one's
+own tells these updates apart with the protected `isBackgroundUpdate(options)`
+and `isRedirectUpdate(options)`.
 
 Pressing Back onto an address sealed under the codec that was just replaced
 gives `undefined` from `decode`, and the place opens in its default state,

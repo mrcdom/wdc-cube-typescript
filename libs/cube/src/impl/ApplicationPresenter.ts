@@ -11,7 +11,7 @@ import { NOOP_VOID } from './utils/EmptyFunctions.js'
 import { Place } from './Place.js'
 import { FlipIntent } from './FlipIntent.js'
 import { HistoryManager } from './HistoryManager.js'
-import { Application, followAddress } from './Application.js'
+import { Application, followAddress, redirectFromAddress } from './Application.js'
 import { FlipContext } from './FlipContext.js'
 import { Scope } from './Scope.js'
 import { ScopeUpdateManager } from './Presenter.js'
@@ -200,7 +200,11 @@ export class ApplicationPresenter<S extends Scope> extends Application implement
     private async doKickStart(safePlace: Place) {
         let intent = this.newIntentFromString(this.historyManager.location)
         try {
-            await this.applyParameters(intent.redirect(this.rootPlace), true, true)
+            // A flip the root asks for while it opens - to the sign-in, or to a default
+            // screen when the address is its own - is a redirect from the entry the
+            // browser opened on, and writes over it
+            const rootIntent = intent.redirect(this.rootPlace)
+            await redirectFromAddress(this, () => this.applyParameters(rootIntent, true, true))
 
             // Read again, now: the root's initialization may have taken a while - a
             // session to fetch - and the reader may have moved meanwhile, or the root

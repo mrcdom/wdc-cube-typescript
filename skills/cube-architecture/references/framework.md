@@ -92,8 +92,15 @@ decorator plugin in Babel BREAKS it.
   opened), write the address over the entry while the place stays the same, so a value the
   screen opens with costs neither Back nor Forward; an ordinary update in the same publish
   keeps its entry if it moved the address, and one that moved nothing does not count - a view
-  callback such as a map telling it mounted is an action like any other, nothing to choose. A flip the application asks for adds one. The one choice left to a
-  presenter is `updateHistory({ replace: true })`, after a gesture that completes the address.
+  callback such as a map telling it mounted is an action like any other, nothing to choose.
+  A flip that follows the browser and ends in a redirect (one asked for from inside
+  `applyParameters`: a root or a concept that sends the reader to its default screen, a
+  screen without permission, the sign-in; and the flip the root asks for while it opens)
+  writes over the browser's entry even when the place changes: that entry was never a state
+  to visit, and Back and Forward afterwards neither stick nor erase. A redirect done before
+  the flip, rewriting the address text in `newIntentFromString`, leaves no entry either. A
+  flip the application asks for adds one. The one choice left to a presenter is
+  `updateHistory({ replace: true })`, after a gesture that completes the address.
 - `publishParameters(intent)`: each live presenter writes what it shows. The URL is the sum.
 - `this.updateHistory()`: republishes the URL from the state, without navigating. It is
   what you call after changing the state of your own place. It adds a history entry when

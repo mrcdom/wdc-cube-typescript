@@ -24,6 +24,9 @@ export class PageHistoryManager extends HistoryManager {
     /** Whether the updates waiting out the debounce came only from turns no gesture started. */
     private __backgroundPending = false
 
+    /** Whether one of the updates waiting out the debounce was a flip that followed the browser into a redirect. */
+    private __redirectPending = false
+
     /** Whether one of the updates waiting out the debounce was an ordinary one that moved the address. */
     private __plainPending = false
 
@@ -67,6 +70,7 @@ export class PageHistoryManager extends HistoryManager {
             this.__replacePending = true
         } else if (this.isBackgroundUpdate(options)) {
             this.__backgroundPending = true
+            this.__redirectPending ||= this.isRedirectUpdate(options)
         } else if (state !== before) {
             this.__plainPending = true
         }
@@ -96,8 +100,12 @@ export class PageHistoryManager extends HistoryManager {
         // folded into it: an ordinary update is a gesture's, or a flip's, and
         // keeps the entry it would have had.
         const replaceAsked = this.__replacePending || (this.__backgroundPending && !this.__plainPending)
+        // A redirect from the entry the browser is on writes over it wherever it
+        // landed, on the same terms
+        const redirectAsked = this.__redirectPending && !this.__plainPending
         this.__replacePending = false
         this.__backgroundPending = false
+        this.__redirectPending = false
         this.__plainPending = false
         this.__pendingState = undefined
 
@@ -143,9 +151,11 @@ export class PageHistoryManager extends HistoryManager {
             // round: a presenter completing its address and then a move
             // elsewhere, or a move here and then the opened presenter completing
             // an address that was never published. Both are moves, and written
-            // over they would take the previous place out of Back.
+            // over they would take the previous place out of Back. Except a
+            // redirect from the entry the browser is on: that entry was never a
+            // state, and the previous place is the entry before it.
             const samePlace = newLocation.pathname === oldLocation.pathname
-            const replace = (replaceAsked && samePlace) || !stateChanged
+            const replace = (replaceAsked && samePlace) || redirectAsked || !stateChanged
 
             // `history` tells its listeners about a push too, synchronously. That
             // is the application's own address coming back, not the user moving,

@@ -31,8 +31,19 @@ export interface HistoryUpdateOptions {
     readonly replace?: boolean
 }
 
-/** The key of the internal mark {@link BACKGROUND_UPDATE} carries; no application writes it. */
-const BACKGROUND: unique symbol = Symbol('wdc-cube:background-update')
+/** The key of the internal marks below; no application writes it. */
+const MARK: unique symbol = Symbol('wdc-cube:history-mark')
+
+/** What the internal marks say about an update. */
+type HistoryMark = 'background' | 'redirect'
+
+function mark(kind: HistoryMark): HistoryUpdateOptions {
+    return Object.freeze({ [MARK]: kind }) as HistoryUpdateOptions
+}
+
+function markOf(options?: HistoryUpdateOptions): HistoryMark | undefined {
+    return (options as { [MARK]?: HistoryMark } | undefined)?.[MARK]
+}
 
 /**
  * How the framework publishes after a turn no gesture started: the `apply` of a
@@ -41,7 +52,17 @@ const BACKGROUND: unique symbol = Symbol('wdc-cube:background-update')
  * to the package: a presenter never chooses it, and a history manager reads it with
  * {@link HistoryManager.isBackgroundUpdate}.
  */
-export const BACKGROUND_UPDATE = Object.freeze({ [BACKGROUND]: true }) as HistoryUpdateOptions
+export const BACKGROUND_UPDATE = mark('background')
+
+/**
+ * How the framework publishes a flip that followed the browser and ended in a
+ * redirect: one asked for from inside an `applyParameters` - a root or a concept that
+ * sends the reader to its default screen, a screen without permission, the sign-in.
+ * The entry the browser is on was never a state one can visit, so this writes over
+ * it even when the place changes. A background update as well. Internal to the
+ * package; a history manager reads it with {@link HistoryManager.isRedirectUpdate}.
+ */
+export const REDIRECT_UPDATE = mark('redirect')
 
 export class HistoryManager {
     public static NOOP = new HistoryManager()
@@ -149,7 +170,19 @@ export class HistoryManager {
      * does not count. For a history manager of one's own.
      */
     protected isBackgroundUpdate(options?: HistoryUpdateOptions): boolean {
-        return (options as { [BACKGROUND]?: boolean } | undefined)?.[BACKGROUND] === true
+        const kind = markOf(options)
+        return kind === 'background' || kind === 'redirect'
+    }
+
+    /**
+     * Whether `options` come from a flip that followed the browser and ended in a
+     * redirect - one asked for from inside an `applyParameters`. Such an update writes
+     * over the entry the browser is on even when the place changes: that entry was
+     * never a state one can visit. It is a background update too
+     * ({@link isBackgroundUpdate}). For a history manager of one's own.
+     */
+    protected isRedirectUpdate(options?: HistoryUpdateOptions): boolean {
+        return markOf(options) === 'redirect'
     }
 
     public update(app: Application, place: Place, options?: HistoryUpdateOptions): void {

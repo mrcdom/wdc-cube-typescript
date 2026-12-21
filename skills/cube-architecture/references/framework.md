@@ -93,6 +93,10 @@ decorator plugin in Babel BREAKS it.
   screen opens with costs neither Back nor Forward; an ordinary update in the same publish
   keeps its entry if it moved the address, and one that moved nothing does not count - a view
   callback such as a map telling it mounted is an action like any other, nothing to choose.
+  A flip is never folded with a gesture right after it: the flip waiting out the 16 ms
+  debounce is published first when an ordinary update moves the address again (a filter
+  clicked on the screen's first frame is its own Back step); its first `deliver` and what
+  moves nothing still join the flip's entry.
   A flip that follows the browser and ends in a redirect (one asked for from inside
   `applyParameters`: a root or a concept that sends the reader to its default screen, a
   screen without permission, the sign-in; and the flip the root asks for while it opens)

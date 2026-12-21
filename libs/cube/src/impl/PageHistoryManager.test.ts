@@ -2,10 +2,13 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { PageHistoryManager } from './PageHistoryManager.js'
-import { BACKGROUND_UPDATE, REDIRECT_UPDATE } from './HistoryManager.js'
+import { BACKGROUND_UPDATE, FLIP_UPDATE, REDIRECT_UPDATE } from './HistoryManager.js'
 import type { HistoryCodec } from './HistoryCodec.js'
-import type { Application } from './Application.js'
-import type { Place } from './Place.js'
+import { Application } from './Application.js'
+import { CubePresenter } from './CubePresenter.js'
+import { FlipIntent } from './FlipIntent.js'
+import { Place } from './Place.js'
+import { Scope } from './Scope.js'
 
 const toBase64Url = (text: string) =>
     Buffer.from(text, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -497,5 +500,150 @@ describe('PageHistoryManager replacing the entry', () => {
 
         expect(window.location.pathname).toBe('/store/customers')
         expect(window.history.length).toBe(before + 1)
+    })
+
+    it('publishes a flip on its own before an ordinary update that moves the address again', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+        const campaigns = { name: '/campaigns' } as Place
+
+        vi.useFakeTimers()
+        try {
+            // a menu flip, and a filter clicked on the first frame the screen is drawn
+            manager.update(
+                appWith(() => ''),
+                campaigns,
+                FLIP_UPDATE
+            )
+            manager.update(
+                appWith(() => 'status=draft'),
+                campaigns
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.pathname).toBe('/campaigns')
+        expect(window.location.search).toBe('?status=draft')
+        expect(window.history.length).toBe(before + 2)
+    })
+
+    it('still folds into a flip the updates that complete its address or move nothing', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+        const panel = { name: '/panel' } as Place
+        const completed = appWith(() => 'year=2026')
+
+        vi.useFakeTimers()
+        try {
+            // the flip, the panel's first load applied, then a map telling it has mounted
+            manager.update(
+                appWith(() => ''),
+                panel,
+                FLIP_UPDATE
+            )
+            manager.update(completed, panel, BACKGROUND_UPDATE)
+            manager.update(completed, panel)
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.search).toBe('?year=2026')
+        expect(window.history.length).toBe(before + 1)
+    })
+})
+
+/**
+ * The debounce under a running application: the flip's publish, an answer applied
+ * and the actions of a view, as they come, rather than one call at a time.
+ */
+describe('PageHistoryManager under an application', () => {
+    const Places = { ROOT: Place.UNKNOWN, PANEL: Place.UNKNOWN }
+
+    class PanelApp extends Application {
+        constructor(history: PageHistoryManager) {
+            super(Places.ROOT, history)
+            this.setPlaces(Places)
+        }
+    }
+
+    class RootPresenter extends CubePresenter<PanelApp, Scope> {
+        constructor(app: PanelApp) {
+            super(app, new Scope())
+        }
+    }
+
+    class PanelPresenter extends CubePresenter<PanelApp, Scope> {
+        public status = ''
+        public year?: number
+
+        constructor(app: PanelApp) {
+            super(app, new Scope())
+        }
+
+        public override async applyParameters(intent: FlipIntent, initialization: boolean): Promise<boolean> {
+            if (initialization) {
+                // the first load, applied as soon as the flip has landed: it completes the address
+                void this.deliver('page', Promise.resolve(2026), (year) => (this.year = year))
+            }
+            return true
+        }
+
+        public override publishParameters(intent: FlipIntent): void {
+            if (this.status) intent.setParameter('status', this.status)
+            if (this.year !== undefined) intent.setParameter('year', this.year)
+        }
+
+        /** A filter: a gesture that moves the address. */
+        public readonly filter = this.action((status: string) => {
+            this.status = status
+        })
+
+        /** A map telling it has mounted: an action that writes nothing to the address. */
+        public readonly mapMounted = this.action(() => undefined)
+    }
+
+    {
+        Places.ROOT = Place.create('/', RootPresenter)
+        Places.PANEL = Place.create('panel', PanelPresenter, Places.ROOT)
+    }
+
+    const pastTheDebounce = () => new Promise((resolve) => setTimeout(resolve, 40))
+
+    it('gives a gesture right after a flip an entry of its own', async () => {
+        window.history.replaceState(null, '', '/')
+        const app = new PanelApp(new PageHistoryManager())
+        const before = window.history.length
+
+        await app.flip(Places.PANEL)
+        const panel = app.getPresenter(Places.PANEL) as PanelPresenter
+        panel.filter('draft')
+        await pastTheDebounce()
+
+        expect(window.location.pathname).toBe('/panel')
+        expect(new URLSearchParams(window.location.search).get('status')).toBe('draft')
+        expect(window.history.length).toBe(before + 2)
+        app.release()
+    })
+
+    it('keeps one entry for a flip, its first load by deliver and a map callback in the same window', async () => {
+        window.history.replaceState(null, '', '/')
+        const app = new PanelApp(new PageHistoryManager())
+        const before = window.history.length
+
+        await app.flip(Places.PANEL)
+        const panel = app.getPresenter(Places.PANEL) as PanelPresenter
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        panel.mapMounted()
+        await pastTheDebounce()
+
+        expect(window.location.pathname).toBe('/panel')
+        expect(window.location.search).toBe('?year=2026')
+        expect(window.history.length).toBe(before + 1)
+        app.release()
     })
 })

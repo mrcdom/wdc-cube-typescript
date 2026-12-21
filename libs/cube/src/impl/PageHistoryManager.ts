@@ -30,8 +30,14 @@ export class PageHistoryManager extends HistoryManager {
     /** Whether one of the updates waiting out the debounce was an ordinary one that moved the address. */
     private __plainPending = false
 
+    /** Whether one of the updates waiting out the debounce ended a top-level flip. */
+    private __flipPending = false
+
     /** The address, in plain text, as the last update waiting out the debounce left it. */
     private __pendingState?: string
+
+    /** The place and the query of {@link __pendingState}, for publishing it as it was. */
+    private __pendingAddress?: { path: string; query: string }
 
     public constructor(useHash = false) {
         super()
@@ -63,9 +69,20 @@ export class PageHistoryManager extends HistoryManager {
         // not, and a callback of the view - a map telling it has mounted - is no
         // move at all. Folded with a background update, it would otherwise turn
         // the entry the background one completes into a second one.
-        const state = this.stateOf(app, place)
+        //
+        // A flip waiting out the debounce is published on its own before an ordinary
+        // update that moves the address again: a gesture right after a screen opened
+        // - a filter clicked on its first frame - is a step of its own for Back, not
+        // part of the flip's entry. One that moves nothing does not count here either.
+        const query = app.newFlipIntent(place).getQueryString()
+        const state = `${place.name}?${query}`
+        if (this.__flipPending && this.isOrdinaryUpdate(options) && state !== this.__pendingState) {
+            this.doUpdate(app, place, this.__pendingAddress)
+        }
         const before = this.__pendingState ?? this.stateOnScreen()
         this.__pendingState = state
+        this.__pendingAddress = { path: place.name, query }
+        this.__flipPending ||= this.isFlipUpdate(options)
         if (options?.replace) {
             this.__replacePending = true
         } else if (this.isBackgroundUpdate(options)) {
@@ -77,12 +94,12 @@ export class PageHistoryManager extends HistoryManager {
         this.__debounceHandler = setTimeout(this.doUpdate.bind(this, app, place), 16)
     }
 
-    /** The address `place` would publish now, in plain text. */
-    private stateOf(app: Application, place: Place): string {
-        return `${place.name}?${app.newFlipIntent(place).getQueryString()}`
+    /** Whether an update is a gesture's or a flip's: neither a requested replace nor a background one. */
+    private isOrdinaryUpdate(options?: HistoryUpdateOptions): boolean {
+        return !options?.replace && !this.isBackgroundUpdate(options)
     }
 
-    /** The address on screen, in plain text, in the same form as {@link stateOf}. */
+    /** The address on screen, in plain text, in the form `path?query`. */
     private stateOnScreen(): string {
         const location = this.__history.location
         return `${location.pathname}?${this.decodeQuery(location.search.replace(/^\?/, ''))}`
@@ -95,7 +112,11 @@ export class PageHistoryManager extends HistoryManager {
         }
     }
 
-    private doUpdate(app: Application, place: Place): void {
+    /**
+     * Publishes what waits out the debounce: the address as `held` - the one a flip
+     * left, published before the update that moves it again - or as the state says now.
+     */
+    private doUpdate(app: Application, place: Place, held?: { path: string; query: string }): void {
         // A background update writes over the entry only when nothing else was
         // folded into it: an ordinary update is a gesture's, or a flip's, and
         // keeps the entry it would have had.
@@ -107,16 +128,17 @@ export class PageHistoryManager extends HistoryManager {
         this.__backgroundPending = false
         this.__redirectPending = false
         this.__plainPending = false
+        this.__flipPending = false
         this.__pendingState = undefined
+        this.__pendingAddress = undefined
 
-        const currentUri = app.newFlipIntent(place)
         const oldLocation = this.__history.location
 
-        const query = currentUri.getQueryString()
+        const query = held ? held.query : app.newFlipIntent(place).getQueryString()
         const encoded = this.encodeQuery(query)
 
         const newLocation: Partial<Path> = {
-            pathname: place.name,
+            pathname: held ? held.path : place.name,
             search: encoded ? '?' + encoded : '',
             hash: ''
         }

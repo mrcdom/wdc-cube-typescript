@@ -186,6 +186,13 @@ its entry when it moved the address; one that moved nothing — the end of an ac
 that wrote nothing there, a callback of the view such as a map telling it has
 mounted — does not count, and is never a reason for a second entry.
 
+A flip is not folded with a gesture right after it, though. The flip waiting out
+the 16 ms debounce is published on its own before an ordinary update that moves
+the address again: a filter clicked on the first frame of the screen a menu
+opened is a step of its own, and Back undoes the filter before it leaves the
+screen. What completes the flip's address - its first load by `deliver` - and
+what moves nothing still join the flip's entry.
+
 **A segment of a screen can have a presenter of its own.** A tab, a filter bar or
 a selector extends `ChildPresenter<Owner, Scope>`, with no place: the presenter on
 the face creates it and hands it its part of the work. The base binds the child's
@@ -338,8 +345,8 @@ visit: left behind, Back would land on it only to be redirected again, pushing
 away what Forward had. A redirect done before the flip, rewriting the address
 text in `newIntentFromString`, leaves no entry either. A flip the application
 asks for adds an entry, as before, redirected or not. A history manager of one's
-own tells these updates apart with the protected `isBackgroundUpdate(options)`
-and `isRedirectUpdate(options)`.
+own tells these updates apart with the protected `isBackgroundUpdate(options)`,
+`isRedirectUpdate(options)` and `isFlipUpdate(options)`.
 
 Pressing Back onto an address sealed under the codec that was just replaced
 gives `undefined` from `decode`, and the place opens in its default state,

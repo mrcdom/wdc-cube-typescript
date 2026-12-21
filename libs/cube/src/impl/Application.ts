@@ -10,7 +10,14 @@ import { Logger } from './utils/Logger.js'
 import { Comparators } from './utils/Comparators.js'
 import { Place } from './Place.js'
 import { FlipIntent, ValidParamTypes } from './FlipIntent.js'
-import { BACKGROUND_UPDATE, HistoryManager, REDIRECT_UPDATE, type HistoryUpdateOptions } from './HistoryManager.js'
+import {
+    BACKGROUND_UPDATE,
+    FLIP_UPDATE,
+    FOLLOW_UPDATE,
+    HistoryManager,
+    REDIRECT_UPDATE,
+    type HistoryUpdateOptions
+} from './HistoryManager.js'
 import { FlipContext } from './FlipContext.js'
 import { ScopeJournal } from './ScopeJournal.js'
 import { ActionQueue } from './ActionQueue.js'
@@ -407,8 +414,8 @@ export class Application implements IPresenterOwner {
     }
 
     /**
-     * How the address of a top-level flip is published: added as an entry when the
-     * application asked for it; over the browser's entry while the place stays the same
+     * How the address of a top-level flip is published, marked as a flip's: added as
+     * an entry when the application asked for it; over the browser's entry while the place stays the same
      * when it followed the browser; over it wherever it landed when it followed the
      * browser and was redirected - inside the flip, or as the flip the root asked for
      * while opening.
@@ -418,12 +425,15 @@ export class Application implements IPresenterOwner {
         committed: boolean,
         redirected: boolean
     ): HistoryUpdateOptions | undefined {
-        if (!following) {
-            return undefined
-        }
-        // A failed attempt republishes where the application still is: no redirect
+        // A failed attempt republishes where the application still is: no flip
         // landed, and a move elsewhere is still a move
-        return committed && (following === 'redirect' || redirected) ? REDIRECT_UPDATE : BACKGROUND_UPDATE
+        if (!committed) {
+            return following ? BACKGROUND_UPDATE : undefined
+        }
+        if (!following) {
+            return FLIP_UPDATE
+        }
+        return following === 'redirect' || redirected ? REDIRECT_UPDATE : FOLLOW_UPDATE
     }
 
     /**

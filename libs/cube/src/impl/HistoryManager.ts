@@ -34,8 +34,12 @@ export interface HistoryUpdateOptions {
 /** The key of the internal marks below; no application writes it. */
 const MARK: unique symbol = Symbol('wdc-cube:history-mark')
 
-/** What the internal marks say about an update. */
-type HistoryMark = 'background' | 'redirect'
+/**
+ * What the internal marks say about an update: a turn no gesture started, the end of
+ * a flip the application asked for, of one that followed the browser, of one that
+ * followed it into a redirect.
+ */
+type HistoryMark = 'background' | 'flip' | 'follow' | 'redirect'
 
 function mark(kind: HistoryMark): HistoryUpdateOptions {
     return Object.freeze({ [MARK]: kind }) as HistoryUpdateOptions
@@ -53,6 +57,22 @@ function markOf(options?: HistoryUpdateOptions): HistoryMark | undefined {
  * {@link HistoryManager.isBackgroundUpdate}.
  */
 export const BACKGROUND_UPDATE = mark('background')
+
+/**
+ * How the framework publishes the end of a flip the application asked for: an
+ * ordinary update - it adds an entry when it moved the address - that the debounce
+ * publishes on its own, before an ordinary update right after it that moves the
+ * address again. Internal to the package; a history manager reads it with
+ * {@link HistoryManager.isFlipUpdate}.
+ */
+export const FLIP_UPDATE = mark('flip')
+
+/**
+ * How the framework publishes a flip that followed the browser to an entry it is
+ * already on: a background update ({@link BACKGROUND_UPDATE}) that is also the end of a
+ * flip ({@link FLIP_UPDATE}). Internal to the package.
+ */
+export const FOLLOW_UPDATE = mark('follow')
 
 /**
  * How the framework publishes a flip that followed the browser and ended in a
@@ -171,15 +191,28 @@ export class HistoryManager {
      */
     protected isBackgroundUpdate(options?: HistoryUpdateOptions): boolean {
         const kind = markOf(options)
-        return kind === 'background' || kind === 'redirect'
+        return kind === 'background' || kind === 'follow' || kind === 'redirect'
+    }
+
+    /**
+     * Whether `options` end a top-level flip: one the application asked for, one that
+     * followed the browser, one redirected on the way. The flip waiting out a debounce
+     * is published on its own before an ordinary update that moves the address again
+     * - a gesture right after the screen opened is a step of its own for Back - while
+     * one that moves nothing still does not count. For a history manager of one's own.
+     */
+    protected isFlipUpdate(options?: HistoryUpdateOptions): boolean {
+        const kind = markOf(options)
+        return kind === 'flip' || kind === 'follow' || kind === 'redirect'
     }
 
     /**
      * Whether `options` come from a flip that followed the browser and ended in a
      * redirect - one asked for from inside an `applyParameters`. Such an update writes
      * over the entry the browser is on even when the place changes: that entry was
-     * never a state one can visit. It is a background update too
-     * ({@link isBackgroundUpdate}). For a history manager of one's own.
+     * never a state one can visit. It is a background update and the end of a flip
+     * too ({@link isBackgroundUpdate}, {@link isFlipUpdate}). For a history manager of
+     * one's own.
      */
     protected isRedirectUpdate(options?: HistoryUpdateOptions): boolean {
         return markOf(options) === 'redirect'

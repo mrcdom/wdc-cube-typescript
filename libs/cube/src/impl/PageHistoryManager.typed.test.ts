@@ -80,4 +80,26 @@ describe('PageHistoryManager and an address typed', () => {
         expect(window.location.hash).toBe('#/list')
         expect(app.lastPlace).toBe(Places.LIST)
     })
+
+    it('steps back from a name the application does not know to the screen it was typed on', async () => {
+        await app.flipToIntentString('/list')
+        await settled()
+        const list = app.getPresenter(Places.LIST)
+        const told: string[] = []
+        const stop = manager.addChangeListener((sender) => told.push(sender.location))
+
+        await type('#/nowhere')
+
+        expect(window.location.hash).toBe('#/list')
+        expect(app.lastPlace).toBe(Places.LIST)
+        expect(app.getPresenter(Places.LIST)).toBe(list)
+        // told of the address typed; not of the step back the framework took
+        expect(told).toEqual(['/nowhere'])
+
+        // Forward steps back over the entry typed
+        window.history.forward()
+        await settled()
+        expect(window.location.hash).toBe('#/list')
+        stop()
+    })
 })

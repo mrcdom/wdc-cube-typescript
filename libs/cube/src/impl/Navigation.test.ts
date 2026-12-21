@@ -32,11 +32,13 @@ class MemoryHistory extends HistoryManager {
         this.asked.push(
             this.isRedirectUpdate(options)
                 ? 'redirect'
-                : this.isBackgroundUpdate(options)
-                  ? 'background'
-                  : options?.replace
-                    ? 'replace'
-                    : 'plain'
+                : this.isSupersedeUpdate(options)
+                  ? 'supersede'
+                  : this.isBackgroundUpdate(options)
+                    ? 'background'
+                    : options?.replace
+                      ? 'replace'
+                      : 'plain'
         )
     }
 
@@ -587,6 +589,48 @@ describe('the address of a flip that follows the browser into a redirect', () =>
         await until(() => history.asked.length > 0)
 
         expect(history.asked).toEqual(['background'])
+    })
+})
+
+describe('the address of a flip that follows the browser to a name the application does not know', () => {
+    it('keeps the place and puts its address in place of the entry the browser added', async () => {
+        const app = new KickApp('safe')
+        const history = app.historyManager as MemoryHistory
+        await app.kickStart(KickPlaces.SAFE)
+        await app.flip(KickPlaces.TARGET)
+        const target = app.getPresenter(KickPlaces.TARGET)
+        history.asked.length = 0
+
+        history.navigate('nowhere?x=1')
+        await until(() => history.asked.length > 0)
+
+        expect(app.lastPlace).toBe(KickPlaces.TARGET)
+        expect(app.getPresenter(KickPlaces.TARGET)).toBe(target)
+        expect(history.current).toBe('target')
+        // in place of the entry typed: stepping back to the one before when it is this place
+        expect(history.asked).toEqual(['supersede'])
+    })
+
+    it('puts its address in place of the entry the application opened on', async () => {
+        const app = new KickApp('nowhere')
+        const history = app.historyManager as MemoryHistory
+
+        await app.kickStart(KickPlaces.SAFE)
+
+        expect(app.lastPlace).toBe(app.rootPlace)
+        expect(history.current).toBe('/')
+        expect(history.asked).toEqual(['supersede'])
+    })
+
+    it("takes the root's own name for the root, though no list names it", async () => {
+        const app = new KickApp('safe')
+        const history = app.historyManager as MemoryHistory
+        await app.kickStart(KickPlaces.SAFE)
+
+        history.navigate('/')
+        await until(() => app.lastPlace === app.rootPlace)
+
+        expect(app.lastPlace).toBe(app.rootPlace)
     })
 })
 

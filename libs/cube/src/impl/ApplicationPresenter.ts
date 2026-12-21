@@ -10,7 +10,7 @@ import { Logger } from './utils/Logger.js'
 import { NOOP_VOID } from './utils/EmptyFunctions.js'
 import { Place } from './Place.js'
 import { FlipIntent } from './FlipIntent.js'
-import { HistoryManager } from './HistoryManager.js'
+import { HistoryManager, SUPERSEDE_UPDATE } from './HistoryManager.js'
 import { Application, followAddress, redirectFromAddress } from './Application.js'
 import { FlipContext } from './FlipContext.js'
 import { Scope } from './Scope.js'
@@ -216,7 +216,11 @@ export class ApplicationPresenter<S extends Scope> extends Application implement
             }
             intent = this.newIntentFromString(location)
 
-            if (intent.place !== this.rootPlace) {
+            if (!this.isKnownAddress(location)) {
+                // Opened on a name it does not know: it stays where the opening left it,
+                // and that address replaces the browser's entry
+                this.updateHistory(SUPERSEDE_UPDATE)
+            } else if (intent.place !== this.rootPlace) {
                 intent.attributes.clear()
                 await followAddress(this, () => this.flipToIntent(intent))
             }

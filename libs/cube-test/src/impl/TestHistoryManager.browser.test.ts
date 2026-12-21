@@ -218,7 +218,8 @@ class PanelPresenter extends Screen {
     public status = ''
     public year?: number
 
-    public override async applyParameters(_intent: FlipIntent, initialization: boolean): Promise<boolean> {
+    public override async applyParameters(intent: FlipIntent, initialization: boolean): Promise<boolean> {
+        this.status = intent.getParameterAsString('status') ?? ''
         if (initialization) {
             void this.deliver('page', Promise.resolve(2026), (year) => (this.year = year))
         }
@@ -377,6 +378,81 @@ describe('an address the browser is on that redirects', () => {
         await app.flip(Places.STORE)
         await settle()
 
+        expect(app.history.entries).toEqual(['store/customers/list', 'store/home'])
+    })
+})
+
+describe('an address with a name the application does not know', () => {
+    it('keeps the screen as it was and steps back to its entry: Back and Forward neither stick nor erase', async () => {
+        const app = await open('store/home')
+        await app.flip(Places.PANEL)
+        await settle()
+        const panel = app.getPresenter(Places.PANEL) as PanelPresenter
+        panel.filter('draft')
+        await settle()
+        const there = ['store/home', 'store/panel?year=2026', 'store/panel?status=draft&year=2026']
+        expect(app.history.entries).toEqual(there)
+
+        await type(app, 'store/nowhere')
+
+        // the same screen, as it was - the filter included - and the entries it had
+        expect(app.lastPlace).toBe(Places.PANEL)
+        expect(app.getPresenter(Places.PANEL)).toBe(panel)
+        expect(panel.status).toBe('draft')
+        expect(app.history.entries).toEqual(there)
+        expect(app.history.ahead).toEqual([])
+        // the browser keeps the entry typed, which Forward steps back over
+        expect(app.history.allEntries).toEqual([...there, 'store/nowhere'])
+        await forward(app)
+        expect(app.history.location).toBe('store/panel?status=draft&year=2026')
+
+        await back(app)
+        expect(app.history.location).toBe('store/panel?year=2026')
+        await back(app)
+        expect(app.lastPlace).toBe(Places.HOME)
+        await forward(app)
+        await forward(app)
+        expect(app.lastPlace).toBe(Places.PANEL)
+        expect(app.history.location).toBe('store/panel?status=draft&year=2026')
+        await forward(app)
+        expect(app.history.location).toBe('store/panel?status=draft&year=2026')
+    })
+
+    it('is written over with the address of the screen when Back reaches it from another place', async () => {
+        // an entry on an unknown name, left by a build that pushed after it
+        const history = new TestHistoryManager('store/home')
+        history.navigate('store/nowhere')
+        history.navigate('store/customers/list')
+        const app = await open('store/customers/list', true, history)
+
+        await back(app)
+
+        // the entry before it is another place: written over, the list stays on screen
+        expect(app.lastPlace).toBe(Places.LIST)
+        expect(history.entries).toEqual(['store/home', 'store/customers/list'])
+        expect(history.ahead).toEqual(['store/customers/list'])
+        await back(app)
+        expect(app.lastPlace).toBe(Places.HOME)
+    })
+
+    it('is written over when the application opens on it', async () => {
+        const history = new TestHistoryManager('nowhere')
+        running = new ShopApp('nowhere', false, history)
+        // a root that stays where it is when the address is not its own
+        running.applyParameters = async () => true
+        await running.kickStart(Places.HOME)
+        await settle()
+
+        expect(history.entries).toEqual(['/'])
+    })
+
+    it("takes the root's own name for the root", async () => {
+        const app = await open('store/customers/list')
+
+        await type(app, '/')
+
+        // the root sent the reader to the store's home, over the entry typed
+        expect(app.lastPlace).toBe(Places.HOME)
         expect(app.history.entries).toEqual(['store/customers/list', 'store/home'])
     })
 })

@@ -243,9 +243,13 @@ export class Application implements IPresenterOwner {
         let intent: FlipIntent
         if (sIntent) {
             // An unknown name stays where the user is: a stale or mistyped link
-            // should not throw them out of what they were doing.
+            // should not throw them out of what they were doing. The root's own name
+            // is the root's, as the empty address is, listed or not.
             const defaultPlace = this.__lastPlace ?? this.rootPlace
-            intent = FlipIntent.parse(sIntent, (name) => this.__placeMap.get(name) || defaultPlace)
+            intent = FlipIntent.parse(
+                sIntent,
+                (name) => this.__placeMap.get(name) || (name === this.rootPlace.name ? this.rootPlace : defaultPlace)
+            )
         } else {
             // An empty address is not an unknown one: it is the root's. Resolving
             // it to the last place made Back to the root a no-op that left the
@@ -499,6 +503,16 @@ export class Application implements IPresenterOwner {
         }
     }
 
+    /**
+     * Whether `location` names a place of the application: one of its places, or the
+     * root's - the empty address or its name.
+     */
+    protected isKnownAddress(location: string): boolean {
+        const cut = location.indexOf('?')
+        const name = cut < 0 ? location : location.slice(0, cut)
+        return !name || name === this.rootPlace.name || this.__placeMap.has(name)
+    }
+
     /** Where the application is, as an address. */
     protected currentLocation(): string {
         return this.newFlipIntent(this.lastPlace).toString()
@@ -515,6 +529,16 @@ export class Application implements IPresenterOwner {
     private async followHistory(location: string): Promise<void> {
         // Read when the turn comes: an earlier turn may have taken the application there.
         if (location === this.currentLocation()) {
+            return
+        }
+
+        if (!this.isKnownAddress(location)) {
+            // A name the application does not know - a stale or mistyped link - keeps
+            // the reader where they are, as they are, and its entry is replaced by the
+            // address of where they are: the history steps back to the entry the browser
+            // added it after, when that is this place, or writes over it. It was never a
+            // state; pushed after, Back and Forward would stop on the same screen twice.
+            this.updateHistory(SUPERSEDE_UPDATE)
             return
         }
 

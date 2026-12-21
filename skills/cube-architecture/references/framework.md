@@ -106,7 +106,11 @@ decorator plugin in Babel BREAKS it.
   writes over the browser's entry even when the place changes: that entry was never a state
   to visit, and Back and Forward afterwards neither stick nor erase. A redirect done before
   the flip, rewriting the address text in `newIntentFromString`, leaves no entry either. A
-  flip the application asks for adds one. The choices left to a presenter are
+  flip the application asks for adds one. An address with a name the application does not
+  know (`#/store/nowhere`) keeps the screen as it is and its entry is replaced by the
+  screen's address: the history steps back to the screen's entry when it is the one before,
+  or writes over it - Back and Forward never stop on the same screen twice. The root's own
+  name (`/`) is the root's, listed in `setPlaces` or not. The choices left to a presenter are
   `updateHistory({ replace: true })`, after a gesture that completes the address, and a
   flip that replaces the place it leaves (below).
 - A flip that replaces the place it leaves - a form saved, on its way to the list it came

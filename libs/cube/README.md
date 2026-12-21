@@ -392,7 +392,18 @@ browser's entry even when the place changes. That entry was never a state one ca
 visit: left behind, Back would land on it only to be redirected again, pushing
 away what Forward had. A redirect done before the flip, rewriting the address
 text in `newIntentFromString`, leaves no entry either. A flip the application
-asks for adds an entry, as before, redirected or not. A history manager of one's
+asks for adds an entry, as before, redirected or not.
+
+An address with a name the application does not know - a stale or mistyped link,
+`#/store/nowhere` - keeps the reader where they are, as they are: the screen is not
+opened again, and the parameters typed with the name are ignored. Its entry is
+replaced by the address of where the reader is, as a flip that replaces its place
+does: the history steps back to the entry the browser added it after when that is
+the screen on display (the entry typed stays ahead, and Forward steps back over
+it), and writes over it otherwise - Back onto such an entry, or an application
+opened on one. Back and Forward never stop on the same screen twice. The root's
+own name (`/`) is the root's, as the empty address is, whether `setPlaces` lists
+the root or not. A history manager of one's
 own tells these updates apart with the protected `isBackgroundUpdate(options)`,
 `isRedirectUpdate(options)`, `isSupersedeUpdate(options)` and
 `isFlipUpdate(options)` — or, when it keeps entries, takes the whole rule from

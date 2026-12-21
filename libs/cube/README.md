@@ -320,9 +320,13 @@ The request holds only while the place on screen stays the same. If the 16 ms
 debounce folds it together with a flip to another place, the move is published
 as a move and Back still returns to where it came from.
 
-`{ background: true }` is the weaker form the framework itself uses at the end of
-a `deliver`'s `apply`: it writes over the entry on the same place too, but gives
-way to an ordinary update folded into the same publish.
+The framework does the same by itself, with nothing to ask for, where no gesture
+started the turn: at the end of a `deliver`'s `apply`, and of a flip that followed
+the browser - Back, Forward, an address typed or opened - since the browser is
+already on that entry. There it writes over the entry on the same place but gives
+way to an ordinary update folded into the same publish, a gesture's or a flip's.
+A flip the application asks for adds an entry, as before. A history manager of
+one's own tells these updates apart with the protected `isBackgroundUpdate(options)`.
 
 Pressing Back onto an address sealed under the codec that was just replaced
 gives `undefined` from `decode`, and the place opens in its default state,

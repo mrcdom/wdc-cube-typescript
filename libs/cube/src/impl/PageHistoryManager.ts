@@ -53,7 +53,7 @@ export class PageHistoryManager extends HistoryManager {
         // a push.
         if (options?.replace) {
             this.__replacePending = true
-        } else if (options?.background) {
+        } else if (this.isBackgroundUpdate(options)) {
             this.__backgroundPending = true
         } else {
             this.__plainPending = true

@@ -10,7 +10,7 @@ import { Place } from './Place.js'
 import { FlipIntent, ValidParamTypes } from './FlipIntent.js'
 import { Scope, ScopeConstructor } from './Scope.js'
 import { ActionQueue } from './ActionQueue.js'
-import type { HistoryUpdateOptions } from './HistoryManager.js'
+import { BACKGROUND_UPDATE, type HistoryUpdateOptions } from './HistoryManager.js'
 
 export type AlertSeverity = 'error' | 'success' | 'info' | 'warning'
 
@@ -138,7 +138,7 @@ export function deliverAnswer<T>(
         queue.run(me, name, () => {
             if (current()) {
                 done()
-                return runGuarded(me, name, fn, [arg], BACKGROUND)
+                return runGuarded(me, name, fn, [arg], BACKGROUND_UPDATE)
             }
             return undefined
         })
@@ -220,7 +220,7 @@ export function runLoad(me: IPresenter, key: string | undefined, body: LoadBody)
     const open = (turn: (() => void) | undefined, run: () => void) => {
         close = () => {
             if (turn) {
-                actionOnFinally(me, BACKGROUND)
+                actionOnFinally(me, BACKGROUND_UPDATE)
                 turn()
             }
         }
@@ -304,13 +304,6 @@ export function runLoad(me: IPresenter, key: string | undefined, body: LoadBody)
 function stripBound(name: string): string {
     return name.replace(/^(bound )+/, '')
 }
-
-/**
- * How the turns no gesture started publish the address: the `apply` of a `deliver`
- * and the parts of a load after a step write over the entry while the place stays
- * the same, so the states of one load are one stop for Back.
- */
-const BACKGROUND: HistoryUpdateOptions = Object.freeze({ background: true })
 
 function runGuarded(
     me: IPresenter,

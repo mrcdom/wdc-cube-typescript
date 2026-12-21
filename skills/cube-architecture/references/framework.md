@@ -128,7 +128,8 @@ decorator plugin in Babel BREAKS it.
   address typed) the address is written over the form's entry. The screen does not need to
   know how the reader got to the form. The form's entry stays ahead, as the browser keeps
   it, but Forward steps back over it (the form does not reopen, the screen does not change),
-  and the next push removes it. After a reload, the entry before belongs to another
+  and the next push removes it; the Forward button stays enabled until then - a browser
+  limitation: a page can drop the entries ahead only by pushing one. After a reload, the entry before belongs to another
   document and stepping back would load the page: there it writes over instead. Use it for
   every save that flips to another place; not for a flip the reader asked for (a menu, a
   link), which is a step for Back.

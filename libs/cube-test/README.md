@@ -106,6 +106,12 @@ expect(history.ahead).toEqual([])
 expect(history.allEntries).toEqual(['/store/home', '/store/customers/list', '/store/customers/list/form'])
 ```
 
+It knows the entry before exactly, steps back at once and has no reload, where the
+page knows the entry before from what it wrote into each entry's state, waits for
+the browser to step back, and writes over instead when the entry before belongs to
+the page as it was before a reload: a test of that last case drives
+`PageHistoryManager` in jsdom.
+
 Each update is published at once, so `entries` answer right after `settle()`.
 The page folds the updates of 16 ms into one publish; a test of what that window
 folds passes `{ debounce: 16 }` and waits it out, or calls `flush()`.

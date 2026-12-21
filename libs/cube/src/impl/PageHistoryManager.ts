@@ -216,7 +216,10 @@ export class PageHistoryManager extends HistoryManager {
     }
 
     private emitOnChanged(update: Update) {
-        if (this.__publishing) {
+        // Nothing to do for a manager whose application was released - an old page
+        // module still listening after a hot reload, say: it would step back over an
+        // entry left behind a second time, after the manager in use
+        if (this.__publishing || !this.hasChangeListeners) {
             return
         }
 

@@ -231,7 +231,10 @@ The browser keeps the entries after the one it steps back to - only a push
 discards them - so the form's entry is still there, ahead. It is marked before the
 step back, and Forward reaching it steps back over it at once, without telling the
 application: Forward does not reopen the form, and the screen does not change. The
-entry goes for good with the next push. The step back is asynchronous in the
+entry goes for good with the next push. What is left is the browser's, and no page
+can change it: the Forward button stays enabled until then, and pressing it shows
+the form's address in the bar for an instant. A page can drop the entries ahead
+only by pushing one, which would add the very entry this avoids. The step back is asynchronous in the
 browser; what is published meanwhile - a gesture, another flip - is written once
 it lands, and the application is not told of a move it made itself.
 
@@ -242,7 +245,9 @@ typed or reached by a link that stamp when the application follows it. Entries a
 page added before it was reloaded belong to the document it was then, and stepping
 back to one would load the page again; there - and wherever nothing is known of the
 entry before - the address is written over the form's entry instead, and the list
-before it stays a stop for Back.
+before it stays a stop for Back. A `PageHistoryManager` whose application was
+released - an old page module still listening after a hot reload - does nothing
+when the history moves, so it never steps back a second time.
 
 **A segment of a screen can have a presenter of its own.** A tab, a filter bar or
 a selector extends `ChildPresenter<Owner, Scope>`, with no place: the presenter on

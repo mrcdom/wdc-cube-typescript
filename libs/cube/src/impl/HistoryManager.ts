@@ -493,6 +493,14 @@ export class HistoryManager {
         }
     }
 
+    /**
+     * Whether anything listens for the moves of the history - an application that is
+     * not released. A manager left with none, its application gone, has no one to act for.
+     */
+    protected get hasChangeListeners(): boolean {
+        return this.__changeListenerMap.size > 0
+    }
+
     public notifyChanges() {
         if (this.__changeListenerMap.size > 0) {
             for (const listener of this.__changeListenerMap.values()) {

@@ -281,4 +281,31 @@ describe('PageHistoryManager and a flip that replaces the place it leaves', () =
         expect(where()).toBe('/list')
         expect(app.lastPlace).toBe(Places.LIST)
     })
+
+    it('leaves out a manager whose application was released', async () => {
+        // an old page module still listening, as after a hot reload
+        const stale = new ShopApp(new PageHistoryManager())
+        stale.release()
+        await flip(Places.LIST)
+        await flip(Places.FORM)
+        await (app.getPresenter(Places.FORM) as FormPresenter).save()
+        await settled()
+
+        const go = window.history.go
+        let steps = 0
+        window.history.go = (delta?: number) => {
+            steps++
+            go.call(window.history, delta)
+        }
+        try {
+            await button('forward')
+        } finally {
+            window.history.go = go
+        }
+
+        // one step back over the form, not one per manager
+        expect(steps).toBe(1)
+        expect(where()).toBe('/list')
+        expect(app.lastPlace).toBe(Places.LIST)
+    })
 })

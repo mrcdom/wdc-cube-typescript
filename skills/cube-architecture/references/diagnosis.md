@@ -28,6 +28,7 @@ from the environment, not from the code.
 | After a navigation fails, a clock stops or a request runs for a screen that never showed | A timer, a subscription or a load started directly in `applyParameters` | `this.afterCommit(...)` |
 | A value shows up and then disappears when a navigation fails meanwhile | A bare `await` writing to a scope outside an action: it landed in the middle of the flip and was taken back with it | `this.deliver(promise, apply)` (rule 19) |
 | The screen freezes; the log says a turn has been held with others waiting | An action awaits another action, or a `deliver`: the other waits for this turn to end | Call the method instead of the guarded action |
+| A load in several steps holds every click until its last answer, or an old answer writes over a newer one | The steps are awaited inside one action, or chained by hand with nested `deliver`s | `this.loadInSteps(key, async (step) => ...)`: each step lets go of the turn, and the last load under the key wins |
 | Text typed during a navigation vanishes when it fails | The typing mirror writes to the scope inside the journal | Write it with `untracked(...)` |
 | Closing a dialog opened by a pasted link leaves the whole module | Closing uses `lastPlace`, which on cold start points to the root | Use `app.hasNavigated`; with no navigation, go back to the logical parent |
 | Pasted link opens the screen in the default state | Codec installed after `kickStart`; key changed; or the keys guard refused the value | Install the codec first; check the guard |

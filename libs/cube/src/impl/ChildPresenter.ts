@@ -17,7 +17,9 @@ import {
     type IPresenter,
     type IUpdateManager,
     mkAction,
-    deliverAnswer
+    deliverAnswer,
+    runLoad,
+    type LoadBody
 } from './IPresenter.js'
 
 const LOG = Logger.get('ChildPresenter')
@@ -213,6 +215,13 @@ export abstract class ChildPresenter<O extends IChildOwner, S extends Scope> imp
         fail?: (caught: unknown) => unknown
     ): Promise<void> {
         return deliverAnswer(this, answer, apply, fail)
+    }
+
+    /** Runs a load in several steps without holding the turn while it waits: see `CubePresenter.loadInSteps`. */
+    public loadInSteps(body: LoadBody): Promise<void>
+    public loadInSteps(key: string, body: LoadBody): Promise<void>
+    public loadInSteps(keyOrBody: string | LoadBody, body?: LoadBody): Promise<void> {
+        return typeof keyOrBody === 'string' ? runLoad(this, keyOrBody, body!) : runLoad(this, undefined, keyOrBody)
     }
 
     /** Runs `effect` once the flip in progress is committed: see `CubePresenter.afterCommit`. */

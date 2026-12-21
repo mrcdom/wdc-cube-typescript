@@ -151,10 +151,33 @@ waits for the turn to end, and the turn waits for it. JavaScript cannot tell
 which code a call came from, so this is a rule rather than a check, and a turn
 that runs long with others waiting is reported.
 
+**A load in several steps lets go of the turn while it waits.** When each answer
+is written to the scope and the next request depends on it, `deliver` would have
+to be nested by hand. `this.loadInSteps(key?, async (step) => { … })` runs the
+body up to its first step in the caller's turn; each `await step(request)` lets
+go of the turn until the answer arrives, and what follows runs in a turn of its
+own, redrawn at its end, as a `deliver`'s `apply` is:
+
+```ts
+this.loadInSteps('page', async (step) => {
+    this.scope.months = await step(service.months(year))
+    if (!this.scope.months.includes(this.scope.month)) this.scope.month = 'ALL'
+    this.scope.summary = await step(service.summary(year, this.scope.month))
+})
+```
+
+It stops at its next step, running nothing more, once the presenter is released,
+or once a newer load under the same key has started: the last one wins, so an old
+answer never writes over a new one. An error in any part is reported as an
+action's. One step at a time: requests in flight together go in one step,
+`step(Promise.all([a, b]))`. An `await` that is not a step keeps the turn, as in
+an action. The promise it returns settles when the load has ended or stopped; it
+is for tests and for code outside any turn, and an action does not await it.
+
 **A segment of a screen can have a presenter of its own.** A tab, a filter bar or
 a selector extends `ChildPresenter<Owner, Scope>`, with no place: the presenter on
 the face creates it and hands it its part of the work. The base binds the child's
-scope to the owner's redraw cycle; gives it `action`, `deliver` and `afterCommit`
+scope to the owner's redraw cycle; gives it `action`, `deliver`, `loadInSteps` and `afterCommit`
 that take turns like the owner's and are dropped once either is released; sends
 `alert` and `unexpected` to the owner; and releases the child along with the
 owner — or when the failed flip that created it is undone. The child's scope can

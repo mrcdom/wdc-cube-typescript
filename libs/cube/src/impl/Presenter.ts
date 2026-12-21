@@ -19,7 +19,8 @@ import {
     mkAction,
     deliverAnswer,
     runLoad,
-    type LoadBody
+    type LoadBody,
+    type DeliverAnswer
 } from './IPresenter.js'
 
 const LOG = Logger.get('Presenter')
@@ -132,20 +133,47 @@ export class Presenter<S extends Scope, OWNER extends IPresenterOwner = IPresent
         return mkAction(this, fn.bind(this) as T, name)
     }
 
-    /**
-     * Applies a service's answer as an action: once it arrives, in its own turn, after
-     * any flip in progress, and not at all if this presenter was released meanwhile.
-     * For a request nothing in the flip waits for; one the flip awaits writes directly.
-     */
+    /** Applies a service's answer as an action: see `CubePresenter.deliver`. */
     public deliver<T>(
-        answer: PromiseLike<T>,
+        answer: DeliverAnswer<T>,
         apply: (value: T) => unknown,
         fail?: (caught: unknown) => unknown
+    ): Promise<void>
+    public deliver<T>(
+        key: string,
+        answer: DeliverAnswer<T>,
+        apply: (value: T) => unknown,
+        fail?: (caught: unknown) => unknown
+    ): Promise<void>
+    public deliver<T>(
+        keyOrAnswer: string | DeliverAnswer<T>,
+        answerOrApply: DeliverAnswer<T> | ((value: T) => unknown),
+        applyOrFail?: ((value: T) => unknown) | ((caught: unknown) => unknown),
+        fail?: (caught: unknown) => unknown
     ): Promise<void> {
-        return deliverAnswer(this, answer, apply, fail)
+        return typeof keyOrAnswer === 'string'
+            ? deliverAnswer(
+                  this,
+                  keyOrAnswer,
+                  answerOrApply as DeliverAnswer<T>,
+                  applyOrFail as (value: T) => unknown,
+                  fail
+              )
+            : deliverAnswer(
+                  this,
+                  undefined,
+                  keyOrAnswer,
+                  answerOrApply as (value: T) => unknown,
+                  applyOrFail as ((caught: unknown) => unknown) | undefined
+              )
     }
 
-    /** Runs a load in several steps without holding the turn while it waits: see `CubePresenter.loadInSteps`. */
+    /**
+     * Runs a load in several steps without holding the turn while it waits: see `CubePresenter.loadInSteps`.
+     *
+     * @deprecated Since 1.8.0: give `deliver` a function that makes the requests one after
+     * another and returns what `apply` writes, under a key for the last one to win.
+     */
     public loadInSteps(body: LoadBody): Promise<void>
     public loadInSteps(key: string, body: LoadBody): Promise<void>
     public loadInSteps(keyOrBody: string | LoadBody, body?: LoadBody): Promise<void> {

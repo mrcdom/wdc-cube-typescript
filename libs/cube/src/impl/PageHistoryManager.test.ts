@@ -303,4 +303,90 @@ describe('PageHistoryManager replacing the entry', () => {
         expect(window.location.search).toBe('?id=7&tab=2')
         expect(window.history.length).toBe(before + 1)
     })
+
+    it('writes over the entry for an update no gesture started', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+
+        vi.useFakeTimers()
+        try {
+            // two parts of one load, each publishing on its own
+            manager.update(
+                appWith(() => 'state=todo&year=2026'),
+                place,
+                { background: true }
+            )
+            flush()
+            manager.update(
+                appWith(() => 'state=todo&year=2025'),
+                place,
+                { background: true }
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.search).toBe('?state=todo&year=2025')
+        expect(window.history.length).toBe(before)
+    })
+
+    it('lets an ordinary update folded with a background one keep its entry', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+
+        vi.useFakeTimers()
+        try {
+            // a load's answer applied, and a gesture before the debounce publishes it,
+            // either way round
+            manager.update(
+                appWith(() => 'state=todo&year=2026'),
+                place,
+                { background: true }
+            )
+            manager.update(
+                appWith(() => 'state=done&year=2026'),
+                place
+            )
+            flush()
+            manager.update(
+                appWith(() => 'state=todo&year=2026'),
+                place
+            )
+            manager.update(
+                appWith(() => 'state=todo&year=2025'),
+                place,
+                { background: true }
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.search).toBe('?state=todo&year=2025')
+        expect(window.history.length).toBe(before + 2)
+    })
+
+    it('adds an entry when a background update lands on another place', () => {
+        window.history.replaceState(null, '', '/todos?state=todo')
+        const manager = new PageHistoryManager()
+        const before = window.history.length
+
+        vi.useFakeTimers()
+        try {
+            manager.update(
+                appWith(() => 'id=7'),
+                { name: '/detail' } as Place,
+                { background: true }
+            )
+            flush()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        expect(window.location.pathname).toBe('/detail')
+        expect(window.history.length).toBe(before + 1)
+    })
 })

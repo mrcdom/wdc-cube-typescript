@@ -24,7 +24,8 @@ import {
     mkAction,
     deliverAnswer,
     runLoad,
-    type LoadBody
+    type LoadBody,
+    type DeliverAnswer
 } from './IPresenter.js'
 
 const LOG = Logger.get('CubePresenter')
@@ -144,13 +145,56 @@ export class CubePresenter<A extends Application, S extends Scope> implements IC
      * Applies a service's answer as an action: once it arrives, in its own turn, after
      * any flip in progress, and not at all if this presenter was released meanwhile.
      * For a request nothing in the flip waits for; one the flip awaits writes directly.
+     *
+     * `answer` is the request already made, or a function that makes it. A function
+     * runs outside the turns, so it may await one request after another - the next
+     * depending on what the last returned - and return everything `apply` writes:
+     * what goes to the server stays out, what writes to the scope goes in `apply`.
+     * Under a `key`, only the last one asked for is applied; an older answer, or its
+     * failure, is dropped.
+     *
+     *     this.deliver('page', async () => {
+     *         const months = await service.months(year)
+     *         const month = months.includes(this.scope.month) ? this.scope.month : 'ALL'
+     *         return { months, month, summary: await service.summary(year, month) }
+     *     }, ({ months, month, summary }) => {
+     *         this.scope.months = months
+     *         this.scope.month = month
+     *         this.scope.summary = summary
+     *     })
      */
     public deliver<T>(
-        answer: PromiseLike<T>,
+        answer: DeliverAnswer<T>,
         apply: (value: T) => unknown,
         fail?: (caught: unknown) => unknown
+    ): Promise<void>
+    public deliver<T>(
+        key: string,
+        answer: DeliverAnswer<T>,
+        apply: (value: T) => unknown,
+        fail?: (caught: unknown) => unknown
+    ): Promise<void>
+    public deliver<T>(
+        keyOrAnswer: string | DeliverAnswer<T>,
+        answerOrApply: DeliverAnswer<T> | ((value: T) => unknown),
+        applyOrFail?: ((value: T) => unknown) | ((caught: unknown) => unknown),
+        fail?: (caught: unknown) => unknown
     ): Promise<void> {
-        return deliverAnswer(this, answer, apply, fail)
+        return typeof keyOrAnswer === 'string'
+            ? deliverAnswer(
+                  this,
+                  keyOrAnswer,
+                  answerOrApply as DeliverAnswer<T>,
+                  applyOrFail as (value: T) => unknown,
+                  fail
+              )
+            : deliverAnswer(
+                  this,
+                  undefined,
+                  keyOrAnswer,
+                  answerOrApply as (value: T) => unknown,
+                  applyOrFail as ((caught: unknown) => unknown) | undefined
+              )
     }
 
     /**
@@ -170,6 +214,9 @@ export class CubePresenter<A extends Application, S extends Scope> implements IC
      *         this.scope.months = await step(service.months(year))
      *         this.scope.summary = await step(service.summary(year, this.scope.month))
      *     })
+     *
+     * @deprecated Since 1.8.0: give `deliver` a function that makes the requests one after
+     * another and returns what `apply` writes, under a key for the last one to win.
      */
     public loadInSteps(body: LoadBody): Promise<void>
     public loadInSteps(key: string, body: LoadBody): Promise<void>

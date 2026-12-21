@@ -151,33 +151,41 @@ waits for the turn to end, and the turn waits for it. JavaScript cannot tell
 which code a call came from, so this is a rule rather than a check, and a turn
 that runs long with others waiting is reported.
 
-**A load in several steps lets go of the turn while it waits.** When each answer
-is written to the scope and the next request depends on it, `deliver` would have
-to be nested by hand. `this.loadInSteps(key?, async (step) => { … })` runs the
-body up to its first step in the caller's turn; each `await step(request)` lets
-go of the turn until the answer arrives, and what follows runs in a turn of its
-own, redrawn at its end, as a `deliver`'s `apply` is:
+**A load in several steps is one `deliver` with a function.** When the next
+request depends on the last answer, `deliver` takes a function instead of a
+promise. It runs outside the turns, so it may await one request after another,
+holding nothing; it passes what it learned along in local variables, not in the
+scope, and returns everything the `apply` writes. One rule: what goes to the
+server stays out, what writes to the scope goes in `apply`.
 
 ```ts
-this.loadInSteps('page', async (step) => {
-    this.scope.months = await step(service.months(year))
-    if (!this.scope.months.includes(this.scope.month)) this.scope.month = 'ALL'
-    this.scope.summary = await step(service.summary(year, this.scope.month))
+this.deliver('page', async () => {
+    const months = await service.months(year)
+    const month = months.includes(this.scope.month) ? this.scope.month : 'ALL'
+    return { months, month, summary: await service.summary(year, month) }
+}, ({ months, month, summary }) => {
+    this.scope.months = months
+    this.scope.month = month
+    this.scope.summary = summary
 })
 ```
 
-It stops at its next step, running nothing more, once the presenter is released,
-or once a newer load under the same key has started: the last one wins, so an old
-answer never writes over a new one. An error in any part is reported as an
-action's. One step at a time: requests in flight together go in one step,
-`step(Promise.all([a, b]))`. An `await` that is not a step keeps the turn, as in
-an action. The promise it returns settles when the load has ended or stopped; it
-is for tests and for code outside any turn, and an action does not await it.
+Under a key, only the last `deliver` asked for is applied: an older answer, or its
+failure, is dropped, so an old answer never writes over a new one. A screen that
+must show the first answer before the next one arrives applies it and starts the
+next `deliver` from that `apply`. `loadInSteps`, from 1.7.0, is deprecated for
+this.
+
+The turn of a `deliver`'s `apply` is not a gesture's: it writes the address over
+the current history entry while the place stays the same, so a screen that
+completes its address once the answer arrives leaves one stop for Back, not two.
+An ordinary update folded into the same publish, a gesture's or a flip's, keeps
+its entry.
 
 **A segment of a screen can have a presenter of its own.** A tab, a filter bar or
 a selector extends `ChildPresenter<Owner, Scope>`, with no place: the presenter on
 the face creates it and hands it its part of the work. The base binds the child's
-scope to the owner's redraw cycle; gives it `action`, `deliver`, `loadInSteps` and `afterCommit`
+scope to the owner's redraw cycle; gives it `action`, `deliver` and `afterCommit`
 that take turns like the owner's and are dropped once either is released; sends
 `alert` and `unexpected` to the owner; and releases the child along with the
 owner — or when the failed flip that created it is undone. The child's scope can
@@ -311,6 +319,10 @@ this.updateHistory({ replace: true })
 The request holds only while the place on screen stays the same. If the 16 ms
 debounce folds it together with a flip to another place, the move is published
 as a move and Back still returns to where it came from.
+
+`{ background: true }` is the weaker form the framework itself uses at the end of
+a `deliver`'s `apply`: it writes over the entry on the same place too, but gives
+way to an ordinary update folded into the same publish.
 
 Pressing Back onto an address sealed under the codec that was just replaced
 gives `undefined` from `decode`, and the place opens in its default state,

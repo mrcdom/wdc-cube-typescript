@@ -21,6 +21,12 @@ export class PageHistoryManager extends HistoryManager {
     /** Whether one of the updates waiting out the debounce asked to replace the entry. */
     private __replacePending = false
 
+    /** Whether the updates waiting out the debounce came only from turns no gesture started. */
+    private __backgroundPending = false
+
+    /** Whether one of the updates waiting out the debounce was an ordinary one. */
+    private __plainPending = false
+
     public constructor(useHash = false) {
         super()
         this.__history = useHash ? createHashHistory() : createBrowserHistory()
@@ -47,6 +53,10 @@ export class PageHistoryManager extends HistoryManager {
         // a push.
         if (options?.replace) {
             this.__replacePending = true
+        } else if (options?.background) {
+            this.__backgroundPending = true
+        } else {
+            this.__plainPending = true
         }
         this.__debounceHandler = setTimeout(this.doUpdate.bind(this, app, place), 16)
     }
@@ -59,8 +69,13 @@ export class PageHistoryManager extends HistoryManager {
     }
 
     private doUpdate(app: Application, place: Place): void {
-        const replaceAsked = this.__replacePending
+        // A background update writes over the entry only when nothing else was
+        // folded into it: an ordinary update is a gesture's, or a flip's, and
+        // keeps the entry it would have had.
+        const replaceAsked = this.__replacePending || (this.__backgroundPending && !this.__plainPending)
         this.__replacePending = false
+        this.__backgroundPending = false
+        this.__plainPending = false
 
         const currentUri = app.newFlipIntent(place)
         const oldLocation = this.__history.location

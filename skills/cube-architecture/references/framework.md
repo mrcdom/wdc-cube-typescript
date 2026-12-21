@@ -82,10 +82,11 @@ decorator plugin in Babel BREAKS it.
   run one at a time. A flip runs inside the turn that asked for it; what arrives meanwhile
   waits, and is dropped if its presenter was released. An action never awaits another
   action. Rule 19 of the skill.
-- `this.loadInSteps(key?, async (step) => ...)`: a load in several steps. Each
-  `await step(request)` lets go of the turn while it waits, and the part after it runs in
-  a turn of its own. It stops at its next step once the presenter is released or a newer
-  load under the same key started. One step at a time; nothing awaits it from inside a turn.
+- `this.deliver(key?, answer, apply, fail?)`: `answer` is a promise or a function that makes
+  the requests, awaiting one after another outside the turns, and returns what `apply`
+  writes. Under a key, only the last one asked for is applied. The `apply` publishes the
+  address with `{ background: true }`: written over the entry while the place stays the
+  same; an ordinary update in the same publish keeps its entry. `loadInSteps` is deprecated.
 - `publishParameters(intent)`: each live presenter writes what it shows. The URL is the sum.
 - `this.updateHistory()`: republishes the URL from the state, without navigating. It is
   what you call after changing the state of your own place. It adds a history entry when

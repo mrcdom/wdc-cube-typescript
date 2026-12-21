@@ -97,8 +97,11 @@ rest is a suggestion.
       the app, Back is stuck on the default screen.*
 - [ ] Dialog presenter clears the slot in `release()`.
 - [ ] A form or dialog that, once saved, flips to another place (the list, the record
-      created) flips with `{ replace: true }`. *Symptom: Back from the list or the record
-      lands on the form again.*
+      created) flips with `{ replace: true }`, and so do its close and cancel. *Symptom:
+      Back from the list or the record lands on the form again.*
+- [ ] A record's tabs write over its entry (`updateHistory({ replace: true })`); a delete
+      dialog over the record flips to the record, then to the list, both with
+      `{ replace: true }`. *Symptom: Back passes through the deleted record.*
 - [ ] Child scope created by the presenter gets `child.update = this.update` (a
       `ChildPresenter` does it for its own scope).
 - [ ] A reloaded list reuses the row with the same `identity` (`reuseRows`), and the

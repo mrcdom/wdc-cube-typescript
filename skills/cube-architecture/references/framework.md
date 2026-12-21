@@ -135,7 +135,9 @@ decorator plugin in Babel BREAKS it.
   `sessionStorage` and written over the list's entry before the application opens, so the
   result is the same, at the cost of that load. Use it for
   every save that flips to another place; not for a flip the reader asked for (a menu, a
-  link), which is a step for Back.
+  link), which is a step for Back. Use it for every close and cancel of a
+  dialog too, and write a record's tabs over the record's entry (`updateHistory({ replace:
+  true })`), so the record is one stop for Back and a deletion returns to the list.
 - `publishParameters(intent)`: each live presenter writes what it shows. The URL is the sum.
 - `this.updateHistory()`: republishes the URL from the state, without navigating. It is
   what you call after changing the state of your own place. It adds a history entry when

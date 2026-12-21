@@ -363,8 +363,36 @@ export class OrderDetailPresenter extends CubePresenter<RootPresenter, OrderDeta
     }
 
     protected async onClose() {
-        await new OrdersKeys(this.app).flip()  // back to the list as it was
+        // back to the list as it was, in place of the dialog: Back does not reopen it
+        await new OrdersKeys(this.app).flip({ replace: true })
     }
+
+    protected async onSave() {
+        await this.service.save(this.scope.form)
+        await new OrdersKeys(this.app).flip({ replace: true })   // saved: the same, in place of the dialog
+    }
+}
+```
+
+**Closing, cancelling or saving a dialog flips with `{ replace: true }`.** The dialog is a
+child place of the list (or the record) under it, and the entry before the dialog's is that
+list's: the framework steps back to it, so Back from the list leaves it instead of reopening
+the dialog, and Forward does not reopen it either. Opened by a pasted link, there is no entry
+before it to return to, and the dialog's entry is written over with the list's. The same for a
+record's "back to the list" button, which does what Back would. Opening the dialog stays an
+ordinary flip: it is a step the reader took.
+
+A dialog over a **record** that, once confirmed, leaves the record too - deleting it - takes
+two such flips: back to the record (the dialog's entry before it), then to the list (the
+record's entry before it). One flip to the list would write over the dialog's entry, and Back
+would pass through the record that is gone.
+
+```ts
+protected async onConfirm() {
+    await this.service.delete(this.scope.id)
+    const app = this.app                                          // this presenter is released by the first flip
+    await new OrderDetailKeys(app).flip({ replace: true })        // the dialog: back to the record's entry
+    await new OrdersKeys(app).flip({ replace: true })             // the record that is gone: back to the list's
 }
 ```
 
@@ -640,7 +668,7 @@ export class OrderPresenter extends CubePresenter<RootPresenter, OrderScope> {
 
     protected async onSelectTab(tab: Tab) {
         await this.activate(tab, new OrderKeys(this.app))  // same place: no flip
-        this.updateHistory()                               // the identity changed
+        this.updateHistory({ replace: true })              // the tab is in the address, but no stop for Back
     }
 
     private async activate(tab: Tab, keys: OrderKeys) {
@@ -669,6 +697,15 @@ export class OrderPresenter extends CubePresenter<RootPresenter, OrderScope> {
     }
 }
 ```
+
+**A record's tabs write over the record's entry** (`updateHistory({ replace: true })`): the tab
+is in the address - F5 and a copied link open it - but the record is one stop for Back, whatever
+tab it shows. That is what lets a flip that replaces its place see the list as the entry before
+the record: deleting the record steps back to the list, and Back leaves it. Pushed, every tab
+visited is an entry between the record and the list, and Back after a deletion passes through
+the record that is gone. A set of tabs that are screens of their own - reports with their own
+period and filters, sections of a settings page - may push instead: each is a step the reader
+takes, and nothing is deleted from them.
 
 The choice between keeping one tab alive at a time or all of them belongs to the owner, and it changes two things:
 

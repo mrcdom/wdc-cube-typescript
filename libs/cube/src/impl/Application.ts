@@ -16,6 +16,7 @@ import {
     FOLLOW_UPDATE,
     HistoryManager,
     REDIRECT_UPDATE,
+    SUPERSEDE_UPDATE,
     type HistoryUpdateOptions
 } from './HistoryManager.js'
 import { FlipContext } from './FlipContext.js'
@@ -283,13 +284,15 @@ export class Application implements IPresenterOwner {
      * If it fails, it rejects with the failure, and the composition is exactly what
      * it was before: nothing the attempt did can be seen. Whoever asked can then
      * decide where else to go. Asked for while another flip is running, it takes
-     * that flip over, as a redirect.
+     * that flip over, as a redirect. `replace` is the intent's: this flip replaces the
+     * place it leaves, in the history (see `FlipIntent.replace`).
      */
     public async flip(
         place: Place,
-        args?: { params?: Record<string, ValidParamTypes>; attrs?: Record<string, unknown> }
+        args?: { params?: Record<string, ValidParamTypes>; attrs?: Record<string, unknown>; replace?: boolean }
     ) {
         const intent = this.newFlipIntent(place)
+        intent.replace = args?.replace === true
 
         if (args?.params) {
             for (const [name, value] of Object.entries(args.params)) {
@@ -402,7 +405,11 @@ export class Application implements IPresenterOwner {
                     // landed: the address the browser is on was never a state one can
                     // visit, and left as an entry it would send Back to the redirect
                     // again - and push away what Forward had.
-                    this.updateHistory(this.historyOptionsOf(followingAddress, committed, context.level > 0))
+                    //
+                    // One whose intent - as it started, or as a redirect left it - replaces
+                    // the place it leaves does not leave that place as a stop for Back.
+                    const replacing = intent.replace || context.targetIntent.replace
+                    this.updateHistory(this.historyOptionsOf(followingAddress, committed, context.level > 0, replacing))
                 }
             } finally {
                 // Last, once the flip is over and its address published, and even
@@ -418,12 +425,14 @@ export class Application implements IPresenterOwner {
      * an entry when the application asked for it; over the browser's entry while the place stays the same
      * when it followed the browser; over it wherever it landed when it followed the
      * browser and was redirected - inside the flip, or as the flip the root asked for
-     * while opening.
+     * while opening; in place of the place it left when the application asked for it
+     * with `FlipIntent.replace`.
      */
     private historyOptionsOf(
         following: 'follow' | 'redirect' | undefined,
         committed: boolean,
-        redirected: boolean
+        redirected: boolean,
+        replacing: boolean
     ): HistoryUpdateOptions | undefined {
         // A failed attempt republishes where the application still is: no flip
         // landed, and a move elsewhere is still a move
@@ -431,7 +440,7 @@ export class Application implements IPresenterOwner {
             return following ? BACKGROUND_UPDATE : undefined
         }
         if (!following) {
-            return FLIP_UPDATE
+            return replacing ? SUPERSEDE_UPDATE : FLIP_UPDATE
         }
         return following === 'redirect' || redirected ? REDIRECT_UPDATE : FOLLOW_UPDATE
     }

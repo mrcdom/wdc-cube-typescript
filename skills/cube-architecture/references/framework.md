@@ -106,8 +106,22 @@ decorator plugin in Babel BREAKS it.
   writes over the browser's entry even when the place changes: that entry was never a state
   to visit, and Back and Forward afterwards neither stick nor erase. A redirect done before
   the flip, rewriting the address text in `newIntentFromString`, leaves no entry either. A
-  flip the application asks for adds one. The one choice left to a presenter is
-  `updateHistory({ replace: true })`, after a gesture that completes the address.
+  flip the application asks for adds one. The choices left to a presenter are
+  `updateHistory({ replace: true })`, after a gesture that completes the address, and a
+  flip that replaces the place it leaves (below).
+- A flip that replaces the place it leaves - a form saved, on its way to the list it came
+  from or to the record it created: `intent.replace = true`, `this.flip(place, { params,
+  replace: true })` or `keys.flip({ replace: true })`. The framework decides: when the entry
+  before the one on screen is already the place landed on (list → form → saved), the
+  history steps back to it and writes the address over it if it differs - one entry, the
+  list, and Back leaves it; otherwise (list → new → saved → record, or a form reached by an
+  address typed) the address is written over the form's entry. The screen does not need to
+  know how the reader got to the form. The form's entry stays ahead, as the browser keeps
+  it, but Forward steps back over it (the form does not reopen, the screen does not change),
+  and the next push removes it. After a reload, the entry before belongs to another
+  document and stepping back would load the page: there it writes over instead. Use it for
+  every save that flips to another place; not for a flip the reader asked for (a menu, a
+  link), which is a step for Back.
 - `publishParameters(intent)`: each live presenter writes what it shows. The URL is the sum.
 - `this.updateHistory()`: republishes the URL from the state, without navigating. It is
   what you call after changing the state of your own place. It adds a history entry when
@@ -292,8 +306,10 @@ No DOM, no renderer, no mocking framework:
   `token`/`tokens` keep every published address. It behaves as the browser: `entries`
   (what Back reaches, ending with the one on screen) and `ahead` (what Forward reaches),
   `navigate(address)` adds an entry as an address typed does, `back()`/`forward()`, and
-  the same push / write-over rule as `PageHistoryManager` (one method of `HistoryManager`
-  both use). Each update is published at once; `{ debounce: 16 }` folds them as the page
+  the same push / write-over / step-back rule as `PageHistoryManager` (one method of
+  `HistoryManager` both use). An entry a flip that replaced its place left behind is in
+  `allEntries`, not in `entries` or `ahead`: `back()`/`forward()` step over it as the page
+  does. Each update is published at once; `{ debounce: 16 }` folds them as the page
   does (`flush()` publishes now).
 - `settle()` - drains the batch of updates, repeating while there are any; throws if it
   never settles.

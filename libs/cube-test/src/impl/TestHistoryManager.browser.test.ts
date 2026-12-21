@@ -99,7 +99,9 @@ describe('TestHistoryManager as the browser', () => {
 //
 // root ─┬─ signin
 //       └─ store ─┬─ home
-//                 ├─ customers ── list
+//                 ├─ customers ─┬─ list ─┬─ form  (a dialog over the list: saved, back to it)
+//                 │               │        └─ new   (saved, on to the record created)
+//                 │               └─ detail
 //                 ├─ admin        (no permission: off to home)
 //                 └─ panel        (a first load by deliver, a filter, a map callback)
 //
@@ -114,6 +116,9 @@ const Places = {
     HOME: Place.UNKNOWN,
     CUSTOMERS: Place.UNKNOWN,
     LIST: Place.UNKNOWN,
+    FORM: Place.UNKNOWN,
+    NEW: Place.UNKNOWN,
+    DETAIL: Place.UNKNOWN,
     ADMIN: Place.UNKNOWN,
     PANEL: Place.UNKNOWN
 }
@@ -162,6 +167,53 @@ function concept(target: () => Place) {
     }
 }
 
+/** A list with a page in its address. */
+class ListPresenter extends Screen {
+    public page?: number
+
+    public override async applyParameters(intent: FlipIntent): Promise<boolean> {
+        this.page = intent.getParameterAsNumber('page')
+        return true
+    }
+
+    public override publishParameters(intent: FlipIntent): void {
+        if (this.page !== undefined) intent.setParameter('page', this.page)
+    }
+}
+
+/** A form over the list: saved, it goes back to the list, on its first page. */
+class FormPresenter extends Screen {
+    public async save(page?: number) {
+        await this.flip(Places.LIST, { params: { page: page ?? null }, replace: true })
+    }
+}
+
+/** A new record: saved, it goes to the record created. */
+class NewPresenter extends Screen {
+    public async save(id: number) {
+        const intent = this.app.newFlipIntent(Places.DETAIL)
+        intent.setParameter('id', id)
+        intent.replace = true
+        await this.flipToIntent(intent)
+    }
+}
+
+class DetailPresenter extends Screen {
+    public id?: number
+
+    public override async applyParameters(intent: FlipIntent): Promise<boolean> {
+        if (intent.getParameterRawValue('fail') !== undefined) {
+            throw new Error('no such record')
+        }
+        this.id = intent.getParameterAsNumber('id')
+        return true
+    }
+
+    public override publishParameters(intent: FlipIntent): void {
+        if (this.id !== undefined) intent.setParameter('id', this.id)
+    }
+}
+
 class PanelPresenter extends Screen {
     public status = ''
     public year?: number
@@ -200,7 +252,10 @@ class PanelPresenter extends Screen {
         concept(() => Places.LIST),
         Places.STORE
     )
-    Places.LIST = place('store/customers/list', Screen, Places.CUSTOMERS)
+    Places.LIST = place('store/customers/list', ListPresenter, Places.CUSTOMERS)
+    Places.FORM = place('store/customers/list/form', FormPresenter, Places.LIST)
+    Places.NEW = place('store/customers/list/new', NewPresenter, Places.LIST)
+    Places.DETAIL = place('store/customers/detail', DetailPresenter, Places.CUSTOMERS)
     Places.ADMIN = place(
         'store/admin',
         concept(() => Places.HOME),
@@ -323,6 +378,165 @@ describe('an address the browser is on that redirects', () => {
         await settle()
 
         expect(app.history.entries).toEqual(['store/customers/list', 'store/home'])
+    })
+})
+
+describe('a flip that replaces the place it leaves', () => {
+    async function openForm(from: string) {
+        const app = await open(from)
+        await app.flip(Places.LIST)
+        await settle()
+        await app.flip(Places.FORM)
+        await settle()
+        return { app, form: app.getPresenter(Places.FORM) as FormPresenter }
+    }
+
+    it('steps back to the list the form was opened from: Back leaves it, Forward does not reopen the form', async () => {
+        const { app, form } = await openForm('store/home')
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/list', 'store/customers/list/form'])
+
+        await form.save()
+        await settle()
+
+        expect(app.lastPlace).toBe(Places.LIST)
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/list'])
+        expect(app.history.ahead).toEqual([])
+        // the browser keeps the form's entry; neither Back nor Forward stops on it
+        expect(app.history.allEntries).toEqual(['store/home', 'store/customers/list', 'store/customers/list/form'])
+
+        await forward(app)
+        expect(app.lastPlace).toBe(Places.LIST)
+        expect(app.getPresenter(Places.FORM)).toBeUndefined()
+
+        await back(app)
+        expect(app.lastPlace).toBe(Places.HOME)
+        await forward(app)
+        expect(app.lastPlace).toBe(Places.LIST)
+        await forward(app)
+        expect(app.lastPlace).toBe(Places.LIST)
+        expect(app.history.location).toBe('store/customers/list')
+    })
+
+    it("writes the destination's parameters over the list it steps back to", async () => {
+        const app = await open('store/home')
+        await app.flip(Places.LIST, { params: { page: 3 } })
+        await settle()
+        await app.flip(Places.FORM)
+        await settle()
+        expect(app.history.entries).toEqual([
+            'store/home',
+            'store/customers/list?page=3',
+            'store/customers/list/form?page=3'
+        ])
+
+        await (app.getPresenter(Places.FORM) as FormPresenter).save(1)
+        await settle()
+
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/list?page=1'])
+        expect((app.getPresenter(Places.LIST) as ListPresenter).page).toBe(1)
+        await back(app)
+        expect(app.lastPlace).toBe(Places.HOME)
+    })
+
+    it('writes over the entry of a new record when it goes on to the record created', async () => {
+        const app = await open('store/home')
+        await app.flip(Places.LIST)
+        await settle()
+        await app.flip(Places.NEW)
+        await settle()
+
+        await (app.getPresenter(Places.NEW) as NewPresenter).save(7)
+        await settle()
+
+        expect(app.lastPlace).toBe(Places.DETAIL)
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/list', 'store/customers/detail?id=7'])
+        await back(app)
+        expect(app.lastPlace).toBe(Places.LIST)
+        await forward(app)
+        expect(app.lastPlace).toBe(Places.DETAIL)
+    })
+
+    it('writes over the entry of a form opened by an address typed', async () => {
+        const app = await open('store/home')
+
+        await type(app, 'store/customers/list/form')
+        await (app.getPresenter(Places.FORM) as FormPresenter).save()
+        await settle()
+
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/list'])
+        await back(app)
+        expect(app.lastPlace).toBe(Places.HOME)
+    })
+
+    it('writes over the entry when it lands on the same place', async () => {
+        const app = await open('store/home')
+        await app.flip(Places.LIST, { params: { page: 2 } })
+        await settle()
+
+        await app.flip(Places.LIST, { params: { page: 3 }, replace: true })
+        await settle()
+
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/list?page=3'])
+    })
+
+    it('reads the option from the intent', async () => {
+        const { app } = await openForm('store/home')
+        const intent = app.newFlipIntent(Places.LIST)
+
+        intent.replace = true
+        await app.flipToIntent(intent)
+        await settle()
+
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/list'])
+    })
+
+    it('publishes nothing new when it fails', async () => {
+        const app = await open('store/home')
+        await app.flip(Places.LIST)
+        await settle()
+        await app.flip(Places.NEW)
+        await settle()
+        const intent = app.newFlipIntent(Places.DETAIL)
+        intent.setParameter('fail', 1)
+        intent.replace = true
+
+        await expect(app.flipToIntent(intent)).rejects.toThrow('no such record')
+        await settle()
+
+        expect(app.lastPlace).toBe(Places.NEW)
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/list', 'store/customers/list/new'])
+    })
+
+    it('still adds an entry for an ordinary flip from the list after it', async () => {
+        const { app, form } = await openForm('store/home')
+        await form.save()
+        await settle()
+
+        await app.flip(Places.NEW)
+        await settle()
+
+        // the form's entry gave way to the new one, as a push does
+        expect(app.history.allEntries).toEqual(['store/home', 'store/customers/list', 'store/customers/list/new'])
+        await back(app)
+        expect(app.lastPlace).toBe(Places.LIST)
+        await forward(app)
+        expect(app.lastPlace).toBe(Places.NEW)
+    })
+
+    it('gives a gesture right after it an entry of its own, in the window of the page', async () => {
+        const history = new TestHistoryManager('store/home', { debounce: 16 })
+        const app = await open('store/home', true, history)
+        await app.flip(Places.LIST)
+        history.flush()
+        await app.flip(Places.FORM)
+        history.flush()
+
+        await (app.getPresenter(Places.FORM) as FormPresenter).save()
+        const list = app.getPresenter(Places.LIST) as ListPresenter
+        list.action(() => (list.page = 2))()
+        await new Promise((resolve) => setTimeout(resolve, 40))
+
+        expect(history.entries).toEqual(['store/home', 'store/customers/list', 'store/customers/list?page=2'])
     })
 })
 

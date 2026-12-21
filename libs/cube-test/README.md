@@ -93,6 +93,19 @@ await settle()
 expect(history.ahead).toEqual(['/store/customers/list'])
 ```
 
+A flip that replaces the place it leaves (`FlipIntent.replace`) steps back to the
+entry before when it is already the place landed on, as the page does. The entry it
+steps back from stays in `allEntries` - the browser keeps it - but not in `entries`
+or `ahead`, and `forward()` onto it steps back over it, so the reader stays where
+they were:
+
+```ts
+// list → form → saved, back to the list
+expect(history.entries).toEqual(['/store/home', '/store/customers/list'])
+expect(history.ahead).toEqual([])
+expect(history.allEntries).toEqual(['/store/home', '/store/customers/list', '/store/customers/list/form'])
+```
+
 Each update is published at once, so `entries` answer right after `settle()`.
 The page folds the updates of 16 ms into one publish; a test of what that window
 folds passes `{ debounce: 16 }` and waits it out, or calls `flush()`.

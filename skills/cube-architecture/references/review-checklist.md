@@ -94,6 +94,9 @@ rest is a suggestion.
       (`allowEntry`) receives the intent as an argument.
       *Symptom: a refused link or an old address loses the company/filter it carried.*
 - [ ] Dialog presenter clears the slot in `release()`.
+- [ ] A form or dialog that, once saved, flips to another place (the list, the record
+      created) flips with `{ replace: true }`. *Symptom: Back from the list or the record
+      lands on the form again.*
 - [ ] Child scope created by the presenter gets `child.update = this.update` (a
       `ChildPresenter` does it for its own scope).
 - [ ] A reloaded list reuses the row with the same `identity` (`reuseRows`), and the

@@ -41,6 +41,26 @@ export class FlipIntent extends Object {
 
     public readonly attributes: Map<string, unknown>
 
+    /**
+     * Whether this flip replaces the place it leaves, in the history: a form that, once
+     * saved, goes to the list it was opened from or to the record it created, and should
+     * not be a stop for Back. The framework decides how, so the screen need not know how
+     * the reader got to the form:
+     *
+     * - when the entry before the one on screen is already the place the flip lands on
+     *   (list → form → saved), the history steps back to it and writes the address over
+     *   it if it differs: one entry, the list, and Back leaves it. The form's entry is
+     *   still ahead, as the browser keeps it, but Forward steps back over it instead of
+     *   reopening the form;
+     * - otherwise (list → new → saved, landing on the record; or a form opened by an
+     *   address typed), the address is written over the form's entry.
+     *
+     * Read for a top-level flip the application asks for, from the intent it starts
+     * with or the one a redirect on the way gives it; a flip that follows the browser
+     * already writes over the entry it is on. A failed flip publishes nothing new.
+     */
+    public replace = false
+
     public constructor(step: Place) {
         super()
         this.place = step
@@ -52,6 +72,7 @@ export class FlipIntent extends Object {
         const other = new FlipIntent(place)
         other.copyParametersFromIntent(this)
         other.copyAttributesFromIntent(this)
+        other.replace = this.replace
         return other
     }
 

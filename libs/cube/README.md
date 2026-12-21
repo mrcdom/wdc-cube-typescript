@@ -200,6 +200,47 @@ opened is a step of its own, and Back undoes the filter before it leaves the
 screen. What completes the flip's address - its first load by `deliver` - and
 what moves nothing still join the flip's entry.
 
+**A flip can replace the place it leaves.** A form, once saved, goes to the list
+it was opened from or to the record it created, and should not be a stop for Back.
+One option says so - on the intent, `intent.replace = true`, or on the flip,
+`this.flip(place, { params, replace: true })` and `keys.flip({ replace: true })` -
+and the framework decides how, so the screen need not know how the reader got to
+the form:
+
+- when the entry before the one on screen is already the place the flip lands on
+  (list → form → saved), the history steps back to it and writes the address over
+  it if it differs: one entry, the list, and Back leaves it;
+- otherwise (list → new → saved, landing on the record created; or a form reached
+  by an address typed), the address is written over the form's entry: list →
+  record;
+- landed on the same place, it is written over the entry on screen.
+
+```ts
+public async save() {
+    const created = await this.service.create(this.scope.form)
+    const record = new CustomerDetailKeys(this.app)
+    record.id = created.id
+    await record.flip({ replace: true })
+}
+```
+
+The browser keeps the entries after the one it steps back to - only a push
+discards them - so the form's entry is still there, ahead. It is marked before the
+step back, and Forward reaching it steps back over it at once, without telling the
+application: Forward does not reopen the form, and the screen does not change. The
+entry goes for good with the next push. The step back is asynchronous in the
+browser; what is published meanwhile - a gesture, another flip - is written once
+it lands, and the application is not told of a move it made itself.
+
+To know the entry before the one on screen, which the browser does not tell,
+`PageHistoryManager` keeps the place of the previous entry in the state of each
+entry it writes (the place only; a sealed query stays sealed), and gives an entry
+typed or reached by a link that stamp when the application follows it. Entries a
+page added before it was reloaded belong to the document it was then, and stepping
+back to one would load the page again; there - and wherever nothing is known of the
+entry before - the address is written over the form's entry instead, and the list
+before it stays a stop for Back.
+
 **A segment of a screen can have a presenter of its own.** A tab, a filter bar or
 a selector extends `ChildPresenter<Owner, Scope>`, with no place: the presenter on
 the face creates it and hands it its part of the work. The base binds the child's
@@ -353,11 +394,13 @@ away what Forward had. A redirect done before the flip, rewriting the address
 text in `newIntentFromString`, leaves no entry either. A flip the application
 asks for adds an entry, as before, redirected or not. A history manager of one's
 own tells these updates apart with the protected `isBackgroundUpdate(options)`,
-`isRedirectUpdate(options)` and `isFlipUpdate(options)` — or, when it keeps
-entries, takes the whole rule from `HistoryManager`: `foldUpdate` folds an update
-into the window waiting to be published, `publishFolded` publishes it, and it
-supplies `entryOnScreen()` and `writeEntry(entry, replace)` (and `addressOf`, to
-read the intent another way). `PageHistoryManager`
+`isRedirectUpdate(options)`, `isSupersedeUpdate(options)` and
+`isFlipUpdate(options)` — or, when it keeps entries, takes the whole rule from
+`HistoryManager`: `foldUpdate` folds an update into the window waiting to be
+published, `publishFolded` publishes it, and it supplies `entryOnScreen()` and
+`writeEntry(entry, replace)` (and `addressOf`, to read the intent another way);
+for a flip that replaces its place, `entryBefore()` and `returnTo(entry)`, which
+ends with `settleReturn(entry)` once back. `PageHistoryManager`
 and the `TestHistoryManager` of `wdc-cube-test` are both written so.
 
 Pressing Back onto an address sealed under the codec that was just replaced

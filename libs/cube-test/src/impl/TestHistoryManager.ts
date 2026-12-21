@@ -38,8 +38,11 @@ export interface TestHistoryOptions {
  * what the address bar would have shown at each step rather than only at the end.
  */
 export class TestHistoryManager extends HistoryManager {
-    /** The entries, oldest first, as each one travels: encoded, when there is a codec. */
-    private readonly __entries: string[]
+    /**
+     * The entries, oldest first, as each one travels - encoded, when there is a codec -
+     * and whether a flip that replaced its place left it behind.
+     */
+    private readonly __entries: Array<{ token: string; superseded?: boolean }>
 
     /** The entry on screen; those after it are the ones Forward reaches. */
     private __index = 0
@@ -54,7 +57,7 @@ export class TestHistoryManager extends HistoryManager {
 
     public constructor(location = '', options?: TestHistoryOptions) {
         super()
-        this.__entries = [location]
+        this.__entries = [{ token: location }]
         this.__debounce = options?.debounce ?? 0
     }
 
@@ -67,11 +70,11 @@ export class TestHistoryManager extends HistoryManager {
      * over the entry on screen, as editing the address before it is opened does.
      */
     public override get location(): string {
-        return this.withQuery(this.__entries[this.__index], (query) => this.decodeQuery(query))
+        return this.withQuery(this.__entries[this.__index].token, (query) => this.decodeQuery(query))
     }
 
     public set location(value: string) {
-        this.__entries[this.__index] = value
+        this.__entries[this.__index] = { token: value }
     }
 
     /**
@@ -79,12 +82,28 @@ export class TestHistoryManager extends HistoryManager {
      * plain text, as {@link token} is (a codec only changes the form).
      */
     public get entries(): readonly string[] {
-        return this.__entries.slice(0, this.__index + 1).map((entry) => this.plain(entry))
+        return this.__entries
+            .slice(0, this.__index + 1)
+            .filter((entry) => !entry.superseded)
+            .map((entry) => this.plain(entry.token))
     }
 
-    /** The entries Forward reaches, nearest first, in plain text. */
+    /**
+     * The entries Forward reaches, nearest first, in plain text: up to one a flip that
+     * replaced its place left behind, which Forward steps back from.
+     */
     public get ahead(): readonly string[] {
-        return this.__entries.slice(this.__index + 1).map((entry) => this.plain(entry))
+        const after = this.__entries.slice(this.__index + 1)
+        const left = after.findIndex((entry) => entry.superseded)
+        return (left < 0 ? after : after.slice(0, left)).map((entry) => this.plain(entry.token))
+    }
+
+    /**
+     * Every entry the browser keeps, oldest first, in plain text - those left behind by
+     * a flip that replaced its place too, which neither Back nor Forward stops on.
+     */
+    public get allEntries(): readonly string[] {
+        return this.__entries.map((entry) => this.plain(entry.token))
     }
 
     /**
@@ -151,27 +170,42 @@ export class TestHistoryManager extends HistoryManager {
      * tells it.
      */
     public navigate(location: string): void {
-        this.__entries.splice(this.__index + 1, this.__entries.length, location)
+        this.__entries.splice(this.__index + 1, this.__entries.length, { token: location })
         this.__index++
         this.notifyChanges()
     }
 
-    /** The browser's Back: the previous entry, and the application told. */
+    /**
+     * The browser's Back: the previous entry, and the application told. An entry a flip
+     * that replaced its place left behind is stepped over, as the page's history does.
+     */
     public back(): void {
         if (this.__index <= 0) {
             throw new Error('There is no entry to go back to')
         }
         this.__index--
+        this.stepOverSuperseded()
         this.notifyChanges()
     }
 
-    /** The browser's Forward: the next entry, and the application told. */
+    /**
+     * The browser's Forward: the next entry, and the application told. Onto an entry a
+     * flip that replaced its place left behind, it steps back over it, as the page's
+     * history does: the reader stays where they were.
+     */
     public forward(): void {
         if (this.__index >= this.__entries.length - 1) {
             throw new Error('There is no entry to go forward to')
         }
         this.__index++
+        this.stepOverSuperseded()
         this.notifyChanges()
+    }
+
+    private stepOverSuperseded(): void {
+        while (this.__index > 0 && this.__entries[this.__index].superseded) {
+            this.__index--
+        }
     }
 
     public clearTokens(): void {
@@ -187,19 +221,33 @@ export class TestHistoryManager extends HistoryManager {
     }
 
     protected override entryOnScreen(): HistoryEntry {
-        const entry = this.__entries[this.__index]
-        const cut = entry.indexOf('?')
-        return cut < 0 ? { path: entry, query: '' } : { path: entry.slice(0, cut), query: entry.slice(cut + 1) }
+        return this.entryAt(this.__index)
+    }
+
+    protected override entryBefore(): HistoryEntry | undefined {
+        return this.__index > 0 ? this.entryAt(this.__index - 1) : undefined
     }
 
     protected override writeEntry(entry: HistoryEntry, replace: boolean): void {
         const token = entry.query ? `${entry.path}?${entry.query}` : entry.path
         if (replace) {
-            this.__entries[this.__index] = token
+            this.__entries[this.__index] = { token }
         } else {
-            this.__entries.splice(this.__index + 1, this.__entries.length, token)
+            this.__entries.splice(this.__index + 1, this.__entries.length, { token })
             this.__index++
         }
+    }
+
+    protected override returnTo(entry: HistoryEntry): void {
+        this.__entries[this.__index].superseded = true
+        this.__index--
+        this.settleReturn(entry)
+    }
+
+    private entryAt(index: number): HistoryEntry {
+        const token = this.__entries[index].token
+        const cut = token.indexOf('?')
+        return cut < 0 ? { path: token, query: '' } : { path: token.slice(0, cut), query: token.slice(cut + 1) }
     }
 
     private clearDebounceHandler(): void {

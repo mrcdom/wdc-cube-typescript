@@ -58,6 +58,8 @@ interface HistoryWindow {
     moved: boolean
     /** One ended a top-level flip. */
     flip: boolean
+    /** One was a flip that replaces the place it left. */
+    supersede: boolean
 }
 
 /** The key of the internal marks below; no application writes it. */
@@ -66,9 +68,9 @@ const MARK: unique symbol = Symbol('wdc-cube:history-mark')
 /**
  * What the internal marks say about an update: a turn no gesture started, the end of
  * a flip the application asked for, of one that followed the browser, of one that
- * followed it into a redirect.
+ * followed it into a redirect, of one that replaces the place it left.
  */
-type HistoryMark = 'background' | 'flip' | 'follow' | 'redirect'
+type HistoryMark = 'background' | 'flip' | 'follow' | 'redirect' | 'supersede'
 
 function mark(kind: HistoryMark): HistoryUpdateOptions {
     return Object.freeze({ [MARK]: kind }) as HistoryUpdateOptions
@@ -112,6 +114,18 @@ export const FOLLOW_UPDATE = mark('follow')
  * package; a history manager reads it with {@link HistoryManager.isRedirectUpdate}.
  */
 export const REDIRECT_UPDATE = mark('redirect')
+
+/**
+ * How the framework publishes the end of a flip that replaces the place it left - one
+ * whose intent asks for it (`FlipIntent.replace`): a form that, once saved, goes to
+ * the list it was opened from, or to the record it created. When the entry before the
+ * one on screen is already the place it landed on, the history steps back to it and
+ * writes the address over it if it differs; otherwise the address is written over the
+ * entry on screen. Either way the place left is not a stop for Back. The end of a flip
+ * as well. Internal to the package; a history manager reads it with
+ * {@link HistoryManager.isSupersedeUpdate}.
+ */
+export const SUPERSEDE_UPDATE = mark('supersede')
 
 export class HistoryManager {
     public static NOOP = new HistoryManager()
@@ -235,7 +249,17 @@ export class HistoryManager {
      */
     protected isFlipUpdate(options?: HistoryUpdateOptions): boolean {
         const kind = markOf(options)
-        return kind === 'flip' || kind === 'follow' || kind === 'redirect'
+        return kind === 'flip' || kind === 'follow' || kind === 'redirect' || kind === 'supersede'
+    }
+
+    /**
+     * Whether `options` end a flip that replaces the place it left (`FlipIntent.replace`):
+     * published by stepping back to the entry before the one on screen when that entry
+     * is already the place landed on, and over the entry on screen otherwise. The end
+     * of a flip too ({@link isFlipUpdate}). For a history manager of one's own.
+     */
+    protected isSupersedeUpdate(options?: HistoryUpdateOptions): boolean {
+        return markOf(options) === 'supersede'
     }
 
     /**
@@ -292,7 +316,8 @@ export class HistoryManager {
             background: false,
             redirect: false,
             moved: false,
-            flip: false
+            flip: false,
+            supersede: false
         }
         window.app = app
         window.place = place
@@ -300,6 +325,7 @@ export class HistoryManager {
         window.query = query
         window.state = state
         window.flip ||= this.isFlipUpdate(options)
+        window.supersede ||= this.isSupersedeUpdate(options)
         if (options?.replace) {
             window.replace = true
         } else if (this.isBackgroundUpdate(options)) {
@@ -325,7 +351,13 @@ export class HistoryManager {
      *   the previous place out of Back;
      * - a flip that followed the browser into a redirect, with no ordinary update that
      *   moved the address: written over wherever it landed - the entry it leaves was
-     *   never a state, and the previous place is the entry before it.
+     *   never a state, and the previous place is the entry before it;
+     * - a flip that replaces the place it left ({@link isSupersedeUpdate}), landed on
+     *   another place: when the entry before the one on screen is already that place
+     *   ({@link entryBefore}), the history steps back to it ({@link returnTo}) and the
+     *   address is written over it if it differs; otherwise the address is written over
+     *   the entry on screen. Landed on the same place, it is written over the entry on
+     *   screen.
      */
     protected publishFolded(): void {
         const window = this.__window
@@ -363,6 +395,47 @@ export class HistoryManager {
         // NOOP
     }
 
+    /**
+     * What is known of the entry before the one on screen - its place at least - or
+     * `undefined` when nothing is. For a history manager that keeps entries; the
+     * default knows nothing, so a flip that replaces the place it left writes over the
+     * entry on screen.
+     */
+    protected entryBefore(): HistoryEntry | undefined {
+        return undefined
+    }
+
+    /**
+     * Steps back to the entry before the one on screen, which is already the place of
+     * `entry` - the query as it travels - and leaves the entry it steps back from
+     * marked, so that Forward does not reopen it: reached again, by Forward or any other
+     * way, the manager steps back over it and tells the application only of the entry
+     * it lands on. Once back, {@link settleReturn}. For a history
+     * manager that keeps entries; the default writes `entry` over the one on screen.
+     */
+    protected returnTo(entry: HistoryEntry): void {
+        this.writeEntry(entry, true)
+    }
+
+    /**
+     * Ends {@link returnTo} on the entry it stepped back to: `entry` is written over it
+     * if the state or its form differ, and pushed after it if it turned out to be
+     * another place - what was known of it was stale - so that Back still reaches it.
+     */
+    protected settleReturn(entry: HistoryEntry): void {
+        const onScreen = this.entryOnScreen()
+        if (onScreen.path !== entry.path) {
+            this.writeEntry(entry, false)
+            return
+        }
+
+        const stateChanged = this.decodeQuery(entry.query) !== this.decodeQuery(onScreen.query)
+        const formChanged = this.isEnvelope(onScreen.query) !== this.isEnvelope(entry.query)
+        if (stateChanged || formChanged) {
+            this.writeEntry(entry, true)
+        }
+    }
+
     /** The state on screen, in plain text, in the form `path?query`. */
     private stateOnScreen(): string {
         const entry = this.entryOnScreen()
@@ -394,8 +467,16 @@ export class HistoryManager {
         const stateChanged = !samePlace || address.query !== wasQuery
         const formChanged = this.isEnvelope(onScreen.query) !== this.isEnvelope(encoded)
 
+        if (window.supersede && !samePlace) {
+            const before = this.entryBefore()
+            if (before?.path === address.path) {
+                this.returnTo({ path: address.path, query: encoded })
+                return
+            }
+        }
+
         if (stateChanged || formChanged) {
-            const replace = !stateChanged || (replaceAsked && samePlace) || redirectAsked
+            const replace = !stateChanged || (replaceAsked && samePlace) || redirectAsked || window.supersede
             this.writeEntry({ path: address.path, query: encoded }, replace)
         }
     }

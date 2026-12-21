@@ -297,7 +297,13 @@ you when the rule applies to a new case.
     the intent as an argument, so it can redirect with it.
 12. **A dialog presenter clears the slot on the way out**:
     `release() { this.dialogSlot(undefined); super.release() }`. Without it the dialog
-    stays drawn after the place has left the path.
+    stays drawn after the place has left the path. A form or dialog that, once saved,
+    flips to another place - the list it came from, the record it created - flips with
+    `{ replace: true }` (`this.flip(place, { params, replace: true })`,
+    `keys.flip({ replace: true })` or `intent.replace = true`): the framework steps back to
+    the list when it is the entry before, or writes over the form's entry otherwise, so the
+    form is not a stop for Back and Forward does not reopen it. Without it, Back from the
+    list or the record lands on the form again.
 13. **What another view would write the same way goes up into the presentation.**
     Formatting, masks, validation, pagination rules: they become a domain function or,
     better, a getter on the scope. The symptom of something in the wrong place is divergent

@@ -73,9 +73,10 @@ file's prefix (sections 2 and 3). A global table (`ParamIds`, `AttrIds`) looks o
 but nobody checks it when naming, and two owners end up with the same name.
 
 `CubeBuilder.lazyBuild`, `Place.creator` and `Place.UNKNOWN` - the route table and the
-`Places` table it filled - are deprecated. In a project that still has them, a new place
-can be declared the new way next to the old ones:
-`this.setPlaces([...Object.values(Places), NewKeys.place])`.
+`Places` table it filled - are gone in wdc-cube 2.0.0. A project on 1.x that still has
+them migrates each place to a keys class (`static readonly place = Parent.place.child(...)`)
+before moving to 2.0.0; meanwhile, a new place can be declared the new way next to the old
+ones: `this.setPlaces([...Object.values(Places), NewKeys.place])`.
 
 ## 2. The keys base
 

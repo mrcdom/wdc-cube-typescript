@@ -19,8 +19,6 @@ import {
     mkAction,
     deliverAnswer,
     dropDelivery,
-    runLoad,
-    type LoadBody,
     type DeliverAnswer
 } from './IPresenter.js'
 
@@ -172,21 +170,6 @@ export class Presenter<S extends Scope, OWNER extends IPresenterOwner = IPresent
     /** Drops the `deliver` in flight under `key`: see `CubePresenter.dropDelivery`. */
     public dropDelivery(key: string): void {
         dropDelivery(this, key)
-    }
-
-    /**
-     * Runs a load in several steps without holding the turn while it waits: see `CubePresenter.loadInSteps`.
-     *
-     * @deprecated Since 1.8.0: give `deliver` a function that makes the requests one after
-     * another and returns what `apply` writes, under a key for the last one to win. A load
-     * that stops - its presenter released, a newer load under the key - leaves the step it
-     * stopped at unsettled for good, so a `finally` in its body never runs: release what it
-     * holds elsewhere (`release()`), not there.
-     */
-    public loadInSteps(body: LoadBody): Promise<void>
-    public loadInSteps(key: string, body: LoadBody): Promise<void>
-    public loadInSteps(keyOrBody: string | LoadBody, body?: LoadBody): Promise<void> {
-        return typeof keyOrBody === 'string' ? runLoad(this, keyOrBody, body!) : runLoad(this, undefined, keyOrBody)
     }
 
     protected doUpdate(optionalScope?: Scope) {

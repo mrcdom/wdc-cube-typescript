@@ -86,9 +86,8 @@ decorator plugin in Babel BREAKS it.
   action. Rule 19 of the skill.
 - `this.deliver(key?, answer, apply, fail?)`: `answer` is a promise or a function that makes
   the requests, awaiting one after another outside the turns, and returns what `apply`
-  writes. Under a key, only the last one asked for is applied. `loadInSteps` is deprecated;
-  where it remains, a load that stops (presenter released, newer load under the key) never
-  settles its step, so a `finally` in its body never runs - release elsewhere.
+  writes. Under a key, only the last one asked for is applied. (`loadInSteps` is gone in
+  2.0.0: its body becomes such a function, the scope writes move into `apply`.)
 - `this.dropDelivery(key)`: drops the keyed `deliver` in flight (answer and failure), with no
   turn and no publish - a search cleared, a selection taken away. Not
   `deliver(key, Promise.resolve(), () => undefined)`.
@@ -153,7 +152,7 @@ decorator plugin in Babel BREAKS it.
   `static readonly place = Parent.place.child(segment, factory)`, where the root keys hold
   `Place.ROOT` and the factory is usually `async` with a dynamic import of the presenter
   (a static one is an import cycle: the presenter imports its children's keys, which
-  extend its own). `CubeBuilder`, `Place.creator` and `Place.UNKNOWN` are deprecated.
+  extend its own). `CubeBuilder`, `Place.creator` and `Place.UNKNOWN` are gone in 2.0.0.
 - `RootPresenter extends ApplicationPresenter`: calls `this.setPlaces([XxxKeys.place, ...])`
   in the constructor (only the listed places can be reached by address; a repeated name
   is warned about) and `kickStart(RootKeys.place)` at startup. `kickStart` calls the root's
@@ -259,7 +258,7 @@ The action belongs to the presenter that builds it - its turn, its release, its
 actions of its own is a `ChildPresenter`. A lambda works as well as a method
 (`readonly onReset = this.action(() => ..., 'onReset')`); the second argument names it
 in error reports, since a lambda has no name of its own.
-`@action()` is the old form, and still works. `ScopeUtils.bind(scope, source)` binds in
+(The `@action()` decorator is gone in 2.0.0.) `ScopeUtils.bind(scope, source)` binds in
 bulk every `onSomething` to the method of the same name.
 
 A child presenter (`ChildPresenter`) guards its own: `this.action(this.onX)` is bound to

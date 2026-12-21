@@ -74,8 +74,7 @@ rest is a suggestion.
       alert explaining a failure vanishes with it.*
 - [ ] A load in several steps, where each answer feeds the next request, is one
       `this.deliver(key, async () => ..., apply)` whose function passes the answers in
-      locals and writes nothing; not nested `deliver`s, awaits inside one action, nor
-      `loadInSteps`.
+      locals and writes nothing; not nested `deliver`s, nor awaits inside one action.
       *Symptom: clicks wait for the whole load; an old answer writes over a newer one.*
 - [ ] An action does not await another action nor a `deliver` - it calls the method.
       *Symptom: the screen freezes, and the log says a turn has been held with others

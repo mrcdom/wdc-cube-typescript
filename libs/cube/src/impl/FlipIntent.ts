@@ -14,6 +14,9 @@ import { QueryStringBuilder } from './utils/QueryStringBuilder.js'
 import { Place } from './Place.js'
 import type { ScopeSlot } from './ScopeSlot.js'
 
+/** The place of an intent parsed from nothing: no place of any application. */
+const NOWHERE = Place.createDetached('unknown')
+
 export type ValidParamTypes = string | string[] | number | number[] | boolean | boolean[] | null
 
 export class FlipIntent extends Object {
@@ -29,7 +32,7 @@ export class FlipIntent extends Object {
             }
             return intent
         } else {
-            return new FlipIntent(Place.UNKNOWN)
+            return new FlipIntent(NOWHERE)
         }
     }
 

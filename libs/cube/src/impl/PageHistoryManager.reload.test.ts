@@ -7,6 +7,9 @@ import { CubePresenter } from './CubePresenter.js'
 import { Place } from './Place.js'
 import { Scope } from './Scope.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 /**
  * The entries a page added before it was reloaded: they belong to the document it was
  * then, and stepping back to one of them loads the page again. A flip that replaces its
@@ -16,7 +19,7 @@ import { Scope } from './Scope.js'
  * One manager for the file, as in a page; the entries are set up as a reload leaves them.
  */
 
-const Places = { ROOT: Place.UNKNOWN, LIST: Place.UNKNOWN, FORM: Place.UNKNOWN }
+const Places = { ROOT: UNSET, LIST: UNSET, FORM: UNSET }
 
 class ShopApp extends Application {
     constructor(history: PageHistoryManager) {

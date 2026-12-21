@@ -82,7 +82,7 @@ function markOf(options?: HistoryUpdateOptions): HistoryMark | undefined {
 
 /**
  * How the framework publishes after a turn no gesture started: the `apply` of a
- * `deliver`, a part of `loadInSteps` after a step, the flip that follows the browser
+ * `deliver`, the flip that follows the browser
  * to an entry it is already on (Back, Forward, an address typed or opened). Internal
  * to the package: a presenter never chooses it, and a history manager reads it with
  * {@link HistoryManager.isBackgroundUpdate}.

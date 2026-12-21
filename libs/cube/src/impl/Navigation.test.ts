@@ -10,6 +10,9 @@ import { CallbackManager } from './CallbackManager.js'
 import { ScopeUpdateManager } from './Presenter.js'
 import { Scope } from './Scope.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 /**
  * Regressions for the defects found while porting the framework to C#. Each
  * block names the behaviour it pins, not the bug, so it still reads right once
@@ -72,14 +75,14 @@ async function until(condition: () => boolean, rounds = 50) {
 //                     would send the reader elsewhere if it were asked again)
 
 const Places = {
-    ROOT: Place.UNKNOWN,
-    HUB: Place.UNKNOWN,
-    LEAF: Place.UNKNOWN,
-    SLOW: Place.UNKNOWN,
-    JUMP: Place.UNKNOWN,
-    BROKEN: Place.UNKNOWN,
-    GUARD: Place.UNKNOWN,
-    GUARD_BROKEN: Place.UNKNOWN
+    ROOT: UNSET,
+    HUB: UNSET,
+    LEAF: UNSET,
+    SLOW: UNSET,
+    JUMP: UNSET,
+    BROKEN: UNSET,
+    GUARD: UNSET,
+    GUARD_BROKEN: UNSET
 }
 
 class TestApp extends Application {
@@ -358,9 +361,9 @@ describe('Place ids', () => {
 // :: kickStart
 
 const KickPlaces = {
-    SAFE: Place.UNKNOWN,
-    TARGET: Place.UNKNOWN,
-    CONCEPT: Place.UNKNOWN
+    SAFE: UNSET,
+    TARGET: UNSET,
+    CONCEPT: UNSET
 }
 
 class KickApp extends ApplicationPresenter<Scope> {

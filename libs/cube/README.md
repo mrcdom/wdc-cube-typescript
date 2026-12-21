@@ -102,8 +102,7 @@ publishes history when it finishes. That means an action never rejects into its
 caller — convenient in a view, and a trap in a test, which should watch
 `unexpected` if it wants failures to be loud. The report names the method; a
 lambda, which has no name, takes one as the second argument
-(`this.action(() => ..., 'onReset')`). `@action()` is the older decorator
-form of the same thing and still works.
+(`this.action(() => ..., 'onReset')`).
 
 **Observed fields mark the scope for you.** `@Observable` on a scope class turns
 every `@observe()` field into an accessor that calls `update()` when the value
@@ -175,11 +174,7 @@ this.deliver('page', async () => {
 Under a key, only the last `deliver` asked for is applied: an older answer, or its
 failure, is dropped, so an old answer never writes over a new one. A screen that
 must show the first answer before the next one arrives applies it and starts the
-next `deliver` from that `apply`. `loadInSteps`, from 1.7.0, is deprecated for
-this. Where it is still used, mind that a load that stops - its presenter released,
-a newer load under its key - leaves the step it stopped at unsettled for good: the
-body never resumes, so a `finally` in it never runs. What the body holds is
-released elsewhere (`release()`).
+next `deliver` from that `apply`.
 
 `this.dropDelivery(key)` drops the `deliver` in flight under a key - a search
 cleared, a selection taken away - so neither its answer nor its failure is
@@ -477,11 +472,23 @@ and the timestamp are already in the clear, so the increment is small.
 | Utilities | `Logger`, `SingletonServices`, `ReflectionUtils`, the `NOOP_*` constants |
 | Types | `IPresenter`, `ICubePresenter`, `IChildOwner`, `IUpdateManager`, `AlertSeverity`, `IScope` |
 
-**Deprecated, kept for existing applications:** `CubeBuilder` (`build`,
-`lazyBuild`), `Place.creator` and `Place.UNKNOWN` — the route table and the
-`Places` table it filled. A keys class declaring `static readonly place =
-Parent.place.child(segment, factory)` replaces all three, and `setPlaces` takes
-the list of those places.
+## Migrating to 2.0.0
+
+2.0.0 removes what 1.x deprecated. Nothing else in the API changed its shape; the
+history behaves as described above.
+
+| Removed | Use instead |
+| --- | --- |
+| `CubeBuilder` (`build`, `lazyBuild`) and its `CubeTree` type | keys classes declaring `static readonly place = Parent.place.child(segment, factory)`, and `setPlaces([XxxKeys.place, ...])` in the root's constructor |
+| `Place.creator(ctor, places, name)` and the `PlaceCreator` type | the same: `Parent.place.child(segment, factory)`; `Place.create(name, ctor, parent)` still exists for a place built by hand |
+| `Place.UNKNOWN` (the placeholder of a `Places` table) | the keys classes' places; a test table that needs a placeholder makes one with `Place.createDetached('unset')` |
+| `loadInSteps(key?, body)`, with `LoadStep` and `LoadBody`, on `CubePresenter`, `ChildPresenter`, `Presenter` and `ApplicationPresenter` | `this.deliver(key, async () => { ... }, apply)`: the function awaits the requests one after another outside the turns, passes what it learned in local variables, and returns what `apply` writes; a screen that must show the first answer first starts the next `deliver` from that `apply` |
+| the `@action()` method decorator | `this.scope.onSave = this.action(this.onSave)` at the binding site (or `readonly onSave = this.action(() => ..., 'onSave')`) |
+
+A body of `loadInSteps` becomes a `deliver` function: what wrote to the scope
+between two steps moves into `apply`, and what it read from the scope before a
+request is read before the `deliver`, into a local. A `finally` that released
+something the load held moves to `release()`.
 
 `wdc-cube/codec` is a separate entry point: `createHistoryCodec`, and the
 `HistoryKey`, `HistoryKeyVersion` and `HistoryCodecOptions` types. It is the only

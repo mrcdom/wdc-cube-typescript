@@ -24,8 +24,6 @@ import {
     mkAction,
     deliverAnswer,
     dropDelivery,
-    runLoad,
-    type LoadBody,
     type DeliverAnswer
 } from './IPresenter.js'
 
@@ -207,36 +205,6 @@ export class CubePresenter<A extends Application, S extends Scope> implements IC
      */
     public dropDelivery(key: string): void {
         dropDelivery(this, key)
-    }
-
-    /**
-     * Runs a load in several steps without holding the turn while it waits. The body
-     * runs up to its first `step` in the turn of whoever called; `await step(request)`
-     * lets go of the turn until the answer arrives, and what follows runs in a turn of
-     * its own, as the `apply` of a `deliver`, redrawn at its end. It stops at its next
-     * step once this presenter is released or a newer load under the same `key` has
-     * started, so an old answer never writes over a new one; an error, in any part, is
-     * reported as an action's. One step at a time: requests in flight together go in
-     * one step (`step(Promise.all([a, b]))`).
-     *
-     * Do not await it from inside a turn. The promise is for tests and for code outside
-     * any turn: it settles when the load has ended or stopped.
-     *
-     *     this.loadInSteps('page', async (step) => {
-     *         this.scope.months = await step(service.months(year))
-     *         this.scope.summary = await step(service.summary(year, this.scope.month))
-     *     })
-     *
-     * @deprecated Since 1.8.0: give `deliver` a function that makes the requests one after
-     * another and returns what `apply` writes, under a key for the last one to win. A load
-     * that stops - its presenter released, a newer load under the key - leaves the step it
-     * stopped at unsettled for good, so a `finally` in its body never runs: release what it
-     * holds elsewhere (`release()`), not there.
-     */
-    public loadInSteps(body: LoadBody): Promise<void>
-    public loadInSteps(key: string, body: LoadBody): Promise<void>
-    public loadInSteps(keyOrBody: string | LoadBody, body?: LoadBody): Promise<void> {
-        return typeof keyOrBody === 'string' ? runLoad(this, keyOrBody, body!) : runLoad(this, undefined, keyOrBody)
     }
 
     private doUpdate(optionalScope?: Scope) {

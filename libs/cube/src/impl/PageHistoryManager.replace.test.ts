@@ -9,6 +9,9 @@ import { FlipIntent } from './FlipIntent.js'
 import { Place } from './Place.js'
 import { Scope } from './Scope.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 /**
  * A flip that replaces the place it leaves, in the page's own history: the step back
  * the browser takes asynchronously, the entry left behind that Forward steps back
@@ -19,11 +22,11 @@ import { Scope } from './Scope.js'
  */
 
 const Places = {
-    ROOT: Place.UNKNOWN,
-    LIST: Place.UNKNOWN,
-    FORM: Place.UNKNOWN,
-    NEW: Place.UNKNOWN,
-    DETAIL: Place.UNKNOWN
+    ROOT: UNSET,
+    LIST: UNSET,
+    FORM: UNSET,
+    NEW: UNSET,
+    DETAIL: UNSET
 }
 
 const counts = { listApplied: 0, formsCreated: 0 }

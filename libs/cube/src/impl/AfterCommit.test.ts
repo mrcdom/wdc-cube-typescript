@@ -8,6 +8,9 @@ import { ChildPresenter } from './ChildPresenter.js'
 import { FlipIntent } from './FlipIntent.js'
 import { Scope } from './Scope.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 /**
  * What a presenter asks to run once the flip commits belongs to it: when the flip
  * commits without that presenter, the effect is dropped, and a request it would make
@@ -30,7 +33,7 @@ class MemoryHistory extends HistoryManager {
 //       ├─ target
 //       └─ screen   (a child asks for its data; the screen may swap it for another)
 
-const Places = { ROOT: Place.UNKNOWN, DETOUR: Place.UNKNOWN, TARGET: Place.UNKNOWN, SCREEN: Place.UNKNOWN }
+const Places = { ROOT: UNSET, DETOUR: UNSET, TARGET: UNSET, SCREEN: UNSET }
 
 class EffectsApp extends Application {
     public readonly sent: string[] = []

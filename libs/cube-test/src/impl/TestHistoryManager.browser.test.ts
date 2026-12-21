@@ -4,6 +4,9 @@ import { ApplicationPresenter, CubePresenter, FlipIntent, Place, Scope } from 'w
 import { TestHistoryManager } from './TestHistoryManager.js'
 import { settle } from './settle.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 /** What a flip publishes, without needing an application to make one. */
 function publish(manager: TestHistoryManager, token: string): void {
     const cut = token.indexOf('?')
@@ -110,17 +113,17 @@ describe('TestHistoryManager as the browser', () => {
 // default screen.
 
 const Places = {
-    ROOT: Place.UNKNOWN,
-    SIGNIN: Place.UNKNOWN,
-    STORE: Place.UNKNOWN,
-    HOME: Place.UNKNOWN,
-    CUSTOMERS: Place.UNKNOWN,
-    LIST: Place.UNKNOWN,
-    FORM: Place.UNKNOWN,
-    NEW: Place.UNKNOWN,
-    DETAIL: Place.UNKNOWN,
-    ADMIN: Place.UNKNOWN,
-    PANEL: Place.UNKNOWN
+    ROOT: UNSET,
+    SIGNIN: UNSET,
+    STORE: UNSET,
+    HOME: UNSET,
+    CUSTOMERS: UNSET,
+    LIST: UNSET,
+    FORM: UNSET,
+    NEW: UNSET,
+    DETAIL: UNSET,
+    ADMIN: UNSET,
+    PANEL: UNSET
 }
 
 class ShopApp extends ApplicationPresenter<Scope> {

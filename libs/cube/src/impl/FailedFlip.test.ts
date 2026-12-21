@@ -11,6 +11,9 @@ import { Scope } from './Scope.js'
 import { Observable, observe } from './decorators/index.js'
 import { untracked } from './ScopeJournal.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 /**
  * A failed flip comes back to the composition it left, exactly: the error reaches
  * whoever asked, and nothing the attempt did can be seen. These pin the journal
@@ -43,14 +46,14 @@ class MemoryHistory extends HistoryManager {
 //               └─ leaf       (waits for the gate)
 
 const Places = {
-    ROOT: Place.UNKNOWN,
-    PAGE: Place.UNKNOWN,
-    BROKEN: Place.UNKNOWN,
-    REDIRECT: Place.UNKNOWN,
-    TO_LEAF: Place.UNKNOWN,
-    CHILD: Place.UNKNOWN,
-    CHILD_BROKEN: Place.UNKNOWN,
-    LEAF: Place.UNKNOWN
+    ROOT: UNSET,
+    PAGE: UNSET,
+    BROKEN: UNSET,
+    REDIRECT: UNSET,
+    TO_LEAF: UNSET,
+    CHILD: UNSET,
+    CHILD_BROKEN: UNSET,
+    LEAF: UNSET
 }
 
 class TestApp extends Application {

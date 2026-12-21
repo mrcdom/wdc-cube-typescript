@@ -15,6 +15,9 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { bindScope } from './bindScope.js'
 import { useSolidScopes } from './instrumentation.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 // Before any scope exists, which is the contract the core enforces.
 beforeAll(() => useSolidScopes())
 
@@ -321,7 +324,7 @@ class MemoryHistory extends HistoryManager {
     public override update(): void {}
 }
 
-const FlipPlaces = { ROOT: Place.UNKNOWN, PAGE: Place.UNKNOWN, BROKEN: Place.UNKNOWN }
+const FlipPlaces = { ROOT: UNSET, PAGE: UNSET, BROKEN: UNSET }
 
 class FlipApp extends Application {
     constructor() {

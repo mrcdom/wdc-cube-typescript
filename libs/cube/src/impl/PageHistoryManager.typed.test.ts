@@ -7,6 +7,9 @@ import { CubePresenter } from './CubePresenter.js'
 import { Place } from './Place.js'
 import { Scope } from './Scope.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 /**
  * An address typed in a page that keeps its places in the hash: the entry the browser
  * adds for it carries no state of the framework's, and gets it when the application
@@ -15,7 +18,7 @@ import { Scope } from './Scope.js'
  * One application for the file, as in a page.
  */
 
-const Places = { ROOT: Place.UNKNOWN, LIST: Place.UNKNOWN, FORM: Place.UNKNOWN }
+const Places = { ROOT: UNSET, LIST: UNSET, FORM: UNSET }
 
 class ShopApp extends Application {
     constructor(history: PageHistoryManager) {

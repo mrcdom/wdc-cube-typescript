@@ -52,14 +52,6 @@ export class ActionQueue {
     }
 
     /**
-     * Whether the code asking is inside the running turn, before it first awaited: a
-     * guarded action called now would run within that turn.
-     */
-    public get within(): boolean {
-        return this.running !== undefined && this.syncDepth > 0
-    }
-
-    /**
      * Runs `work` as a turn of its own, at once when nothing is running, or once the
      * turns before it have ended. Dropped, resolving to `undefined`, if `owner` has
      * been released by then.
@@ -84,38 +76,6 @@ export class ActionQueue {
         }
 
         return this.start(owner, name, work)
-    }
-
-    /**
-     * Runs `work` as a turn that stays open until the function handed to it is called,
-     * at once when nothing is running, or once the turns before it have ended. The turn
-     * ends at that call, synchronously, and the next one starts; calling it again, or
-     * once another turn runs, does nothing. A load holds its parts this way: each ends
-     * at the step that follows it, not when the code around it happens to settle.
-     */
-    public open(name: string, work: (close: () => void) => void): void {
-        if (this.running) {
-            this.waiting.push(() => this.openNow(name, work))
-            this.watch()
-            return
-        }
-        this.openNow(name, work)
-    }
-
-    private openNow(name: string, work: (close: () => void) => void) {
-        const turn = { name, since: Date.now() }
-        this.running = turn
-        const close = () => {
-            if (this.running === turn) {
-                this.end()
-            }
-        }
-        try {
-            this.inline(undefined, () => work(close))
-        } catch (caught) {
-            close()
-            throw caught
-        }
     }
 
     /**

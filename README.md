@@ -225,9 +225,9 @@ scope:
 this.scope.onSave = this.action(this.onSave)
 ```
 
-The `@action()` decorator does the same thing and still works, but the form above
-makes it visible at the binding site which handlers are guarded and which are
-deliberately not.
+That form makes it visible at the binding site which handlers are guarded and
+which are deliberately not. (The `@action()` decorator that did the same is gone in
+2.0.0: see the migration in `libs/cube/README.md`.)
 
 ## What a consuming application needs
 

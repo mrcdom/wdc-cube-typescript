@@ -48,20 +48,7 @@ const INVALID_SEGMENT = /[/?#&]/
  */
 let idGen = 0
 
-export type PlaceCreator = (path: string, parent: Place) => Place
-
 export class Place {
-    /** @deprecated Declare places in the keys classes, with `Parent.place.child(segment, factory)`. */
-    public static creator<A extends Application, NAME extends string>(
-        ctor: PresenterContructor<A>,
-        places: Record<NAME, Place>,
-        name: NAME
-    ): PlaceCreator {
-        return (path, parent) => {
-            return (places[name] = Place.create(path, ctor, parent))
-        }
-    }
-
     public static createDetached(name: string) {
         return new Place(name, undefined, undefined, -1)
     }
@@ -69,9 +56,6 @@ export class Place {
     public static create<A extends Application>(name: string, ctor: PresenterContructor<A>, parent?: Place) {
         return new Place(name, parent ?? Place.ROOT, ctor as PresenterContructor<Application>)
     }
-
-    /** @deprecated A placeholder for the tables `Place.creator` filled; keys classes declare their places. */
-    public static UNKNOWN = Place.createDetached('unknown')
 
     public static ROOT = Place.createDetached('/')
 

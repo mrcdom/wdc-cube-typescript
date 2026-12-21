@@ -131,7 +131,8 @@ Before writing, find out three things. They change from project to project.
    the root presenter: the keys classes' `static readonly place` declarations are the
    wiring of the tree, and the module folders nest as the places do. An older project has
    `route-consts.ts`/`RouteConsts.ts` and `routes.ts`/`Routes.ts` (`CubeBuilder`,
-   `Place.creator`, `Place.UNKNOWN`, all deprecated) instead.
+   `Place.creator`, `Place.UNKNOWN`, removed in wdc-cube 2.0.0: such a project is on 1.x,
+   and migrates its places to keys classes before 2.0.0) instead.
 2. **The local conventions.** Read the `CLAUDE.md`, the README of the presentation package
    and any architecture doc in the project. Mature projects add layers (encrypted address,
    code tables, URL guards) that are not in the framework.
@@ -419,8 +420,8 @@ More items, organized for review: [references/review-checklist.md](references/re
       after another outside the turns, passes what it learned in local variables (never
       through the scope), and returns everything `apply` writes. What goes to the server
       stays out; what writes to the scope goes in `apply`. Under a key, only the last one
-      asked for is applied. Not nested `deliver`s, not awaits inside one action, and not
-      `loadInSteps` (deprecated). The `apply` writes the address over the current entry
+      asked for is applied. Not nested `deliver`s, nor awaits inside one action
+      (`loadInSteps` is gone in 2.0.0). The `apply` writes the address over the current entry
       while the place stays the same: no republishing by hand, nor
       `updateHistory({ replace: true })` at the end;
     - to drop the keyed load in flight (a search cleared, a selection taken away),

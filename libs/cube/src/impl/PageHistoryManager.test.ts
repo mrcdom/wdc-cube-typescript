@@ -10,6 +10,9 @@ import { FlipIntent } from './FlipIntent.js'
 import { Place } from './Place.js'
 import { Scope } from './Scope.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 const toBase64Url = (text: string) =>
     Buffer.from(text, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
@@ -562,7 +565,7 @@ describe('PageHistoryManager replacing the entry', () => {
  * and the actions of a view, as they come, rather than one call at a time.
  */
 describe('PageHistoryManager under an application', () => {
-    const Places = { ROOT: Place.UNKNOWN, PANEL: Place.UNKNOWN }
+    const Places = { ROOT: UNSET, PANEL: UNSET }
 
     class PanelApp extends Application {
         constructor(history: PageHistoryManager) {

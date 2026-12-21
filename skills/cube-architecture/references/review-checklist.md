@@ -72,8 +72,10 @@ rest is a suggestion.
 - [ ] The typing mirror writes with `untracked`; an alert or notice is
       `@observe({ kept: true })`. *Symptom: text typed during a navigation vanishes; the
       alert explaining a failure vanishes with it.*
-- [ ] A load in several steps, where each answer feeds the next request, goes through
-      `this.loadInSteps(key, ...)`, not nested `deliver`s nor awaits inside one action.
+- [ ] A load in several steps, where each answer feeds the next request, is one
+      `this.deliver(key, async () => ..., apply)` whose function passes the answers in
+      locals and writes nothing; not nested `deliver`s, awaits inside one action, nor
+      `loadInSteps`.
       *Symptom: clicks wait for the whole load; an old answer writes over a newer one.*
 - [ ] An action does not await another action nor a `deliver` - it calls the method.
       *Symptom: the screen freezes, and the log says a turn has been held with others

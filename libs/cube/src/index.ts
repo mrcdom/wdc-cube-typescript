@@ -57,7 +57,8 @@ export type {
     IUpdateManager,
     AlertSeverity,
     LoadStep,
-    LoadBody
+    LoadBody,
+    DeliverAnswer
 } from './impl/IPresenter.js'
 
 // :: Conveniencias

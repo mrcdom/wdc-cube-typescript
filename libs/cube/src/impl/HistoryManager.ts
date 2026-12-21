@@ -29,6 +29,16 @@ export interface HistoryUpdateOptions {
      * open again, because nothing changed for it.
      */
     readonly replace?: boolean
+
+    /**
+     * The update comes from a turn that no gesture started: the `apply` of a
+     * `deliver`, a part of `loadInSteps` after a step. It writes over the
+     * current entry while the place on screen stays the same, so the states a
+     * load passes through do not each become a stop for Back; but, unlike
+     * {@link replace}, it gives way to an ordinary update folded into the same
+     * publish, which is a gesture's and keeps its entry.
+     */
+    readonly background?: boolean
 }
 
 export class HistoryManager {

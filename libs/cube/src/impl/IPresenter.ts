@@ -98,21 +98,65 @@ export function mkAction<T extends (...args: any[]) => any>(me: IPresenter, fn: 
  * after any flip in progress, and not at all if the presenter was released meanwhile.
  * A rejection goes to `fail` the same way, or is reported through `unexpected`.
  */
+/**
+ * What `deliver` waits for: an answer already asked for, or the function that asks.
+ * A function may await as much as it needs, one request after another, and return
+ * everything the `apply` writes; it runs outside the turns and writes nothing itself.
+ */
+export type DeliverAnswer<T> = PromiseLike<T> | (() => PromiseLike<T>)
+
+/** The `deliver` waiting under each key of a presenter: a newer one under the same key replaces it. */
+const DELIVERIES = new WeakMap<IPresenter, Map<string, object>>()
+
 export function deliverAnswer<T>(
     me: IPresenter,
-    answer: PromiseLike<T>,
+    key: string | undefined,
+    answer: DeliverAnswer<T>,
     apply: (value: T) => unknown,
     fail?: (caught: unknown) => unknown
 ): Promise<void> {
-    const name = `${me.constructor.name}.deliver`
+    const name = `${me.constructor.name}.deliver${key === undefined ? '' : `(${key})`}`
     const queue = ActionQueue.singleton()
-    return Promise.resolve(answer).then(
+
+    const ticket = {}
+    if (key !== undefined) {
+        let deliveries = DELIVERIES.get(me)
+        if (!deliveries) {
+            DELIVERIES.set(me, (deliveries = new Map()))
+        }
+        deliveries.set(key, ticket)
+    }
+    // Under a key, only the last one asked for is applied: an old answer never writes
+    // over a new one
+    const current = () => key === undefined || DELIVERIES.get(me)?.get(key) === ticket
+    const done = () => {
+        if (key !== undefined && DELIVERIES.get(me)?.get(key) === ticket) {
+            DELIVERIES.get(me)!.delete(key)
+        }
+    }
+    const handOver = (fn: (...args: any[]) => any, arg: unknown) =>
+        queue.run(me, name, () => {
+            if (current()) {
+                done()
+                return runGuarded(me, name, fn, [arg], BACKGROUND)
+            }
+            return undefined
+        })
+
+    let pending: PromiseLike<T>
+    try {
+        pending = typeof answer === 'function' ? answer() : answer
+    } catch (caught) {
+        pending = Promise.reject(caught)
+    }
+
+    return Promise.resolve(pending).then(
         async (value) => {
-            await queue.run(me, name, () => runGuarded(me, name, apply, [value]))
+            await handOver(apply, value)
         },
         async (caught: unknown) => {
             const handle = fail ?? ((error: unknown) => actionOnCatch(me, name, error))
-            await queue.run(me, name, () => runGuarded(me, name, handle, [caught]))
+            await handOver(handle, caught)
         }
     )
 }
@@ -176,7 +220,7 @@ export function runLoad(me: IPresenter, key: string | undefined, body: LoadBody)
     const open = (turn: (() => void) | undefined, run: () => void) => {
         close = () => {
             if (turn) {
-                actionOnFinally(me)
+                actionOnFinally(me, BACKGROUND)
                 turn()
             }
         }
@@ -261,7 +305,20 @@ function stripBound(name: string): string {
     return name.replace(/^(bound )+/, '')
 }
 
-function runGuarded(me: IPresenter, fnName: string, fn: (...args: any[]) => any, args: any[]) {
+/**
+ * How the turns no gesture started publish the address: the `apply` of a `deliver`
+ * and the parts of a load after a step write over the entry while the place stays
+ * the same, so the states of one load are one stop for Back.
+ */
+const BACKGROUND: HistoryUpdateOptions = Object.freeze({ background: true })
+
+function runGuarded(
+    me: IPresenter,
+    fnName: string,
+    fn: (...args: any[]) => any,
+    args: any[],
+    history?: HistoryUpdateOptions
+) {
     try {
         const result = fn.call(me, ...args) as unknown
 
@@ -270,15 +327,15 @@ function runGuarded(me: IPresenter, fnName: string, fn: (...args: any[]) => any,
         if (isPromiseLike(result)) {
             return (result as Promise<unknown>)
                 .catch((caught) => actionOnCatch(me, fnName, caught))
-                .finally(() => actionOnFinally(me))
+                .finally(() => actionOnFinally(me, history))
         }
 
         // Synchronous action
-        actionOnFinally(me)
+        actionOnFinally(me, history)
         return result
     } catch (caught) {
         actionOnCatch(me, fnName, caught)
-        actionOnFinally(me)
+        actionOnFinally(me, history)
         return undefined
     }
 }
@@ -292,11 +349,11 @@ export function actionOnCatch(me: IPresenter, name: string, caught: unknown) {
     me.unexpected(`During execution of ${name} action`, caught)
 }
 
-export function actionOnFinally(me: IPresenter) {
+export function actionOnFinally(me: IPresenter, history?: HistoryUpdateOptions) {
     const updateManager = me.updateManager
     if (updateManager.isAutoUpdateEnabled()) {
         me.updateIfNotDirty(me.scope)
         updateManager.emitBeforeScopeUpdate()
     }
-    me.updateHistory()
+    me.updateHistory(history)
 }

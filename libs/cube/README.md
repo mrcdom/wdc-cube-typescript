@@ -353,7 +353,12 @@ away what Forward had. A redirect done before the flip, rewriting the address
 text in `newIntentFromString`, leaves no entry either. A flip the application
 asks for adds an entry, as before, redirected or not. A history manager of one's
 own tells these updates apart with the protected `isBackgroundUpdate(options)`,
-`isRedirectUpdate(options)` and `isFlipUpdate(options)`.
+`isRedirectUpdate(options)` and `isFlipUpdate(options)` — or, when it keeps
+entries, takes the whole rule from `HistoryManager`: `foldUpdate` folds an update
+into the window waiting to be published, `publishFolded` publishes it, and it
+supplies `entryOnScreen()` and `writeEntry(entry, replace)` (and `addressOf`, to
+read the intent another way). `PageHistoryManager`
+and the `TestHistoryManager` of `wdc-cube-test` are both written so.
 
 Pressing Back onto an address sealed under the codec that was just replaced
 gives `undefined` from `decode`, and the place opens in its default state,

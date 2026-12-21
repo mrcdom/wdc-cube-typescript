@@ -289,7 +289,12 @@ same time. A scope with no registered view is a blank screen.
 No DOM, no renderer, no mocking framework:
 
 - `TestHistoryManager(address)` - a writable `location` to start anywhere;
-  `token`/`tokens` keep every published address.
+  `token`/`tokens` keep every published address. It behaves as the browser: `entries`
+  (what Back reaches, ending with the one on screen) and `ahead` (what Forward reaches),
+  `navigate(address)` adds an entry as an address typed does, `back()`/`forward()`, and
+  the same push / write-over rule as `PageHistoryManager` (one method of `HistoryManager`
+  both use). Each update is published at once; `{ debounce: 16 }` folds them as the page
+  does (`flush()` publishes now).
 - `settle()` - drains the batch of updates, repeating while there are any; throws if it
   never settles.
 - `presenterOf(app, place)` - the mounted presenter, typed, failing loudly.

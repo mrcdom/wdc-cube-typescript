@@ -6,30 +6,56 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { Application, HistoryManager, Place } from 'wdc-cube'
+import { Application, HistoryManager, Place, type HistoryEntry, type HistoryUpdateOptions } from 'wdc-cube'
+
+/** How a {@link TestHistoryManager} publishes. */
+export interface TestHistoryOptions {
+    /**
+     * How long, in milliseconds, updates are folded into one publish, as the page's
+     * history folds those of 16 ms. `0`, the default, publishes each update at once,
+     * so `entries` answer right after an action; a test of what the window folds
+     * gives it a time and waits it out, or calls {@link TestHistoryManager.flush}.
+     */
+    readonly debounce?: number
+}
 
 /**
- * A history that lives in memory instead of in a browser.
+ * A history that lives in memory and behaves as the browser's does.
+ *
+ * It keeps the entries a browser keeps - what Back and Forward reach - and decides
+ * which entry an update pushes, writes over or leaves alone by the same rule as
+ * `PageHistoryManager`, the one method they share (`HistoryManager.publishFolded`):
+ * so a test that asserts the entries asserts what a reader gets.
  *
  * `location` is writable, which is what lets a test start the application
  * anywhere: an application reads it while kick-starting and flips there, so
  * setting it before boot reproduces a reload or a shared link — the case where
  * nothing has been visited yet, and the one most likely to be wrong.
+ * {@link navigate} is an address typed or a link followed, {@link back} and
+ * {@link forward} the browser's buttons.
  *
- * Every token the application publishes is kept, so a test can assert what the
- * address bar would have shown at each step rather than only at the end.
+ * Every token the application publishes is kept as well, so a test can assert
+ * what the address bar would have shown at each step rather than only at the end.
  */
 export class TestHistoryManager extends HistoryManager {
-    /** What the address bar holds: encoded, when there is a codec. */
-    private __location: string
+    /** The entries, oldest first, as each one travels: encoded, when there is a codec. */
+    private readonly __entries: string[]
+
+    /** The entry on screen; those after it are the ones Forward reaches. */
+    private __index = 0
+
+    private readonly __debounce: number
+
+    private __debounceHandler?: ReturnType<typeof setTimeout>
 
     private readonly __tokens: string[] = []
 
     private readonly __encodedTokens: string[] = []
 
-    public constructor(location = '') {
+    public constructor(location = '', options?: TestHistoryOptions) {
         super()
-        this.__location = location
+        this.__entries = [location]
+        this.__debounce = options?.debounce ?? 0
     }
 
     /**
@@ -37,14 +63,28 @@ export class TestHistoryManager extends HistoryManager {
      *
      * A test may set an encoded address to reproduce a shared link, or a plain
      * one to reproduce a bookmark older than the codec. Both work, because a
-     * query that carries no envelope is handed back untouched.
+     * query that carries no envelope is handed back untouched. Setting it writes
+     * over the entry on screen, as editing the address before it is opened does.
      */
     public override get location(): string {
-        return this.withQuery(this.__location, (query) => this.decodeQuery(query))
+        return this.withQuery(this.__entries[this.__index], (query) => this.decodeQuery(query))
     }
 
     public set location(value: string) {
-        this.__location = value
+        this.__entries[this.__index] = value
+    }
+
+    /**
+     * The entries Back reaches, oldest first, ending with the one on screen; in
+     * plain text, as {@link token} is (a codec only changes the form).
+     */
+    public get entries(): readonly string[] {
+        return this.__entries.slice(0, this.__index + 1).map((entry) => this.plain(entry))
+    }
+
+    /** The entries Forward reaches, nearest first, in plain text. */
+    public get ahead(): readonly string[] {
+        return this.__entries.slice(this.__index + 1).map((entry) => this.plain(entry))
     }
 
     /**
@@ -78,11 +118,8 @@ export class TestHistoryManager extends HistoryManager {
         return this.__encodedTokens
     }
 
-    public override update(app: Application, place: Place): void {
+    public override update(app: Application, place: Place, options?: HistoryUpdateOptions): void {
         const token = app.newFlipIntent(place).toString()
-        const encoded = this.withQuery(token, (query) => this.encodeQuery(query))
-
-        this.__location = encoded
 
         // Flips that do not change the address are noise in an assertion, and
         // the comparison is on the plain form: a codec is allowed to produce a
@@ -90,8 +127,90 @@ export class TestHistoryManager extends HistoryManager {
         // record a token per flip whether or not anything moved.
         if (token !== this.token) {
             this.__tokens.push(token)
-            this.__encodedTokens.push(encoded)
+            this.__encodedTokens.push(this.withQuery(token, (query) => this.encodeQuery(query)))
         }
+
+        this.clearDebounceHandler()
+        this.foldUpdate(app, place, options)
+        if (this.__debounce > 0) {
+            this.__debounceHandler = setTimeout(() => this.publishFolded(), this.__debounce)
+        } else {
+            this.publishFolded()
+        }
+    }
+
+    /** Publishes now what waits out the debounce, if anything. */
+    public flush(): void {
+        this.clearDebounceHandler()
+        this.publishFolded()
+    }
+
+    /**
+     * An address typed or a link followed: a new entry after the one on screen -
+     * those Forward reached are gone - and the application told, as the browser
+     * tells it.
+     */
+    public navigate(location: string): void {
+        this.__entries.splice(this.__index + 1, this.__entries.length, location)
+        this.__index++
+        this.notifyChanges()
+    }
+
+    /** The browser's Back: the previous entry, and the application told. */
+    public back(): void {
+        if (this.__index <= 0) {
+            throw new Error('There is no entry to go back to')
+        }
+        this.__index--
+        this.notifyChanges()
+    }
+
+    /** The browser's Forward: the next entry, and the application told. */
+    public forward(): void {
+        if (this.__index >= this.__entries.length - 1) {
+            throw new Error('There is no entry to go forward to')
+        }
+        this.__index++
+        this.notifyChanges()
+    }
+
+    public clearTokens(): void {
+        this.__tokens.length = 0
+        this.__encodedTokens.length = 0
+    }
+
+    /** The address as the intent writes it, which is what this manager has always read. */
+    protected override addressOf(app: Application, place: Place): HistoryEntry {
+        const token = app.newFlipIntent(place).toString()
+        const cut = token.indexOf('?')
+        return cut < 0 ? { path: token, query: '' } : { path: token.slice(0, cut), query: token.slice(cut + 1) }
+    }
+
+    protected override entryOnScreen(): HistoryEntry {
+        const entry = this.__entries[this.__index]
+        const cut = entry.indexOf('?')
+        return cut < 0 ? { path: entry, query: '' } : { path: entry.slice(0, cut), query: entry.slice(cut + 1) }
+    }
+
+    protected override writeEntry(entry: HistoryEntry, replace: boolean): void {
+        const token = entry.query ? `${entry.path}?${entry.query}` : entry.path
+        if (replace) {
+            this.__entries[this.__index] = token
+        } else {
+            this.__entries.splice(this.__index + 1, this.__entries.length, token)
+            this.__index++
+        }
+    }
+
+    private clearDebounceHandler(): void {
+        if (this.__debounceHandler !== undefined) {
+            clearTimeout(this.__debounceHandler)
+            this.__debounceHandler = undefined
+        }
+    }
+
+    private plain(entry: string): string {
+        return this.withQuery(entry, (query) => this.decodeQuery(query))
     }
 
     /**
@@ -109,19 +228,5 @@ export class TestHistoryManager extends HistoryManager {
 
         const query = transform(token.slice(cut + 1))
         return query ? `${token.slice(0, cut)}?${query}` : token.slice(0, cut)
-    }
-
-    /**
-     * Moves to `location` and tells the application, the way a browser does when
-     * the user edits the address or presses Back.
-     */
-    public navigate(location: string): void {
-        this.__location = location
-        this.notifyChanges()
-    }
-
-    public clearTokens(): void {
-        this.__tokens.length = 0
-        this.__encodedTokens.length = 0
     }
 }

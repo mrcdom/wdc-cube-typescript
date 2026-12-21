@@ -31,6 +31,35 @@ export interface HistoryUpdateOptions {
     readonly replace?: boolean
 }
 
+/**
+ * A history entry as it travels: the place's name, and the query - an envelope when
+ * there is a codec - without its `?`.
+ */
+export interface HistoryEntry {
+    readonly path: string
+    readonly query: string
+}
+
+/** The updates {@link HistoryManager.foldUpdate} folded, waiting to be published. */
+interface HistoryWindow {
+    app: Application
+    place: Place
+    /** The address as the last update left it: place, plain query and both as `path?query`. */
+    path: string
+    query: string
+    state: string
+    /** One of them asked to replace the entry. */
+    replace: boolean
+    /** One came from a turn no gesture started. */
+    background: boolean
+    /** One was a flip that followed the browser into a redirect. */
+    redirect: boolean
+    /** One was an ordinary update that moved the address. */
+    moved: boolean
+    /** One ended a top-level flip. */
+    flip: boolean
+}
+
 /** The key of the internal marks below; no application writes it. */
 const MARK: unique symbol = Symbol('wdc-cube:history-mark')
 
@@ -90,6 +119,9 @@ export class HistoryManager {
     private __changeListenerMap = new Map<number, HistoryChangeListener>()
 
     private __listenerIdGen = 0
+
+    /** The updates waiting to be published: see {@link foldUpdate}. */
+    private __window?: HistoryWindow
 
     /**
      * What transforms the query on its way to the address bar, if anything.
@@ -216,6 +248,156 @@ export class HistoryManager {
      */
     protected isRedirectUpdate(options?: HistoryUpdateOptions): boolean {
         return markOf(options) === 'redirect'
+    }
+
+    /**
+     * Folds an update into the window waiting to be published, for a history manager
+     * that keeps entries: what {@link publishFolded} decides with. `PageHistoryManager`
+     * folds the updates of 16 ms into one publish; a manager may as well publish each
+     * one at once.
+     *
+     * A requested replace is sticky until it is published: the ordinary update every
+     * action ends with would otherwise turn it back into a push. An ordinary update
+     * counts as a move only if it moved the address: the one every action ends with
+     * changes nothing there when the action did not, and a callback of the view - a
+     * map telling it has mounted - is no move at all; folded with a background
+     * update, it would otherwise turn the entry the background one completes into a
+     * second one.
+     *
+     * A flip waiting in the window is published on its own, as it stood, before an
+     * ordinary update that moves the address again: a gesture right after a screen
+     * opened - a filter clicked on its first frame - is a step of its own for Back,
+     * not part of the flip's entry. One that moves nothing does not count here either.
+     */
+    protected foldUpdate(app: Application, place: Place, options?: HistoryUpdateOptions): void {
+        const { path, query } = this.addressOf(app, place)
+        const state = `${path}?${query}`
+
+        const ordinary = !options?.replace && !this.isBackgroundUpdate(options)
+        let window = this.__window
+        if (window?.flip && ordinary && state !== window.state) {
+            this.__window = undefined
+            this.publishWindow(window, { path: window.path, query: window.query })
+            window = undefined
+        }
+
+        const before = window?.state ?? this.stateOnScreen()
+        window ??= this.__window = {
+            app,
+            place,
+            path,
+            query,
+            state,
+            replace: false,
+            background: false,
+            redirect: false,
+            moved: false,
+            flip: false
+        }
+        window.app = app
+        window.place = place
+        window.path = path
+        window.query = query
+        window.state = state
+        window.flip ||= this.isFlipUpdate(options)
+        if (options?.replace) {
+            window.replace = true
+        } else if (this.isBackgroundUpdate(options)) {
+            window.background = true
+            window.redirect ||= this.isRedirectUpdate(options)
+        } else if (state !== before) {
+            window.moved = true
+        }
+    }
+
+    /**
+     * Publishes the window {@link foldUpdate} filled, with the address as the state
+     * says now: pushed as a new entry, written over the entry on screen, or nothing at
+     * all when neither the state nor its form moved. The rule every history manager
+     * that keeps entries shares, so that they cannot diverge:
+     *
+     * - a new state is pushed;
+     * - only the form changed - the same state, now sealed or now plain: written over,
+     *   a new entry would make Back stop at the same place twice;
+     * - a requested replace, or background updates with no ordinary one that moved the
+     *   address: written over while the place on screen stays the same. Folded with a
+     *   move elsewhere, either way round, the move is still pushed, or it would take
+     *   the previous place out of Back;
+     * - a flip that followed the browser into a redirect, with no ordinary update that
+     *   moved the address: written over wherever it landed - the entry it leaves was
+     *   never a state, and the previous place is the entry before it.
+     */
+    protected publishFolded(): void {
+        const window = this.__window
+        this.__window = undefined
+        if (window) {
+            this.publishWindow(window, this.addressOf(window.app, window.place))
+        }
+    }
+
+    /**
+     * The address `place` would publish now: its place and its query, in plain text.
+     * For a history manager that keeps entries; the default reads the intent's query.
+     */
+    protected addressOf(app: Application, place: Place): HistoryEntry {
+        return { path: place.name, query: app.newFlipIntent(place).getQueryString() }
+    }
+
+    /**
+     * The entry on screen as it travels: its place, and its query, an envelope when
+     * there is a codec. For a history manager that keeps entries.
+     */
+    protected entryOnScreen(): HistoryEntry {
+        const location = this.location
+        const cut = location.indexOf('?')
+        return cut < 0
+            ? { path: location, query: '' }
+            : { path: location.slice(0, cut), query: location.slice(cut + 1) }
+    }
+
+    /**
+     * Writes `entry` - its query already as it travels - as a new entry after the one
+     * on screen, or over it when `replace`. For a history manager that keeps entries.
+     */
+    protected writeEntry(entry: HistoryEntry, replace: boolean): void {
+        // NOOP
+    }
+
+    /** The state on screen, in plain text, in the form `path?query`. */
+    private stateOnScreen(): string {
+        const entry = this.entryOnScreen()
+        return `${entry.path}?${this.decodeQuery(entry.query)}`
+    }
+
+    private publishWindow(window: HistoryWindow, address: HistoryEntry): void {
+        // A background update writes over the entry only when nothing else was
+        // folded into it: an ordinary update is a gesture's, or a flip's, and
+        // keeps the entry it would have had.
+        const replaceAsked = window.replace || (window.background && !window.moved)
+        const redirectAsked = window.redirect && !window.moved
+
+        const onScreen = this.entryOnScreen()
+        const encoded = this.encodeQuery(address.query)
+
+        // Compared as plain text on both sides, and that is not a detail: a codec may
+        // legitimately produce a different envelope for the same state, and comparing
+        // envelope with envelope would push a history entry on every scope update,
+        // forever. One decode costs microseconds.
+        const wasQuery = this.decodeQuery(onScreen.query)
+
+        // The state, and separately the form it is in. An application may install or
+        // drop a codec while running — signing in and out are the obvious moments —
+        // and then the state is the same while what should travel is not. Asking
+        // *whether* there is an envelope stays stable for a codec that never repeats
+        // one; asking which envelope would not.
+        const samePlace = address.path === onScreen.path
+        const stateChanged = !samePlace || address.query !== wasQuery
+        const formChanged = this.isEnvelope(onScreen.query) !== this.isEnvelope(encoded)
+
+        if (stateChanged || formChanged) {
+            const replace = !stateChanged || (replaceAsked && samePlace) || redirectAsked
+            this.writeEntry({ path: address.path, query: encoded }, replace)
+        }
     }
 
     public update(app: Application, place: Place, options?: HistoryUpdateOptions): void {

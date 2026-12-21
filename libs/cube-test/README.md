@@ -73,6 +73,30 @@ a shared link. That is the state where nothing has been visited yet, and the one
 most likely to be wrong. Every token published is kept, so a test can assert
 what the address bar would have shown at each step.
 
+**It behaves as the browser does.** It keeps the entries — `entries`, what Back
+reaches, ending with the one on screen, and `ahead`, what Forward reaches —
+and decides what an update pushes, writes over or leaves alone by the same rule
+as `PageHistoryManager`: one method of `HistoryManager` that both use, so the two
+cannot diverge. `navigate(address)` is an address typed or a link followed: a new
+entry, and the application told. `back()` and `forward()` are the browser's
+buttons, and throw when there is nowhere to go.
+
+```ts
+const history = new TestHistoryManager('/store/home')
+// ...
+history.navigate('/store/customers') // a concept: it sends the reader to its list
+await settle()
+expect(history.entries).toEqual(['/store/home', '/store/customers/list'])
+
+history.back()
+await settle()
+expect(history.ahead).toEqual(['/store/customers/list'])
+```
+
+Each update is published at once, so `entries` answer right after `settle()`.
+The page folds the updates of 16 ms into one publish; a test of what that window
+folds passes `{ debounce: 16 }` and waits it out, or calls `flush()`.
+
 **A codec does not make assertions unreadable.** Set `codec` and `token` and
 `tokens` stay plain, because that is what a test is asserting about — where the
 application went. `encodedToken` and `encodedTokens` expose what actually

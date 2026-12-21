@@ -793,6 +793,10 @@ await scope.rows[0].onOpen()
 await settle()
 expect(history.token).toContain('/orders/detail')
 expect(history.token).toContain('status=paid')     // the list traveled along
+
+history.back()                                      // the browser's Back
+await settle()
+expect(history.entries).toEqual(['/orders?status=paid&page=2'])
 ```
 
 - `presenterOf(app, place)` gives the mounted presenter, typed, failing loudly if there is none.

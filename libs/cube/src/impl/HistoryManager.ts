@@ -351,7 +351,10 @@ export class HistoryManager {
      *   the previous place out of Back;
      * - a flip that followed the browser into a redirect, with no ordinary update that
      *   moved the address: written over wherever it landed - the entry it leaves was
-     *   never a state, and the previous place is the entry before it;
+     *   never a state, and the previous place is the entry before it; when that entry is
+     *   the newest ({@link isNewestEntry}: an address typed) and the one before it is
+     *   already the place landed on, the history steps back to it instead, as for a flip
+     *   that replaces its place, so the same screen is not two stops for Back;
      * - a flip that replaces the place it left ({@link isSupersedeUpdate}), landed on
      *   another place: when the entry before the one on screen is already that place
      *   ({@link entryBefore}), the history steps back to it ({@link returnTo}) and the
@@ -403,6 +406,16 @@ export class HistoryManager {
      */
     protected entryBefore(): HistoryEntry | undefined {
         return undefined
+    }
+
+    /**
+     * Whether the entry on screen is known to be the last one - one the browser has just
+     * added for an address typed or a link followed, or one this manager pushed - so that
+     * stepping back from it hides nothing Forward had. For a history manager that keeps
+     * entries; the default knows nothing, and a redirect writes over the entry.
+     */
+    protected isNewestEntry(): boolean {
+        return false
     }
 
     /**
@@ -467,7 +480,10 @@ export class HistoryManager {
         const stateChanged = !samePlace || address.query !== wasQuery
         const formChanged = this.isEnvelope(onScreen.query) !== this.isEnvelope(encoded)
 
-        if (window.supersede && !samePlace) {
+        // A flip that replaces its place, and a redirect on an entry the browser has just
+        // added - an address typed, a link followed - with nothing after it to lose
+        const stepBack = window.supersede || (redirectAsked && this.isNewestEntry())
+        if (stepBack && !samePlace) {
             const before = this.entryBefore()
             if (before?.path === address.path) {
                 this.returnTo({ path: address.path, query: encoded })

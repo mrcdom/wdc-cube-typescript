@@ -67,6 +67,13 @@ export class PageHistoryManager extends HistoryManager {
     private __traversal?: Traversal
 
     /**
+     * Whether the entry on screen is the last one: pushed by this manager, or just added
+     * by the browser for an address typed or a link followed. Back and Forward land on
+     * entries that may have others after them.
+     */
+    private __newest = false
+
+    /**
      * This document, in the stamps it writes. The entries a page added before it was
      * reloaded belong to the document it was then: stepping back to one of them loads
      * the page again, so the framework steps back only to an entry its own document
@@ -132,6 +139,10 @@ export class PageHistoryManager extends HistoryManager {
         return stamp?.prev === undefined || stamp.doc !== this.__doc ? undefined : { path: stamp.prev, query: '' }
     }
 
+    protected override isNewestEntry(): boolean {
+        return this.__newest && !this.__traversal
+    }
+
     protected override writeEntry(entry: HistoryEntry, replace: boolean): void {
         const traversal = this.__traversal
         if (traversal) {
@@ -174,6 +185,7 @@ export class PageHistoryManager extends HistoryManager {
         this.__traversal = undefined
         clearTimeout(traversal.timer)
         this.__lastPath = this.__history.location.pathname
+        this.__newest = timedOut && this.__newest
 
         if (traversal.entry && timedOut) {
             this.writeEntry(traversal.entry, true)
@@ -203,6 +215,7 @@ export class PageHistoryManager extends HistoryManager {
                 this.__history.replace(newLocation, state)
             } else {
                 this.__history.push(newLocation, state)
+                this.__newest = true
             }
         } finally {
             this.__publishing = false
@@ -242,6 +255,10 @@ export class PageHistoryManager extends HistoryManager {
                 // An entry the browser added - an address typed, a link followed - after the
                 // one the reader was on: it gets its stamp now, and it says that one
                 this.stamp({ prev: this.__lastPath, doc: this.__doc })
+                this.__newest = true
+            } else {
+                // Back or Forward: there may be entries after this one
+                this.__newest = false
             }
         }
 

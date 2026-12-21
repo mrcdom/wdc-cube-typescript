@@ -372,6 +372,24 @@ describe('an address the browser is on that redirects', () => {
         expect(app.lastPlace).toBe(Places.LIST)
     })
 
+    it('steps back to the screen a concept typed over it sends the reader to', async () => {
+        const app = await open('store/home')
+        await app.flip(Places.LIST)
+        await settle()
+
+        await type(app, 'store/customers')
+
+        // the same screen: one stop for Back, not two; the entry typed stays ahead, stepped over
+        expect(app.lastPlace).toBe(Places.LIST)
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/list'])
+        expect(app.history.ahead).toEqual([])
+        expect(app.history.allEntries).toEqual(['store/home', 'store/customers/list', 'store/customers'])
+        await forward(app)
+        expect(app.lastPlace).toBe(Places.LIST)
+        await back(app)
+        expect(app.lastPlace).toBe(Places.HOME)
+    })
+
     it('still adds an entry when the application asks for a flip that redirects', async () => {
         const app = await open('store/customers/list')
 
@@ -433,6 +451,22 @@ describe('an address with a name the application does not know', () => {
         expect(history.ahead).toEqual(['store/customers/list'])
         await back(app)
         expect(app.lastPlace).toBe(Places.HOME)
+    })
+
+    it('is written over when Back reaches it, though the entry before is the same screen: Forward keeps what it had', async () => {
+        // the list, an unknown name and the list again, left by a build that pushed after it
+        const history = new TestHistoryManager('store/customers/list')
+        history.navigate('store/nowhere')
+        history.navigate('store/customers/list?page=2')
+        const app = await open('store/customers/list?page=2', true, history)
+
+        await back(app)
+
+        expect(app.lastPlace).toBe(Places.LIST)
+        expect(history.entries).toEqual(['store/customers/list', 'store/customers/list?page=2'])
+        expect(history.ahead).toEqual(['store/customers/list?page=2'])
+        await forward(app)
+        expect(history.location).toBe('store/customers/list?page=2')
     })
 
     it('is written over when the application opens on it', async () => {

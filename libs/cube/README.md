@@ -398,7 +398,12 @@ sends the reader to its default screen, a screen without permission, the sign-in
 and the flip the root asks for while the application opens - writes over the
 browser's entry even when the place changes. That entry was never a state one can
 visit: left behind, Back would land on it only to be redirected again, pushing
-away what Forward had. A redirect done before the flip, rewriting the address
+away what Forward had. When the entry was just added - an address typed, a link
+followed - and the entry before it is already the place the redirect lands on (a
+concept typed over its own default screen), the history steps back to that entry
+instead, as for a flip that replaces its place, so the same screen is not two stops
+for Back; reached by Back or Forward, the entry is written over, since stepping
+back would hide what Forward had. A redirect done before the flip, rewriting the address
 text in `newIntentFromString`, leaves no entry either. A flip the application
 asks for adds an entry, as before, redirected or not.
 
@@ -412,12 +417,11 @@ from inside its `applyParameters`, not after `kickStart`.
 
 An address with a name the application does not know - a stale or mistyped link,
 `#/store/nowhere` - keeps the reader where they are, as they are: the screen is not
-opened again, and the parameters typed with the name are ignored. Its entry is
-replaced by the address of where the reader is, as a flip that replaces its place
-does: the history steps back to the entry the browser added it after when that is
-the screen on display (the entry typed stays ahead, and Forward steps back over
-it), and writes over it otherwise - Back onto such an entry, or an application
-opened on one. Back and Forward never stop on the same screen twice. The root's
+opened again, and the parameters typed with the name are ignored. It is published
+as a redirect to where the reader is: typed on the screen on display, the history
+steps back to the screen's entry (the entry typed stays ahead, and Forward steps
+back over it); reached by Back or Forward, or opened on, its entry is written
+over. Back and Forward never stop on the same screen twice. The root's
 own name (`/`) is the root's, as the empty address is, whether `setPlaces` lists
 the root or not. A history manager of one's
 own tells these updates apart with the protected `isBackgroundUpdate(options)`,
@@ -426,8 +430,8 @@ own tells these updates apart with the protected `isBackgroundUpdate(options)`,
 `HistoryManager`: `foldUpdate` folds an update into the window waiting to be
 published, `publishFolded` publishes it, and it supplies `entryOnScreen()` and
 `writeEntry(entry, replace)` (and `addressOf`, to read the intent another way);
-for a flip that replaces its place, `entryBefore()` and `returnTo(entry)`, which
-ends with `settleReturn(entry)` once back. `PageHistoryManager`
+for a flip that replaces its place, `entryBefore()`, `isNewestEntry()` and
+`returnTo(entry)`, which ends with `settleReturn(entry)` once back. `PageHistoryManager`
 and the `TestHistoryManager` of `wdc-cube-test` are both written so.
 
 Pressing Back onto an address sealed under the codec that was just replaced

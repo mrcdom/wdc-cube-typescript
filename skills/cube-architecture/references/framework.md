@@ -105,7 +105,8 @@ decorator plugin in Babel BREAKS it.
   A flip that follows the browser and ends in a redirect (one asked for from inside
   `applyParameters`: a root or a concept that sends the reader to its default screen, a
   screen without permission, the sign-in; and the flip the root asks for while it opens)
-  writes over the browser's entry even when the place changes: that entry was never a state
+  writes over the browser's entry even when the place changes (typed over the screen it lands
+  on, the history steps back to that screen's entry instead): that entry was never a state
   to visit, and Back and Forward afterwards neither stick nor erase. A redirect done before
   the flip, rewriting the address text in `newIntentFromString`, leaves no entry either. A
   flip the application asks for adds one. So a redirect writes over only when asked for
@@ -113,9 +114,9 @@ decorator plugin in Babel BREAKS it.
   typed, Back, Forward); one made outside it - after `kickStart`, from an action - is an
   ordinary flip that adds an entry, and Back gets stuck on the screen that redirects again.
   The root's default screen is asked for from inside the root's `applyParameters`. An address with a name the application does not
-  know (`#/store/nowhere`) keeps the screen as it is and its entry is replaced by the
-  screen's address: the history steps back to the screen's entry when it is the one before,
-  or writes over it - Back and Forward never stop on the same screen twice. The root's own
+  know (`#/store/nowhere`) keeps the screen as it is and is published as a redirect to it:
+  typed, the history steps back to the screen's entry; reached by Back or Forward, it is
+  written over - Back and Forward never stop on the same screen twice. The root's own
   name (`/`) is the root's, listed in `setPlaces` or not. The choices left to a presenter are
   `updateHistory({ replace: true })`, after a gesture that completes the address, and a
   flip that replaces the place it leaves (below).

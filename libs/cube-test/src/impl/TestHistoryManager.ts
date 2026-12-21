@@ -228,6 +228,10 @@ export class TestHistoryManager extends HistoryManager {
         return this.__index > 0 ? this.entryAt(this.__index - 1) : undefined
     }
 
+    protected override isNewestEntry(): boolean {
+        return this.__index === this.__entries.length - 1
+    }
+
     protected override writeEntry(entry: HistoryEntry, replace: boolean): void {
         const token = entry.query ? `${entry.path}?${entry.query}` : entry.path
         if (replace) {

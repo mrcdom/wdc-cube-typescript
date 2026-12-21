@@ -534,11 +534,11 @@ export class Application implements IPresenterOwner {
 
         if (!this.isKnownAddress(location)) {
             // A name the application does not know - a stale or mistyped link - keeps
-            // the reader where they are, as they are, and its entry is replaced by the
-            // address of where they are: the history steps back to the entry the browser
-            // added it after, when that is this place, or writes over it. It was never a
-            // state; pushed after, Back and Forward would stop on the same screen twice.
-            this.updateHistory(SUPERSEDE_UPDATE)
+            // the reader where they are, as they are, and is published as a redirect to
+            // there: its entry was never a state. Typed on this screen, the history steps
+            // back to the screen's entry; reached by Back or Forward, it is written over.
+            // Pushed after, Back and Forward would stop on the same screen twice.
+            this.updateHistory(REDIRECT_UPDATE)
             return
         }
 

@@ -607,8 +607,8 @@ describe('the address of a flip that follows the browser to a name the applicati
         expect(app.lastPlace).toBe(KickPlaces.TARGET)
         expect(app.getPresenter(KickPlaces.TARGET)).toBe(target)
         expect(history.current).toBe('target')
-        // in place of the entry typed: stepping back to the one before when it is this place
-        expect(history.asked).toEqual(['supersede'])
+        // a redirect to where the application is, from the entry typed
+        expect(history.asked).toEqual(['redirect'])
     })
 
     it('puts its address in place of the entry the application opened on', async () => {
@@ -619,7 +619,7 @@ describe('the address of a flip that follows the browser to a name the applicati
 
         expect(app.lastPlace).toBe(app.rootPlace)
         expect(history.current).toBe('/')
-        expect(history.asked).toEqual(['supersede'])
+        expect(history.asked).toEqual(['redirect'])
     })
 
     it("takes the root's own name for the root, though no list names it", async () => {

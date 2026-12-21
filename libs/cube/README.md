@@ -282,6 +282,12 @@ step back on its way drops that step when it is restored, whichever event comes
 first, instead of taking the `popstate` for its landing or letting its timer write
 over the entry it is restored on.
 
+The browser takes those steps asynchronously, one entry at a time, and the manager
+waits up to a second for each. A step that has not landed by then is given up: the
+address is written over the entry on screen, as when nothing is known of the
+entries before, and a step that lands later is taken for a Back of the reader's
+own, which the application follows.
+
 A `PageHistoryManager` whose application was
 released - an old page module still listening after a hot reload - does nothing
 when the history moves, so it never steps back a second time.
@@ -516,8 +522,9 @@ and the timestamp are already in the clear, so the increment is small.
 
 ## Migrating to 2.0.0
 
-2.0.0 removes what 1.x deprecated. Nothing else in the API changed its shape; the
-history behaves as described above.
+2.0.0 removes what 1.x deprecated. What was not removed keeps its shape, and gains
+the options and methods described above; a few behaviors changed, listed after the
+table.
 
 | Removed | Use instead |
 | --- | --- |
@@ -531,6 +538,28 @@ A body of `loadInSteps` becomes a `deliver` function: what wrote to the scope
 between two steps moves into `apply`, and what it read from the scope before a
 request is read before the `deliver`, into a local. A `finally` that released
 something the load held moves to `release()`.
+
+What behaves differently:
+
+- **`FlipIntent.replace`, and the `replace` of `flip` and `keys.flip`, are
+  `boolean | Place`.** Code that reads the field as a boolean must allow for a place.
+- **`PageHistoryManager` writes `history.state.usr.wdcCube`** in each entry it
+  writes, for the places before it. An application that writes the state of the
+  `history` library for something else of its own must keep that key.
+- **The address `#/`, or the root's own name, opens the root**, which usually
+  redirects to the default screen. Before, it was taken for an unknown name and the
+  screen stayed. An unknown name no longer opens the screen again, and leaves no
+  entry.
+- **A history manager of one's own** inherits the rule the two of the framework
+  share, through protected methods (`foldUpdate`, `publishFolded`, `writeEntry`,
+  `placesBefore`, `returnTo`, `settleReturn`, `settling`, `isNewestEntry`,
+  `isFlipUpdate`, `isRedirectUpdate`, `isSupersedeUpdate`), and `PLACES_BEFORE` is
+  exported. One that overrides only `update` behaves as before.
+- **`TestHistoryManager` (`wdc-cube-test`) keeps entries, as the browser does:**
+  `navigate()` adds one, assigning `location` writes over the entry on screen,
+  `back()` and `forward()` throw when there is nowhere to go, and `entries` and
+  `ahead` leave out the entries a flip with `replace` left behind (`allEntries`
+  keeps them).
 
 `wdc-cube/codec` is a separate entry point: `createHistoryCodec`, and the
 `HistoryKey`, `HistoryKeyVersion` and `HistoryCodecOptions` types. It is the only

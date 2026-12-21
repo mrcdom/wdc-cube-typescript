@@ -74,7 +74,9 @@ decorator plugin in Babel BREAKS it.
   `applyParameters` runs on the way back. Rule 18 of the skill says what this asks of a
   presenter.
 - `this.afterCommit(effect)`: runs once the flip in progress commits, never if it fails, at
-  once when none is running. For what a failure could not take back.
+  once when none is running. For what a failure could not take back. It belongs to the
+  presenter (or child) that asked: one the commit releases - a redirect took the trip
+  elsewhere - takes its effects along unrun, so their requests are never sent.
 - `@observe({ kept: true })`: a value a failed flip leaves as set (a notice for the user).
 - `untracked(() => write)`: a write outside the journal (what the user types, mirrored by a
   view handler), which a failed flip in the meantime does not take back.

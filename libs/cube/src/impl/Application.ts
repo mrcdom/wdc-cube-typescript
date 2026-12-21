@@ -477,7 +477,8 @@ export class Application implements IPresenterOwner {
      * For what a failed flip could not take back: starting or stopping a timer or a
      * subscription, a request whose answer would land on a composition that never
      * came to be. A failed flip drops the effects it kept, a redirect inherits them,
-     * and they run outside the flip, so what they change in the scopes is not
+     * and one a presenter kept is dropped when the commit releases that presenter
+     * (see `CubePresenter.afterCommit`). They run outside the flip, so what they change in the scopes is not
      * journaled. A failure in one is reported through {@link unexpected}; the flip
      * has already gone through and stays.
      */

@@ -256,9 +256,12 @@ export abstract class ChildPresenter<O extends IChildOwner, S extends Scope> imp
         return typeof keyOrBody === 'string' ? runLoad(this, keyOrBody, body!) : runLoad(this, undefined, keyOrBody)
     }
 
-    /** Runs `effect` once the flip in progress is committed: see `CubePresenter.afterCommit`. */
+    /**
+     * Runs `effect` once the flip in progress is committed: see `CubePresenter.afterCommit`.
+     * Dropped without running if this child, or its owner, is released by then.
+     */
     public afterCommit(effect: () => unknown): void {
-        this.__owner.afterCommit(effect)
+        this.__owner.afterCommit(() => (this.isReleased ? undefined : effect()))
     }
 
     // :: IChildOwner API

@@ -132,7 +132,9 @@ presenter that stays on the path belongs in its scope, not in a private field �
 journaled. What a failure could not take back — starting a timer, subscribing, a
 request whose answer would land on a composition that never came to be — goes
 through `this.afterCommit(effect)`, which runs once the flip commits, never if it
-fails, and at once when no flip is running. And what the user types, mirrored
+fails, and at once when no flip is running. It belongs to the presenter that asked:
+if the flip commits without it — a redirect took the trip elsewhere — the effect is
+dropped, and a request it would make is never sent. And what the user types, mirrored
 into a scope by a view handler, is written inside `untracked(() => …)`: a write
 made while a flip runs cannot be told from the flip's own, so it would be taken
 back with it. A notice for the user is `@observe({ kept: true })`, which a failed

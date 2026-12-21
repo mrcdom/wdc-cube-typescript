@@ -268,9 +268,14 @@ export class CubePresenter<A extends Application, S extends Scope> implements IC
      * running: see `Application.afterCommit`. What `applyParameters` starts and a
      * failed flip could not take back — a timer, a subscription, a request it does
      * not wait for — goes through here.
+     *
+     * It belongs to this presenter: if the flip commits without it - a redirect took
+     * the trip elsewhere, a level it opened is not part of the place reached - it is
+     * released, and the effect is dropped without running, so a request it would make
+     * is never sent.
      */
     public afterCommit(effect: () => unknown): void {
-        this.__app.afterCommit(effect)
+        this.__app.afterCommit(() => (this.isReleased ? undefined : effect()))
     }
 
     public async flip(

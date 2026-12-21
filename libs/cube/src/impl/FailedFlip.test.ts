@@ -349,13 +349,15 @@ describe('afterCommit', () => {
         expect(app.effects).toEqual(['load b'])
     })
 
-    it('is inherited by a redirect, and runs once that lands', async () => {
+    it('is inherited by a redirect for the presenters that stay, and runs once that lands', async () => {
         const app = await openPage('a')
 
         await app.flip(Places.TO_LEAF, { params: { id: 'b' } })
 
-        // The page is applied once per level, and what the first level kept survives
-        expect(app.effects).toEqual(['load b', 'kept before the redirect', 'load b'])
+        // The page is applied once per level, and what the first level kept survives;
+        // what the redirecting presenter kept goes with it, since the place reached
+        // does not include it
+        expect(app.effects).toEqual(['load b', 'load b'])
         expect(app.lastPlace).toBe(Places.LEAF)
     })
 

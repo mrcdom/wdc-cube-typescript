@@ -376,8 +376,9 @@ More items, organized for review: [references/review-checklist.md](references/re
       field changed by a flip stays changed after it fails;
     - what a failure could not take back - a timer, a subscription, a request whose answer
       would land on a composition that never came to be - waits for the commit:
-      `this.afterCommit(() => ...)`. A failed flip drops it; with no flip running it runs at
-      once. A child presenter that leaves is released the same way; one the failed flip
+      `this.afterCommit(() => ...)`. A failed flip drops it, and so does a commit that
+      leaves out the presenter that asked (a redirect elsewhere): its request is never
+      sent. With no flip running it runs at once. A child presenter that leaves is released the same way; one the failed flip
       created is released by its undo (`ChildPresenter` records itself in the journal);
     - a request token is the exception: it only counts up, stays private, and never comes
       back - a token brought back would be handed out twice;

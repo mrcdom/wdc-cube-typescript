@@ -66,7 +66,7 @@ export interface ICubePresenter extends IPresenter {
 
     flip(
         place: Place,
-        args?: { params?: Record<string, ValidParamTypes>; attrs?: Record<string, unknown>; replace?: boolean }
+        args?: { params?: Record<string, ValidParamTypes>; attrs?: Record<string, unknown>; replace?: boolean | Place }
     ): Promise<void>
 
     flipToIntent(intent: FlipIntent): Promise<void>

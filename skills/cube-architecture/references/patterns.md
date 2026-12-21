@@ -382,17 +382,18 @@ before it to return to, and the dialog's entry is written over with the list's. 
 record's "back to the list" button, which does what Back would. Opening the dialog stays an
 ordinary flip: it is a step the reader took.
 
-A dialog over a **record** that, once confirmed, leaves the record too - deleting it - takes
-two such flips: back to the record (the dialog's entry before it), then to the list (the
-record's entry before it). One flip to the list would write over the dialog's entry, and Back
-would pass through the record that is gone.
+A dialog over a **record** that, once confirmed, leaves the record too - deleting it - names
+the place it replaces: the record, with everything under it. One flip goes back over the
+dialog, the record (and its tabs, if they were pushed) to the list they were opened from, and
+Forward steps back over all of them. With `replace: true` it would replace only the dialog,
+and Back would pass through the record that is gone. The framework does not guess which place
+goes: from the history alone, list → record → delete → list and record → list → new → record
+look the same.
 
 ```ts
 protected async onConfirm() {
     await this.service.delete(this.scope.id)
-    const app = this.app                                          // this presenter is released by the first flip
-    await new OrderDetailKeys(app).flip({ replace: true })        // the dialog: back to the record's entry
-    await new OrdersKeys(app).flip({ replace: true })             // the record that is gone: back to the list's
+    await new OrdersKeys(this.app).flip({ replace: OrderDetailKeys.place })   // the record is gone
 }
 ```
 

@@ -12,11 +12,11 @@ import { Scope } from './Scope.js'
 const UNSET = Place.createDetached('unset')
 
 /**
- * A flip that replaces its place, after the page was reloaded on the form: the list
- * before it belongs to the document the page was then, and the browser would load the
- * page again to step back to it. Before stepping back, the manager leaves in the tab's
- * storage what the page it lands on has to write over the list's entry; here, jsdom
- * steps back within the page, and the manager settles the return itself.
+ * A flip that replaces its place, after the page was reloaded on the form. By the HTML
+ * standard, a reload gives the entries of the document (its fragment and `pushState`
+ * ones) the new document, so stepping back to the list stays in the page - measured in
+ * Chromium, Firefox and WebKit. What the manager needs is the stamp the entries keep in
+ * their state, which a reload keeps too.
  *
  * One manager for the file, as in a page; the entries are set up as a reload leaves them.
  */
@@ -65,14 +65,12 @@ class FormPresenter extends CubePresenter<ShopApp, Scope> {
     Places.FORM = Place.create('/list/form', FormPresenter, Places.LIST)
 }
 
-/** The state `history` keeps, with a stamp a document before this one wrote. */
+/** The state `history` keeps, with the stamp the page wrote before it was reloaded. */
 const stamped = (stamp: object, idx: number) => ({
-    usr: { wdcCube: { doc: 'before-the-reload', ...stamp } },
+    usr: { wdcCube: stamp },
     key: `k${idx}`,
     idx
 })
-
-const RETURN_KEY = 'wdc-cube:history-return'
 
 async function settled() {
     for (let i = 0; i < 10; i++) {
@@ -82,35 +80,21 @@ async function settled() {
 
 // the list, then the form, and the page reloaded on the form
 window.history.replaceState(stamped({}, 0), '', '/list?page=1')
-window.history.pushState(stamped({ prev: '/list' }, 1), '', '/list/form')
+window.history.pushState(stamped({ before: ['/list'] }, 1), '', '/list/form')
 const manager = new PageHistoryManager()
 const app = new ShopApp(manager)
 
 describe('PageHistoryManager across a reload', () => {
-    it('steps back to the list of the document before, leaving what the page that loads has to do', async () => {
+    it('steps back to the list the stamps of the entries name, as without the reload', async () => {
         await app.kickStart(Places.LIST)
         await settled()
         const length = window.history.length
-        const left: Array<string | null> = []
-        const go = window.history.go
-        window.history.go = (delta?: number) => {
-            left.push(window.sessionStorage.getItem(RETURN_KEY))
-            go.call(window.history, delta)
-        }
-        try {
-            await (app.getPresenter(Places.FORM) as FormPresenter).save(2)
-            await settled()
-        } finally {
-            window.history.go = go
-        }
 
-        // what a page loaded on the list would have written over its entry
-        expect(left).toHaveLength(1)
-        expect(JSON.parse(left[0]!)).toMatchObject({ expect: '/list', entry: { path: '/list', query: 'page=2' } })
-        // landed in this page after all: written here, and nothing left behind for another
+        await (app.getPresenter(Places.FORM) as FormPresenter).save(2)
+        await settled()
+
         expect(window.location.pathname + window.location.search).toBe('/list?page=2')
         expect(window.history.length).toBe(length)
-        expect(window.sessionStorage.getItem(RETURN_KEY)).toBeNull()
 
         // the form's entry is ahead, and Forward steps back over it
         window.history.forward()

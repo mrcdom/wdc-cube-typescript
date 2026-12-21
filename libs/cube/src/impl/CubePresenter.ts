@@ -263,7 +263,7 @@ export class CubePresenter<A extends Application, S extends Scope> implements IC
 
     public async flip(
         place: Place,
-        args?: { params?: Record<string, ValidParamTypes>; attrs?: Record<string, unknown>; replace?: boolean }
+        args?: { params?: Record<string, ValidParamTypes>; attrs?: Record<string, unknown>; replace?: boolean | Place }
     ): Promise<void> {
         // Returned, not just called: without it the caller's `await` resolved before
         // the navigation did, and a failure became an unhandled rejection instead of

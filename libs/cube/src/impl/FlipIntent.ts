@@ -58,11 +58,21 @@ export class FlipIntent extends Object {
      * - otherwise (list → new → saved, landing on the record; or a form opened by an
      *   address typed), the address is written over the form's entry.
      *
+     * `true` replaces the place the flip leaves, with everything under it: entries of
+     * that place right before the one on screen (a record's tabs pushed one by one) are
+     * stepped over too. A place replaces that place instead, with everything under it,
+     * for a flip that leaves more than the place on screen: a delete dialog over a
+     * record, confirmed, replaces the record - `replace: RecordKeys.place` - and the
+     * history steps back over the dialog and the record to the list they were opened
+     * from. Which place a flip replaces is the application's to say: from the history
+     * alone, list → record → delete → list and record → list → new → record look the
+     * same, and only in the first is the place in between gone.
+     *
      * Read for a top-level flip the application asks for, from the intent it starts
      * with or the one a redirect on the way gives it; a flip that follows the browser
      * already writes over the entry it is on. A failed flip publishes nothing new.
      */
-    public replace = false
+    public replace: boolean | Place = false
 
     public constructor(step: Place) {
         super()

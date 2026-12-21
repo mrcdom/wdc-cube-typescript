@@ -69,7 +69,9 @@ describe('PageHistoryManager and an address typed', () => {
         await type('#/list/form')
         expect(app.lastPlace).toBe(Places.FORM)
         expect(window.history.length).toBe(length + 1)
-        expect((window.history.state as { usr?: { wdcCube?: { prev?: string } } }).usr?.wdcCube?.prev).toBe('/list')
+        expect((window.history.state as { usr?: { wdcCube?: { before?: string[] } } }).usr?.wdcCube?.before?.[0]).toBe(
+            '/list'
+        )
 
         await (app.getPresenter(Places.FORM) as FormPresenter).save()
         await settled()

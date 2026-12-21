@@ -122,6 +122,7 @@ const Places = {
     FORM: UNSET,
     NEW: UNSET,
     DETAIL: UNSET,
+    DELETE: UNSET,
     ADMIN: UNSET,
     PANEL: UNSET
 }
@@ -203,17 +204,32 @@ class NewPresenter extends Screen {
 
 class DetailPresenter extends Screen {
     public id?: number
+    public tab?: string
+
+    /** A tab pushed as an entry of its own, as an application that does not write it over does. */
+    public readonly selectTab = this.action((tab: string) => {
+        this.tab = tab
+    })
 
     public override async applyParameters(intent: FlipIntent): Promise<boolean> {
         if (intent.getParameterRawValue('fail') !== undefined) {
             throw new Error('no such record')
         }
         this.id = intent.getParameterAsNumber('id')
+        this.tab = intent.getParameterAsString('tab')
         return true
     }
 
     public override publishParameters(intent: FlipIntent): void {
         if (this.id !== undefined) intent.setParameter('id', this.id)
+        if (this.tab !== undefined) intent.setParameter('tab', this.tab)
+    }
+}
+
+/** A delete dialog over the record: confirmed, the record is gone, and so is its place in the history. */
+class DeletePresenter extends Screen {
+    public async confirm() {
+        await this.flip(Places.LIST, { params: { id: null, tab: null }, replace: Places.DETAIL })
     }
 }
 
@@ -260,6 +276,7 @@ class PanelPresenter extends Screen {
     Places.FORM = place('store/customers/list/form', FormPresenter, Places.LIST)
     Places.NEW = place('store/customers/list/new', NewPresenter, Places.LIST)
     Places.DETAIL = place('store/customers/detail', DetailPresenter, Places.CUSTOMERS)
+    Places.DELETE = place('store/customers/detail/delete', DeletePresenter, Places.DETAIL)
     Places.ADMIN = place(
         'store/admin',
         concept(() => Places.HOME),
@@ -650,6 +667,87 @@ describe('a flip that replaces the place it leaves', () => {
         await new Promise((resolve) => setTimeout(resolve, 40))
 
         expect(history.entries).toEqual(['store/home', 'store/customers/list', 'store/customers/list?page=2'])
+    })
+})
+
+describe('a flip that replaces a place with everything under it', () => {
+    async function atRecord() {
+        const app = await open('store/home')
+        await app.flip(Places.LIST)
+        await settle()
+        await app.flip(Places.DETAIL, { params: { id: 7 } })
+        await settle()
+        return app
+    }
+
+    it('confirmed in a delete dialog over the record, steps back over the dialog and the record to the list', async () => {
+        const app = await atRecord()
+        const record = app.getPresenter(Places.DETAIL) as DetailPresenter
+        record.selectTab('pets')
+        await settle()
+        record.selectTab('history')
+        await settle()
+        await app.flip(Places.DELETE)
+        await settle()
+        expect(app.history.entries).toHaveLength(6)
+
+        await (app.getPresenter(Places.DELETE) as DeletePresenter).confirm()
+        await settle()
+
+        expect(app.lastPlace).toBe(Places.LIST)
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/list'])
+        expect(app.history.ahead).toEqual([])
+        await forward(app)
+        expect(app.lastPlace).toBe(Places.LIST)
+        await back(app)
+        expect(app.lastPlace).toBe(Places.HOME)
+    })
+
+    it("replacing the place it leaves, steps over that place's own entries too (tabs pushed)", async () => {
+        const app = await atRecord()
+        const record = app.getPresenter(Places.DETAIL) as DetailPresenter
+        record.selectTab('pets')
+        await settle()
+
+        await app.flip(Places.LIST, { params: { id: null, tab: null }, replace: true })
+        await settle()
+
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/list'])
+    })
+
+    it('does not step back over an entry outside the place it replaces: a list in between stays', async () => {
+        // a record, the list opened from the menu, a new record saved from it
+        const app = await open('store/home')
+        await app.flip(Places.DETAIL, { params: { id: 5 } })
+        await settle()
+        await app.flip(Places.LIST, { params: { id: null } })
+        await settle()
+        await app.flip(Places.NEW)
+        await settle()
+
+        await (app.getPresenter(Places.NEW) as NewPresenter).save(7)
+        await settle()
+
+        expect(app.history.entries).toEqual([
+            'store/home',
+            'store/customers/detail?id=5',
+            'store/customers/list',
+            'store/customers/detail?id=7'
+        ])
+    })
+
+    it('writes over the entry when no entry of the destination comes before the place it replaces', async () => {
+        const app = await open('store/home')
+        await app.flip(Places.DETAIL, { params: { id: 7 } })
+        await settle()
+        await app.flip(Places.DELETE)
+        await settle()
+
+        await (app.getPresenter(Places.DELETE) as DeletePresenter).confirm()
+        await settle()
+
+        // the record stays a stop for Back: nothing said where it was opened from
+        expect(app.history.entries).toEqual(['store/home', 'store/customers/detail?id=7', 'store/customers/list'])
     })
 })
 

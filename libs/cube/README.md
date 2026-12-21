@@ -233,32 +233,48 @@ only by pushing one, which would add the very entry this avoids. The step back i
 browser; what is published meanwhile - a gesture, another flip - is written once
 it lands, and the application is not told of a move it made itself.
 
-To know the entry before the one on screen, which the browser does not tell,
-`PageHistoryManager` keeps the place of the previous entry in the state of each
-entry it writes (the place only; a sealed query stays sealed), and gives an entry
-typed or reached by a link that stamp when the application follows it. Wherever
-nothing is known of the entry before - an entry an older build wrote, the tab's
-storage unavailable - the address is written over the form's entry instead, and the
-list before it stays a stop for Back.
+**A flip can replace more than the place on screen.** `replace: true` replaces the
+place the flip leaves, with everything under it: entries of that place right before
+the one on screen - a record's tabs, if they were pushed - are stepped over as well.
+A place instead of `true` replaces that place, with everything under it: a delete
+dialog over a record, confirmed, replaces the record, and one flip goes back over
+the dialog, the record and its tabs to the list they were opened from.
 
-**After a reload, the step back may reload the page.** Entries a page added before
-it was reloaded (F5 on the form, then save) belong, by the HTML standard, to the
-document it was then, and a browser may step back to one of them by loading the page
-again. (Chromium does not, for entries that differ only in the hash: measured in the
-pet shop, the step back after F5 stays in the reloaded page, as any other.) The
-framework steps back anyway, so the result is the same as without the reload: before
-stepping, it leaves in the tab's `sessionStorage` (for one landing, a minute at
-most) the address to write over the list's entry, and the page that loads writes it
-there in `PageHistoryManager`'s constructor, before the application reads the
-address - the list opens with the destination's parameters, no entry is added, and
-the form is never drawn. The cost, where the browser does reload, is that load, with
-whatever the application does at start (fetching the session, the first screen's
-data); where it does not, the manager settles the return in the page and clears what
-it left. Forward
-onto the form's entry afterwards loads the page there too; the manager steps back
-over it at once and `kickStart` waits for that step, so the form is not opened
-either - two loads instead of none, which only this sequence pays. A page restored
-from the browser's cache of pages steps back over the entry the same way.
+```ts
+protected async onConfirm() {
+    await this.service.delete(this.scope.id)
+    await new OrdersKeys(this.app).flip({ replace: OrderDetailKeys.place })
+}
+```
+
+The rule: walking back from the entry on screen over entries of the replaced place
+(or under it), when the next entry is the place landed on, the history steps back to
+it - one entry at a time, marking each one it leaves, so that Forward steps back over
+all of them; an entry of any other place in between stops the walk, and the address
+is written over the entry on screen instead. Which place a flip replaces is the
+application's to say, not the framework's to guess: from the history alone,
+list → record → delete → list and record → list → new → record have the same
+shape, and only in the first is the place in between gone - stepping back over the
+list in the second would take it out of Back.
+
+To know the entries before the one on screen, which the browser does not tell,
+`PageHistoryManager` keeps the places of up to 32 entries before it in the state of
+each entry it writes (`PLACES_BEFORE`; places only, a sealed query stays sealed),
+and gives an entry typed or reached by a link those places when the application
+follows it. The stamps stay with the entries across a reload, and so does the page:
+by the HTML standard a reload gives the document's fragment and `pushState` entries
+the new document, so F5 on a form, then save, steps back to the list in the page
+as without the reload - measured in Chromium, Firefox and WebKit. Wherever nothing
+is known of the entries before - the first entry of a page opened by a link, an
+entry an older build wrote - the address is written over the entry on screen, and
+the entries before it stay stops for Back: the History API does not show a page the
+entries before it, and a document opened by a full navigation finds no state on its
+first entry. A page loaded onto an entry left behind - a session restored there -
+steps back over it before the application opens (`kickStart` waits for it), so the
+place it left is not drawn. A page put away in the browser's cache of pages with a
+step back on its way drops that step when it is restored, instead of writing over
+the entry it is restored on; restored onto an entry left behind, the `popstate` the
+browser fires steps back over it as any other.
 
 A `PageHistoryManager` whose application was
 released - an old page module still listening after a hot reload - does nothing
@@ -445,8 +461,8 @@ own tells these updates apart with the protected `isBackgroundUpdate(options)`,
 `HistoryManager`: `foldUpdate` folds an update into the window waiting to be
 published, `publishFolded` publishes it, and it supplies `entryOnScreen()` and
 `writeEntry(entry, replace)` (and `addressOf`, to read the intent another way);
-for a flip that replaces its place, `entryBefore()`, `isNewestEntry()` and
-`returnTo(entry)`, which ends with `settleReturn(entry)` once back. `PageHistoryManager`
+for a flip that replaces a place, `placesBefore()`, `isNewestEntry()` and
+`returnTo(entry, steps)`, which ends with `settleReturn(entry)` once back. `PageHistoryManager`
 and the `TestHistoryManager` of `wdc-cube-test` are both written so.
 
 Pressing Back onto an address sealed under the codec that was just replaced

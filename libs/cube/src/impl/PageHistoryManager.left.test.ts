@@ -12,9 +12,9 @@ import { Scope } from './Scope.js'
 const UNSET = Place.createDetached('unset')
 
 /**
- * The page loaded on an entry a flip that replaced its place left behind - Forward
- * across a reload: the manager steps back over it, and the application's opening waits
- * for the step, so the place left behind is never opened.
+ * The page loaded on an entry a flip that replaced its place left behind - a session
+ * restored, the page loaded there again: the manager steps back over it, and the
+ * application's opening waits for the step, so the place left behind is never opened.
  *
  * One manager for the file, as in a page; the entries are set up as a reload leaves them.
  */
@@ -63,14 +63,12 @@ class FormPresenter extends CubePresenter<ShopApp, Scope> {
     Places.FORM = Place.create('/list/form', FormPresenter, Places.LIST)
 }
 
-/** The state `history` keeps, with a stamp a document before this one wrote. */
+/** The state `history` keeps, with the framework's stamp. */
 const stamped = (stamp: object, idx: number) => ({
-    usr: { wdcCube: { doc: 'before-the-reload', ...stamp } },
+    usr: { wdcCube: stamp },
     key: `k${idx}`,
     idx
 })
-
-const RETURN_KEY = 'wdc-cube:history-return'
 
 async function settled() {
     for (let i = 0; i < 10; i++) {
@@ -79,13 +77,9 @@ async function settled() {
 }
 
 // the list, then the form a flip that replaced its place left behind, and the page
-// loaded on it; a pending return of another step, stale, is not taken for this one
+// loaded on it
 window.history.replaceState(stamped({}, 0), '', '/list?page=2')
-window.history.pushState(stamped({ prev: '/list', superseded: true }, 1), '', '/list/form')
-window.sessionStorage.setItem(
-    RETURN_KEY,
-    JSON.stringify({ expect: '/list/form', entry: { path: '/list/form', query: 'x=1' }, at: Date.now() - 120_000 })
-)
+window.history.pushState(stamped({ before: ['/list'], superseded: true }, 1), '', '/list/form')
 // a browser steps back asynchronously, after the page has gone on opening
 const go = window.history.go
 window.history.go = (delta?: number) => void setTimeout(() => go.call(window.history, delta), 30)
@@ -99,6 +93,5 @@ describe('PageHistoryManager loaded on an entry left behind', () => {
 
         expect(window.location.pathname + window.location.search).toBe('/list?page=2')
         expect(opened).toEqual(['list?page=2'])
-        expect(window.sessionStorage.getItem(RETURN_KEY)).toBeNull()
     })
 })

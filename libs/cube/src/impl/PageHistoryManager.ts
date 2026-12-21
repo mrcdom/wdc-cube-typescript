@@ -9,59 +9,36 @@
 import { Action, History, createBrowserHistory, createHashHistory, type Update } from 'history'
 import { Application } from './Application.js'
 import { Place } from './Place.js'
-import { HistoryManager, type HistoryEntry, type HistoryUpdateOptions } from './HistoryManager.js'
+import { HistoryManager, PLACES_BEFORE, type HistoryEntry, type HistoryUpdateOptions } from './HistoryManager.js'
 
 /**
- * What the framework keeps in the state of each entry it writes: the place of the
- * entry before it, as it was when this one was added, the document that added it, and
- * whether a flip that replaced the place left this entry behind. The place only, never
- * the query: a sealed address stays sealed.
+ * What the framework keeps in the state of each entry it writes: the places of the
+ * entries before it, nearest first (up to {@link PLACES_BEFORE}), and whether a flip
+ * that replaced a place left this entry behind. Places only, never a query: a sealed
+ * address stays sealed.
  */
 interface EntryStamp {
-    readonly prev?: string
-    readonly doc?: string
+    readonly before?: readonly string[]
     readonly superseded?: boolean
 }
 
 /** The name the stamp has in the state of an entry. */
 const STAMP = 'wdcCube'
 
-/** How long a step back may take before the manager stops waiting for it. */
+/** How long one step back may take before the manager stops waiting for it. */
 const TRAVERSAL_TIMEOUT = 1000
-
-/**
- * How long a step back into another document may take: the browser loads the page
- * again, from the network if it must, and the current one runs until it does.
- */
-const RELOAD_TIMEOUT = 15_000
-
-/**
- * Where a step back into another document leaves what the page it lands on has to do:
- * the address to write over the entry it lands on. The tab's own storage, as the
- * codec's key is; only the place and the query as they travel - sealed when sealed.
- */
-const RETURN_KEY = 'wdc-cube:history-return'
-
-/** What a step back into another document leaves for the page it lands on. */
-interface PendingReturn {
-    /** The place of the entry it steps back to. */
-    readonly expect: string
-    /** The address to write over that entry, its query as it travels. */
-    readonly entry: HistoryEntry
-    /** When it was left, so that a stale one is not taken for this step. */
-    readonly at: number
-}
-
-/** How long a pending return stays good for the page that lands. */
-const RETURN_TTL = 60_000
 
 /** A step back the manager asked the browser for, and what waits for it. */
 interface Traversal {
     /** The address to settle on the entry reached, for a return; none for a bounce. */
     readonly entry?: HistoryEntry
+    /** The steps still to take, the one on its way included. */
+    remaining: number
     /** The writes asked for meanwhile, made once the step lands. */
     readonly queued: Array<[HistoryEntry, boolean]>
-    readonly timer: ReturnType<typeof setTimeout>
+    timer: ReturnType<typeof setTimeout>
+    /** Asked for before the page was put away in the browser's cache of pages. */
+    hidden?: boolean
 }
 
 /**
@@ -72,15 +49,16 @@ interface Traversal {
  * rule `TestHistoryManager` (wdc-cube-test) keeps too; this class waits out the
  * 16 ms window they fold updates in and writes the entries.
  *
- * The browser does not say what the entry before the one on screen is, so each entry
- * the framework writes carries the place of the one before it in its state; an entry
- * typed or reached by a link gets it when the application follows it. A step back
- * the framework takes - a flip that replaces the place it left, landing where the
- * entry before already is - waits for the browser, which moves asynchronously: what
- * is published meanwhile is written once it lands, and the application is not told of
- * a move it made itself. Into an entry of the document the page was before a reload,
- * the browser loads the page again: what the page that loads has to write over its
- * entry waits for it in `sessionStorage`.
+ * The browser does not say what the entries before the one on screen are, so each
+ * entry the framework writes carries the places of those before it in its state; an
+ * entry typed or reached by a link gets them when the application follows it. They
+ * stay with the entries across a reload: by the HTML standard, a reload gives the
+ * entries of the document - its fragment and `pushState` ones - the new document, so
+ * stepping back to one of them stays in the page (measured in Chromium, Firefox and
+ * WebKit). A step back the framework takes - a flip that replaces a place - waits for
+ * the browser, which moves asynchronously, one entry at a time, marking each one it
+ * leaves: what is published meanwhile is written once it lands, and the application is
+ * not told of a move it made itself.
  */
 export class PageHistoryManager extends HistoryManager {
     private __debounceHandler?: number
@@ -92,6 +70,9 @@ export class PageHistoryManager extends HistoryManager {
     /** The place of the entry on screen as last seen, for the stamp of the next one. */
     private __lastPath: string
 
+    /** The places before the entry on screen as last seen, for the stamp of the next one. */
+    private __lastBefore: readonly string[] = []
+
     private __traversal?: Traversal
 
     /**
@@ -101,14 +82,6 @@ export class PageHistoryManager extends HistoryManager {
      */
     private __newest = false
 
-    /**
-     * This document, in the stamps it writes. The entries a page added before it was
-     * reloaded belong to the document it was then: stepping back to one of them loads
-     * the page again, so the framework leaves what has to happen on arrival in the
-     * tab's storage first ({@link returnTo}).
-     */
-    private readonly __doc = Math.random().toString(36).slice(2)
-
     /** What the application's opening waits for: a step back taken while the page loads. */
     private __settling?: { promise: Promise<void>; resolve: () => void }
 
@@ -116,34 +89,32 @@ export class PageHistoryManager extends HistoryManager {
         super()
         this.__history = useHash ? createHashHistory() : createBrowserHistory()
         this.__lastPath = this.__history.location.pathname
+        this.__lastBefore = this.stampOnScreen()?.before ?? []
         this.__history.listen(this.emitOnChanged.bind(this))
 
-        // Loaded by a step back the page before took into this document - a flip that
-        // replaced its place, after a reload: its address goes over the entry now, before
-        // the application reads it, so the place it left is never drawn and no entry is added
-        this.takePendingReturn()
-
         if (this.stampOnScreen()?.superseded) {
-            // Loaded on an entry a flip that replaced its place left behind - Forward
-            // across a reload: step back over it, as Forward does within the page, and the
-            // opening waits, so the place it left is not drawn meanwhile
+            // Loaded on an entry a flip that replaced a place left behind - a session
+            // restored, the page loaded again there: step back over it, as Forward does
+            // within the page, and the opening waits, so that place is not drawn meanwhile
             this.waitForSettling()
             this.stepBack()
         }
 
-        // Restored from the browser's cache of pages: a step back in flight when it was
-        // left never lands here, and an entry left behind is stepped back over again
-        globalThis.addEventListener?.('pageshow', (event) => {
-            if (!(event as PageTransitionEvent).persisted) {
-                return
+        // Put away in the browser's cache of pages with a step back on its way: the step
+        // never lands in this page, and its timer must not write over the entry the page
+        // is restored on. An entry left behind it is restored on is stepped back over by
+        // the `popstate` the browser fires for it, as any other.
+        globalThis.addEventListener?.('pagehide', (event) => {
+            if ((event as PageTransitionEvent).persisted && this.__traversal) {
+                this.__traversal.hidden = true
             }
+        })
+        globalThis.addEventListener?.('pageshow', (event) => {
             const traversal = this.__traversal
-            if (traversal) {
+            if ((event as PageTransitionEvent).persisted && traversal?.hidden) {
                 clearTimeout(traversal.timer)
                 this.__traversal = undefined
-            }
-            if (this.stampOnScreen()?.superseded) {
-                this.stepBack()
+                this.endSettling()
             }
         })
     }
@@ -156,6 +127,11 @@ export class PageHistoryManager extends HistoryManager {
         let resolve!: () => void
         const promise = new Promise<void>((done) => (resolve = done))
         this.__settling = { promise, resolve }
+    }
+
+    private endSettling(): void {
+        this.__settling?.resolve()
+        this.__settling = undefined
     }
 
     /**
@@ -198,14 +174,9 @@ export class PageHistoryManager extends HistoryManager {
         return { path: location.pathname, query: location.search.replace(/^\?/, '') }
     }
 
-    /**
-     * The entry before, as the stamp of the one on screen says - in this document or in
-     * the one the page was before a reload: stepping back into that one loads the page
-     * again ({@link returnTo}). An entry without a stamp says nothing.
-     */
-    protected override entryBefore(): HistoryEntry | undefined {
-        const stamp = this.__traversal ? undefined : this.stampOnScreen()
-        return stamp?.prev === undefined || stamp.doc === undefined ? undefined : { path: stamp.prev, query: '' }
+    /** The places the stamp of the entry on screen keeps; nothing while a step is on its way. */
+    protected override placesBefore(): readonly string[] | undefined {
+        return this.__traversal ? undefined : this.stampOnScreen()?.before
     }
 
     protected override isNewestEntry(): boolean {
@@ -220,74 +191,35 @@ export class PageHistoryManager extends HistoryManager {
             return
         }
 
-        // Written over, the entry keeps what it knew of the one before it
-        const onScreen = this.stampOnScreen()
+        // Written over, the entry keeps what it knew of those before it
+        const location = this.__history.location
         const stamp: EntryStamp = replace
-            ? { prev: onScreen?.prev, doc: onScreen?.doc }
-            : { prev: this.__history.location.pathname, doc: this.__doc }
+            ? { before: this.stampOnScreen()?.before }
+            : { before: [location.pathname, ...(this.stampOnScreen()?.before ?? [])].slice(0, PLACES_BEFORE) }
         this.write(entry, replace, stamp)
     }
 
-    /**
-     * Into an entry another document added - the page was reloaded since - the browser
-     * loads the page again: what has to happen on arrival is left in the tab's storage
-     * first, and the page that loads writes it over the entry before the application
-     * opens. Without that storage, the address is written over the entry on screen.
-     */
-    protected override returnTo(entry: HistoryEntry): void {
-        const onScreen = this.stampOnScreen()
-        const otherDocument = onScreen?.doc !== this.__doc
-        if (otherDocument && !this.leavePendingReturn({ expect: onScreen?.prev ?? '', entry, at: Date.now() })) {
-            this.writeEntry(entry, true)
-            return
-        }
+    protected override returnTo(entry: HistoryEntry, steps: number): void {
+        this.markSuperseded()
+        this.stepBack(entry, steps)
+    }
 
-        // Marked before leaving it, so that Forward steps back over it
+    /** Marks the entry on screen as left behind, its address as it is. */
+    private markSuperseded(): void {
         const location = this.__history.location
-        const stamp: EntryStamp = { ...onScreen, superseded: true }
+        const stamp: EntryStamp = { ...this.stampOnScreen(), superseded: true }
         this.write({ path: location.pathname, query: location.search.replace(/^\?/, '') }, true, stamp)
-        this.stepBack(entry, otherDocument)
     }
 
-    private stepBack(entry?: HistoryEntry, otherDocument = false): void {
-        const timer = setTimeout(() => this.landed(true), otherDocument ? RELOAD_TIMEOUT : TRAVERSAL_TIMEOUT)
-        this.__traversal = { entry, queued: [], timer }
+    private stepBack(entry?: HistoryEntry, steps = 1): void {
+        const timer = setTimeout(() => this.landed(true), TRAVERSAL_TIMEOUT)
+        this.__traversal = { entry, remaining: steps, queued: [], timer }
         this.__history.go(-1)
-    }
-
-    private leavePendingReturn(pending: PendingReturn): boolean {
-        try {
-            globalThis.sessionStorage.setItem(RETURN_KEY, JSON.stringify(pending))
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    /** The pending return, taken out of the tab's storage: it is good for one landing. */
-    private pendingReturn(): PendingReturn | undefined {
-        try {
-            const text = globalThis.sessionStorage?.getItem(RETURN_KEY)
-            if (!text) {
-                return undefined
-            }
-            globalThis.sessionStorage.removeItem(RETURN_KEY)
-            return JSON.parse(text) as PendingReturn
-        } catch {
-            return undefined
-        }
-    }
-
-    private takePendingReturn(): void {
-        const pending = this.pendingReturn()
-        if (pending && Date.now() - pending.at < RETURN_TTL && this.__history.location.pathname === pending.expect) {
-            this.settleReturn(pending.entry)
-        }
     }
 
     /**
      * The step back landed - or the browser never took it, and the entry on screen is
-     * settled on: written over, as when there is no entry to return to, its mark gone.
+     * settled on: written over, as when there is no entry to return to.
      */
     private landed(timedOut = false): void {
         const traversal = this.__traversal
@@ -297,13 +229,9 @@ export class PageHistoryManager extends HistoryManager {
         this.__traversal = undefined
         clearTimeout(traversal.timer)
         this.__lastPath = this.__history.location.pathname
+        this.__lastBefore = this.stampOnScreen()?.before ?? []
         this.__newest = timedOut && this.__newest
-        if (traversal.entry) {
-            // Landed in this document after all, or never left: nothing waits on arrival
-            this.pendingReturn()
-        }
-        this.__settling?.resolve()
-        this.__settling = undefined
+        this.endSettling()
 
         if (traversal.entry && timedOut) {
             this.writeEntry(traversal.entry, true)
@@ -339,11 +267,14 @@ export class PageHistoryManager extends HistoryManager {
             this.__publishing = false
         }
         this.__lastPath = entry.path
+        this.__lastBefore = stamp.before ?? []
     }
 
     private stampOnScreen(): EntryStamp | undefined {
-        const state = this.__history.location.state as { [STAMP]?: EntryStamp } | null
-        return state?.[STAMP]
+        const state = this.__history.location.state as { [STAMP]?: EntryStamp & { prev?: string } } | null
+        const stamp = state?.[STAMP]
+        // A stamp of an earlier build kept the place right before only
+        return stamp && !stamp.before && stamp.prev ? { ...stamp, before: [stamp.prev] } : stamp
     }
 
     private emitOnChanged(update: Update) {
@@ -353,6 +284,15 @@ export class PageHistoryManager extends HistoryManager {
 
         const traversal = update.action === Action.Pop ? this.__traversal : undefined
         if (traversal?.entry) {
+            if (traversal.remaining > 1) {
+                // On the way back over an entry of the place replaced: marked, and on
+                traversal.remaining--
+                this.markSuperseded()
+                clearTimeout(traversal.timer)
+                traversal.timer = setTimeout(() => this.landed(true), TRAVERSAL_TIMEOUT)
+                this.__history.go(-1)
+                return
+            }
             // The step back the framework asked for: the application is already there
             this.landed()
             return
@@ -370,14 +310,15 @@ export class PageHistoryManager extends HistoryManager {
                 // A bounce over an entry left behind: the entry reached is the reader's
                 this.landed()
             } else if (this.stampOnScreen()?.superseded) {
-                // An entry a flip that replaced its place left behind, reached again -
-                // by Forward, mostly: step back over it, the application none the wiser
+                // An entry a flip that replaced a place left behind, reached again - by
+                // Forward, mostly: step back over it, the application none the wiser
                 this.stepBack()
                 return
             } else if (globalThis.history && globalThis.history.state == null) {
                 // An entry the browser added - an address typed, a link followed - after the
                 // one the reader was on: it gets its stamp now, and it says that one
-                this.stamp({ prev: this.__lastPath, doc: this.__doc })
+                const before = [this.__lastPath, ...this.__lastBefore].slice(0, PLACES_BEFORE)
+                this.stamp({ before })
                 this.__newest = true
             } else {
                 // Back or Forward: there may be entries after this one
@@ -386,6 +327,7 @@ export class PageHistoryManager extends HistoryManager {
         }
 
         this.__lastPath = this.__history.location.pathname
+        this.__lastBefore = this.stampOnScreen()?.before ?? []
         this.notifyChanges()
     }
 

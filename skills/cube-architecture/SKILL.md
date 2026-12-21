@@ -312,9 +312,9 @@ you when the rule applies to a new case.
     list or the record lands on the form again. Closing or cancelling a dialog flips with
     `{ replace: true }` too (Back from the list does not reopen it), and a record's tabs
     write over the record's entry (`updateHistory({ replace: true })`): the record is one
-    stop for Back, so deleting it returns to the list and Back leaves the list. Deleting
-    from a dialog over the record is two such flips: to the record, then to the list
-    (patterns.md, section 5).
+    stop for Back, so deleting it returns to the list and Back leaves the list. A delete
+    dialog over the record names the place it replaces, the record: one flip,
+    `new ListKeys(app).flip({ replace: RecordKeys.place })` (patterns.md, section 5).
 13. **What another view would write the same way goes up into the presentation.**
     Formatting, masks, validation, pagination rules: they become a domain function or,
     better, a getter on the scope. The symptom of something in the wrong place is divergent

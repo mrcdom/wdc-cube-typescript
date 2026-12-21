@@ -10,7 +10,7 @@
 
 import { Logger } from './utils/Logger.js'
 import { Place } from './Place.js'
-import { Application } from './Application.js'
+import { Application, placeNamed } from './Application.js'
 import type { HistoryCodec } from './HistoryCodec.js'
 
 const LOG = Logger.get('HistoryManager')
@@ -60,6 +60,8 @@ interface HistoryWindow {
     flip: boolean
     /** One was a flip that replaces the place it left. */
     supersede: boolean
+    /** The place it replaces, with everything under it, when it said one. */
+    scope?: Place
 }
 
 /** The key of the internal marks below; no application writes it. */
@@ -126,6 +128,26 @@ export const REDIRECT_UPDATE = mark('redirect')
  * {@link HistoryManager.isSupersedeUpdate}.
  */
 export const SUPERSEDE_UPDATE = mark('supersede')
+
+/** The key of the place a flip that replaces its place replaces. */
+const SCOPE: unique symbol = Symbol('wdc-cube:history-scope')
+
+/**
+ * How the framework publishes the end of a flip that replaces `scope` - the place it
+ * leaves, or the one its intent named - with everything under it: as
+ * {@link SUPERSEDE_UPDATE}, stepping back over the entries of that place to the nearest
+ * entry of the place landed on. Internal to the package.
+ */
+export function supersedeUpdate(scope: Place | undefined): HistoryUpdateOptions {
+    return scope ? (Object.freeze({ [MARK]: 'supersede', [SCOPE]: scope }) as HistoryUpdateOptions) : SUPERSEDE_UPDATE
+}
+
+function scopeOf(options?: HistoryUpdateOptions): Place | undefined {
+    return (options as { [SCOPE]?: Place } | undefined)?.[SCOPE]
+}
+
+/** How many places of the entries before it each entry keeps, nearest first. */
+export const PLACES_BEFORE = 32
 
 /**
  * What the opening of the application waits for, for `manager`: see
@@ -333,7 +355,10 @@ export class HistoryManager {
         window.query = query
         window.state = state
         window.flip ||= this.isFlipUpdate(options)
-        window.supersede ||= this.isSupersedeUpdate(options)
+        if (this.isSupersedeUpdate(options)) {
+            window.supersede = true
+            window.scope = scopeOf(options) ?? window.scope
+        }
         if (options?.replace) {
             window.replace = true
         } else if (this.isBackgroundUpdate(options)) {
@@ -363,9 +388,11 @@ export class HistoryManager {
      *   the newest ({@link isNewestEntry}: an address typed) and the one before it is
      *   already the place landed on, the history steps back to it instead, as for a flip
      *   that replaces its place, so the same screen is not two stops for Back;
-     * - a flip that replaces the place it left ({@link isSupersedeUpdate}), landed on
-     *   another place: when the entry before the one on screen is already that place
-     *   ({@link entryBefore}), the history steps back to it ({@link returnTo}) and the
+     * - a flip that replaces a place - the one it leaves, or the one its intent named -
+     *   landed on another place ({@link isSupersedeUpdate}): walking back over the
+     *   entries before the one on screen ({@link placesBefore}) while they are that
+     *   place or under it, when the next one is the place landed on, the history steps
+     *   back to it ({@link returnTo}), leaving the entries it steps over marked, and the
      *   address is written over it if it differs; otherwise the address is written over
      *   the entry on screen. Landed on the same place, it is written over the entry on
      *   screen.
@@ -407,12 +434,12 @@ export class HistoryManager {
     }
 
     /**
-     * What is known of the entry before the one on screen - its place at least - or
-     * `undefined` when nothing is. For a history manager that keeps entries; the
-     * default knows nothing, so a flip that replaces the place it left writes over the
-     * entry on screen.
+     * The places of the entries before the one on screen, nearest first - as many as are
+     * known, up to {@link PLACES_BEFORE} - or `undefined` when nothing is. Places only,
+     * never a query. For a history manager that keeps entries; the default knows
+     * nothing, so a flip that replaces the place it left writes over the entry on screen.
      */
-    protected entryBefore(): HistoryEntry | undefined {
+    protected placesBefore(): readonly string[] | undefined {
         return undefined
     }
 
@@ -427,14 +454,14 @@ export class HistoryManager {
     }
 
     /**
-     * Steps back to the entry before the one on screen, which is already the place of
-     * `entry` - the query as it travels - and leaves the entry it steps back from
-     * marked, so that Forward does not reopen it: reached again, by Forward or any other
-     * way, the manager steps back over it and tells the application only of the entry
-     * it lands on. Once back, {@link settleReturn}. For a history
-     * manager that keeps entries; the default writes `entry` over the one on screen.
+     * Steps back `steps` entries, to one that is already the place of `entry` - the
+     * query as it travels - and leaves each entry it steps back from marked, so that
+     * Forward does not reopen them: reached again, by Forward or any other way, the
+     * manager steps back over them and tells the application only of the entry it lands
+     * on. Once back, {@link settleReturn}. For a history manager that keeps entries; the
+     * default writes `entry` over the one on screen.
      */
-    protected returnTo(entry: HistoryEntry): void {
+    protected returnTo(entry: HistoryEntry, steps: number): void {
         this.writeEntry(entry, true)
     }
 
@@ -465,6 +492,25 @@ export class HistoryManager {
         if (stateChanged || formChanged) {
             this.writeEntry(entry, true)
         }
+    }
+
+    /**
+     * How many entries back the nearest entry of `destination` is, when every entry in
+     * between is `scope` or a place under it; `0` when there is none, or nothing is known.
+     */
+    private stepsBackTo(destination: string, app: Application, scope: Place | undefined): number {
+        const before = this.placesBefore() ?? []
+        for (let i = 0; i < before.length; i++) {
+            if (before[i] === destination) {
+                return i + 1
+            }
+            const place = placeNamed(app, before[i])
+            // `place.contains(scope)`: the place is the scope, or under it
+            if (!scope || !place || !place.contains(scope)) {
+                return 0
+            }
+        }
+        return 0
     }
 
     /** The state on screen, in plain text, in the form `path?query`. */
@@ -498,13 +544,13 @@ export class HistoryManager {
         const stateChanged = !samePlace || address.query !== wasQuery
         const formChanged = this.isEnvelope(onScreen.query) !== this.isEnvelope(encoded)
 
-        // A flip that replaces its place, and a redirect on an entry the browser has just
-        // added - an address typed, a link followed - with nothing after it to lose
-        const stepBack = window.supersede || (redirectAsked && this.isNewestEntry())
-        if (stepBack && !samePlace) {
-            const before = this.entryBefore()
-            if (before?.path === address.path) {
-                this.returnTo({ path: address.path, query: encoded })
+        // A flip that replaces a place, over the entries of that place; and a redirect on
+        // an entry the browser has just added - an address typed, a link followed - with
+        // nothing after it to lose, to the entry right before it
+        if (!samePlace && (window.supersede || (redirectAsked && this.isNewestEntry()))) {
+            const steps = this.stepsBackTo(address.path, window.app, window.supersede ? window.scope : undefined)
+            if (steps > 0) {
+                this.returnTo({ path: address.path, query: encoded }, steps)
                 return
             }
         }

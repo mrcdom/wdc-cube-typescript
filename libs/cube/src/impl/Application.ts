@@ -16,7 +16,7 @@ import {
     FOLLOW_UPDATE,
     HistoryManager,
     REDIRECT_UPDATE,
-    SUPERSEDE_UPDATE,
+    supersedeUpdate,
     type HistoryUpdateOptions
 } from './HistoryManager.js'
 import { FlipContext } from './FlipContext.js'
@@ -59,6 +59,15 @@ async function following(app: Application, mode: 'follow' | 'redirect', run: () 
     } finally {
         FOLLOWING_ADDRESS.delete(app)
     }
+}
+
+/**
+ * The place `app` names `name`: one of its places, or its root. Internal to the package:
+ * what a history manager compares the places of its entries with.
+ */
+export function placeNamed(app: Application, name: string): Place | undefined {
+    const places = (app as unknown as { __placeMap: Map<string, Place> }).__placeMap
+    return places.get(name) ?? (name === app.rootPlace.name ? app.rootPlace : undefined)
 }
 
 /**
@@ -293,10 +302,10 @@ export class Application implements IPresenterOwner {
      */
     public async flip(
         place: Place,
-        args?: { params?: Record<string, ValidParamTypes>; attrs?: Record<string, unknown>; replace?: boolean }
+        args?: { params?: Record<string, ValidParamTypes>; attrs?: Record<string, unknown>; replace?: boolean | Place }
     ) {
         const intent = this.newFlipIntent(place)
-        intent.replace = args?.replace === true
+        intent.replace = args?.replace ?? false
 
         if (args?.params) {
             for (const [name, value] of Object.entries(args.params)) {
@@ -356,6 +365,8 @@ export class Application implements IPresenterOwner {
         // Taken first, before a rehearsal or a joined flip can see it
         const followingAddress = FOLLOWING_ADDRESS.get(this)
         FOLLOWING_ADDRESS.delete(this)
+        // The place a flip that replaces "the place it leaves" replaces
+        const leaving = this.__lastPlace
 
         const probe = this[FLIP_PROBE]
         if (probe && !this.__rehearsing) {
@@ -412,7 +423,8 @@ export class Application implements IPresenterOwner {
                     //
                     // One whose intent - as it started, or as a redirect left it - replaces
                     // the place it leaves does not leave that place as a stop for Back.
-                    const replacing = intent.replace || context.targetIntent.replace
+                    const replace = context.targetIntent.replace || intent.replace
+                    const replacing = replace === false ? undefined : replace === true ? (leaving ?? null) : replace
                     this.updateHistory(this.historyOptionsOf(followingAddress, committed, context.level > 0, replacing))
                 }
             } finally {
@@ -436,7 +448,7 @@ export class Application implements IPresenterOwner {
         following: 'follow' | 'redirect' | undefined,
         committed: boolean,
         redirected: boolean,
-        replacing: boolean
+        replacing: Place | null | undefined
     ): HistoryUpdateOptions | undefined {
         // A failed attempt republishes where the application still is: no flip
         // landed, and a move elsewhere is still a move
@@ -444,7 +456,7 @@ export class Application implements IPresenterOwner {
             return following ? BACKGROUND_UPDATE : undefined
         }
         if (!following) {
-            return replacing ? SUPERSEDE_UPDATE : FLIP_UPDATE
+            return replacing === undefined ? FLIP_UPDATE : supersedeUpdate(replacing ?? undefined)
         }
         return following === 'redirect' || redirected ? REDIRECT_UPDATE : FOLLOW_UPDATE
     }

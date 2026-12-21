@@ -6,7 +6,14 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-import { Application, HistoryManager, Place, type HistoryEntry, type HistoryUpdateOptions } from 'wdc-cube'
+import {
+    Application,
+    HistoryManager,
+    PLACES_BEFORE,
+    Place,
+    type HistoryEntry,
+    type HistoryUpdateOptions
+} from 'wdc-cube'
 
 /** How a {@link TestHistoryManager} publishes. */
 export interface TestHistoryOptions {
@@ -224,8 +231,12 @@ export class TestHistoryManager extends HistoryManager {
         return this.entryAt(this.__index)
     }
 
-    protected override entryBefore(): HistoryEntry | undefined {
-        return this.__index > 0 ? this.entryAt(this.__index - 1) : undefined
+    protected override placesBefore(): readonly string[] {
+        const places: string[] = []
+        for (let i = this.__index - 1; i >= 0 && places.length < PLACES_BEFORE; i--) {
+            places.push(this.entryAt(i).path)
+        }
+        return places
     }
 
     protected override isNewestEntry(): boolean {
@@ -242,9 +253,11 @@ export class TestHistoryManager extends HistoryManager {
         }
     }
 
-    protected override returnTo(entry: HistoryEntry): void {
-        this.__entries[this.__index].superseded = true
-        this.__index--
+    protected override returnTo(entry: HistoryEntry, steps: number): void {
+        for (let i = 0; i < steps; i++) {
+            this.__entries[this.__index - i].superseded = true
+        }
+        this.__index -= steps
         this.settleReturn(entry)
     }
 

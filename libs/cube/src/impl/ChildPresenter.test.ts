@@ -304,6 +304,18 @@ describe('a child presenter', () => {
         expect(app.log).not.toContain('answer applied')
     })
 
+    it('drops, with dropDelivery, its own deliver in flight under a key', async () => {
+        const { app, filter } = await atScreen()
+        const answer = deferred()
+
+        const delivered = filter.deliver('options', answer.promise, () => app.log.push('answer applied'))
+        filter.dropDelivery('options')
+        answer.resolve()
+        await delivered
+
+        expect(app.log).not.toContain('answer applied')
+    })
+
     it('runs a load in steps (loadInSteps), and stops it once the owner is released', async () => {
         const { app, filter } = await atScreen()
         const first = deferred()

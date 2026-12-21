@@ -135,13 +135,16 @@ export function deliverAnswer<T>(
         }
     }
     const handOver = (fn: (...args: any[]) => any, arg: unknown) =>
-        queue.run(me, name, () => {
-            if (current()) {
-                done()
-                return runGuarded(me, name, fn, [arg], BACKGROUND_UPDATE)
-            }
-            return undefined
-        })
+        // One dropped meanwhile, or replaced, does not even take a turn
+        current()
+            ? queue.run(me, name, () => {
+                  if (current()) {
+                      done()
+                      return runGuarded(me, name, fn, [arg], BACKGROUND_UPDATE)
+                  }
+                  return undefined
+              })
+            : Promise.resolve()
 
     let pending: PromiseLike<T>
     try {
@@ -159,6 +162,15 @@ export function deliverAnswer<T>(
             await handOver(handle, caught)
         }
     )
+}
+
+/**
+ * Drops the `deliver` of `me` in flight under `key`: its answer, or its failure, is not
+ * applied when it arrives. Opens no turn and publishes nothing; with nothing in flight
+ * under the key, it does nothing.
+ */
+export function dropDelivery(me: IPresenter, key: string): void {
+    DELIVERIES.get(me)?.delete(key)
 }
 
 /**

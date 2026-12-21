@@ -18,6 +18,7 @@ import {
     AlertSeverity,
     mkAction,
     deliverAnswer,
+    dropDelivery,
     runLoad,
     type LoadBody,
     type DeliverAnswer
@@ -166,6 +167,11 @@ export class Presenter<S extends Scope, OWNER extends IPresenterOwner = IPresent
                   answerOrApply as (value: T) => unknown,
                   applyOrFail as ((caught: unknown) => unknown) | undefined
               )
+    }
+
+    /** Drops the `deliver` in flight under `key`: see `CubePresenter.dropDelivery`. */
+    public dropDelivery(key: string): void {
+        dropDelivery(this, key)
     }
 
     /**

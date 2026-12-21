@@ -87,6 +87,9 @@ decorator plugin in Babel BREAKS it.
 - `this.deliver(key?, answer, apply, fail?)`: `answer` is a promise or a function that makes
   the requests, awaiting one after another outside the turns, and returns what `apply`
   writes. Under a key, only the last one asked for is applied. `loadInSteps` is deprecated.
+- `this.dropDelivery(key)`: drops the keyed `deliver` in flight (answer and failure), with no
+  turn and no publish - a search cleared, a selection taken away. Not
+  `deliver(key, Promise.resolve(), () => undefined)`.
 - History entries, decided by the framework with nothing to ask for: the end of a `deliver`'s
   `apply`, and of a flip that follows the browser (Back, Forward, an address typed or
   opened), write the address over the entry while the place stays the same, so a value the

@@ -23,6 +23,7 @@ import {
     type AlertSeverity,
     mkAction,
     deliverAnswer,
+    dropDelivery,
     runLoad,
     type LoadBody,
     type DeliverAnswer
@@ -195,6 +196,17 @@ export class CubePresenter<A extends Application, S extends Scope> implements IC
                   answerOrApply as (value: T) => unknown,
                   applyOrFail as ((caught: unknown) => unknown) | undefined
               )
+    }
+
+    /**
+     * Drops the `deliver` in flight under `key`: its answer, or its failure, is not
+     * applied when it arrives - a search cleared, a selection taken away, a load for an
+     * address the screen has left. It opens no turn and publishes nothing, so it can be
+     * called from anywhere, inside an action or not; with nothing in flight under the
+     * key, it does nothing. A `deliver` asked for under the key afterwards runs as usual.
+     */
+    public dropDelivery(key: string): void {
+        dropDelivery(this, key)
     }
 
     /**

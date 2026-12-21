@@ -178,6 +178,13 @@ must show the first answer before the next one arrives applies it and starts the
 next `deliver` from that `apply`. `loadInSteps`, from 1.7.0, is deprecated for
 this.
 
+`this.dropDelivery(key)` drops the `deliver` in flight under a key - a search
+cleared, a selection taken away - so neither its answer nor its failure is
+applied when it arrives. It opens no turn and publishes nothing, inside an
+action or not, and with nothing in flight it does nothing; a `deliver` asked for
+under the key afterwards runs as usual. It replaces the newer, empty `deliver`
+under the same key that did this before.
+
 The turn of a `deliver`'s `apply` is not a gesture's: it writes the address over
 the current history entry while the place stays the same, so a screen that
 completes its address once the answer arrives leaves one stop for Back, not two.

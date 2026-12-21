@@ -412,6 +412,9 @@ More items, organized for review: [references/review-checklist.md](references/re
       `loadInSteps` (deprecated). The `apply` writes the address over the current entry
       while the place stays the same: no republishing by hand, nor
       `updateHistory({ replace: true })` at the end;
+    - to drop the keyed load in flight (a search cleared, a selection taken away),
+      `this.dropDelivery(key)`: no turn, no publish. Not a newer empty
+      `deliver(key, Promise.resolve(), () => undefined)`;
     - a load the flip itself awaits, and a load inside an action, write directly: the flip
       or the action already holds the turn;
     - an action NEVER awaits another action, nor a `deliver`: the other one waits for this

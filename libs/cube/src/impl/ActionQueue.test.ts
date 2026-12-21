@@ -352,6 +352,65 @@ describe('deliver', () => {
         await home.deliver('page', Promise.resolve('4'), (value) => app.log.push(`page ${value}`))
         expect(app.log.at(-1)).toBe('page 4')
     })
+
+    it('drops, with dropDelivery, the answer and the failure in flight under a key, with no turn and no publish', async () => {
+        const { app, home } = await atHome()
+        const reported: string[] = []
+        app.unexpected = (message: string) => reported.push(message)
+        const page = answerOf<string>()
+        const failing = answerOf<string>()
+        const side = answerOf<string>()
+        const asked = app.history.asked
+        asked.length = 0
+        const redraws = home.redraws
+
+        const one = home.deliver('page', page.promise, (value) => app.log.push(`page ${value}`))
+        const two = home.deliver(
+            'search',
+            failing.promise,
+            () => app.log.push('search applied'),
+            () => app.log.push('search failed')
+        )
+        const other = home.deliver('side', side.promise, (value) => app.log.push(`side ${value}`))
+
+        home.dropDelivery('page')
+        home.dropDelivery('search')
+        // nothing in flight under the key: nothing to drop
+        home.dropDelivery('none')
+        expect(ActionQueue.singleton().busy).toBe(false)
+        expect(asked).toEqual([])
+
+        page.resolve('1')
+        failing.reject(new Error('late failure'))
+        side.resolve('2')
+        await Promise.all([one, two, other])
+
+        // only the one not dropped took a turn: one publish, one redraw
+        expect(app.log).toEqual(['side 2'])
+        expect(reported).toEqual([])
+        expect(asked).toEqual(['background'])
+        expect(home.redraws).toBe(redraws + 1)
+
+        // a deliver asked for under the key afterwards runs as usual
+        await home.deliver('page', Promise.resolve('3'), (value) => app.log.push(`page ${value}`))
+        expect(app.log.at(-1)).toBe('page 3')
+    })
+
+    it('lets dropDelivery be called from inside an action, dropping only what was in flight', async () => {
+        const { app, home } = await atHome()
+        const page = answerOf<string>()
+
+        const one = home.deliver('page', page.promise, (value) => app.log.push(`page ${value}`))
+        const clear = home.action(() => {
+            home.dropDelivery('page')
+            app.log.push('cleared')
+        })
+        clear()
+        page.resolve('1')
+        await one
+
+        expect(app.log).toEqual(['cleared'])
+    })
 })
 
 describe('loadInSteps', () => {

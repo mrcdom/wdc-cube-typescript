@@ -18,6 +18,7 @@ import {
     type IUpdateManager,
     mkAction,
     deliverAnswer,
+    dropDelivery,
     runLoad,
     type LoadBody,
     type DeliverAnswer
@@ -242,6 +243,11 @@ export abstract class ChildPresenter<O extends IChildOwner, S extends Scope> imp
                   answerOrApply as (value: T) => unknown,
                   applyOrFail as ((caught: unknown) => unknown) | undefined
               )
+    }
+
+    /** Drops the `deliver` of this child in flight under `key`: see `CubePresenter.dropDelivery`. */
+    public dropDelivery(key: string): void {
+        dropDelivery(this, key)
     }
 
     /**

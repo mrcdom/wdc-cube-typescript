@@ -250,6 +250,66 @@ A renderer needs neither. Scopes live in the presentation layer, compiled by
 `tsc`, and a view holds no decorator — which is why the SolidJS example
 configures no Babel decorator plugin.
 
+## Trying a version that is not published
+
+An application that tries a branch of the framework before it is on npm must end
+up with one copy of `wdc-cube` and of its view library, not two. `link:` gives it
+two: Node resolves the adapter's `react` or `solid-js`, and its `wdc-cube`, from
+the framework's folder, where the workspace installed its own. Two Reacts break
+hooks and give type errors by the hundred; two `wdc-cube`s keep two action
+queues and fail `instanceof`. `tsconfig` paths and the bundler's `dedupe` patch
+it one tool at a time. Two ways avoid it:
+
+**Packed tarballs.** Pack what the application uses, on the branch to try, and
+point the application at the tarballs, overriding every request for them —
+the adapter's peer `wdc-cube` included:
+
+```bash
+# in the framework
+pnpm compile
+pnpm --filter wdc-cube --filter wdc-cube-solid --filter wdc-cube-test pack --pack-destination ../tarballs
+```
+
+```yaml
+# the application's pnpm-workspace.yaml (npm: "overrides" in package.json)
+overrides:
+  wdc-cube: file:../tarballs/wdc-cube-1.8.0.tgz
+  wdc-cube-solid: file:../tarballs/wdc-cube-solid-1.8.0.tgz
+  wdc-cube-test: file:../tarballs/wdc-cube-test-1.8.0.tgz
+```
+
+A tarball carries no `node_modules`, so its peers come from the application.
+It is also what the registry would hand out, `files` and all. pnpm keeps the
+tarball its lockfile recorded, `--force` or not: after packing again under the
+same version, pack into a new folder (`--pack-destination ../tarballs/2`) and
+point the overrides there.
+
+**Injected folders (pnpm).** `file:` to the package's folder, with
+`dependenciesMeta.<package>.injected: true`, makes pnpm copy the folder into the
+application's `node_modules` and resolve its peers there, instead of linking
+it:
+
+```jsonc
+{
+  "dependencies": {
+    "wdc-cube": "file:../wdc-cube-typescript/libs/cube",
+    "wdc-cube-solid": "file:../wdc-cube-typescript/libs/cube-solid"
+  },
+  "dependenciesMeta": {
+    "wdc-cube": { "injected": true },
+    "wdc-cube-solid": { "injected": true }
+  }
+}
+```
+
+The copy is taken when it is installed, and a later `pnpm install`, `--force`
+or not, keeps it: compile the framework first, and after compiling it again
+remove the application's `node_modules` and install again.
+
+Both rely on the adapters declaring `react`, `react-dom`, `solid-js`,
+`@angular/*` and `wdc-cube` as `peerDependencies`, never as dependencies: that
+is what lets the application's own copy serve them, and it is kept so.
+
 ## A skill for coding agents
 
 [skills/cube-architecture](skills/cube-architecture/SKILL.md) is a

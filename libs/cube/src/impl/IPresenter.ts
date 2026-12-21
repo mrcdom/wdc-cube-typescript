@@ -94,11 +94,6 @@ export function mkAction<T extends (...args: any[]) => any>(me: IPresenter, fn: 
 }
 
 /**
- * Waits for `answer` outside the turns, then applies it as an action: in its own turn,
- * after any flip in progress, and not at all if the presenter was released meanwhile.
- * A rejection goes to `fail` the same way, or is reported through `unexpected`.
- */
-/**
  * What `deliver` waits for: an answer already asked for, or the function that asks.
  * A function may await as much as it needs, one request after another, and return
  * everything the `apply` writes; it runs outside the turns and writes nothing itself.
@@ -108,6 +103,12 @@ export type DeliverAnswer<T> = PromiseLike<T> | (() => PromiseLike<T>)
 /** The `deliver` waiting under each key of a presenter: a newer one under the same key replaces it. */
 const DELIVERIES = new WeakMap<IPresenter, Map<string, object>>()
 
+/**
+ * Waits for `answer` outside the turns, then applies it as an action: in its own turn,
+ * after any flip in progress, and not at all if the presenter was released meanwhile.
+ * A rejection goes to `fail` the same way, or is reported through `unexpected`. Under
+ * a `key`, only the last one asked for is applied; {@link dropDelivery} drops it.
+ */
 export function deliverAnswer<T>(
     me: IPresenter,
     key: string | undefined,

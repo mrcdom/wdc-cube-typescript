@@ -86,7 +86,9 @@ decorator plugin in Babel BREAKS it.
   action. Rule 19 of the skill.
 - `this.deliver(key?, answer, apply, fail?)`: `answer` is a promise or a function that makes
   the requests, awaiting one after another outside the turns, and returns what `apply`
-  writes. Under a key, only the last one asked for is applied. `loadInSteps` is deprecated.
+  writes. Under a key, only the last one asked for is applied. `loadInSteps` is deprecated;
+  where it remains, a load that stops (presenter released, newer load under the key) never
+  settles its step, so a `finally` in its body never runs - release elsewhere.
 - `this.dropDelivery(key)`: drops the keyed `deliver` in flight (answer and failure), with no
   turn and no publish - a search cleared, a selection taken away. Not
   `deliver(key, Promise.resolve(), () => undefined)`.
@@ -106,7 +108,11 @@ decorator plugin in Babel BREAKS it.
   writes over the browser's entry even when the place changes: that entry was never a state
   to visit, and Back and Forward afterwards neither stick nor erase. A redirect done before
   the flip, rewriting the address text in `newIntentFromString`, leaves no entry either. A
-  flip the application asks for adds one. An address with a name the application does not
+  flip the application asks for adds one. So a redirect writes over only when asked for
+  from inside `applyParameters` of a flip that follows the browser (the opening, an address
+  typed, Back, Forward); one made outside it - after `kickStart`, from an action - is an
+  ordinary flip that adds an entry, and Back gets stuck on the screen that redirects again.
+  The root's default screen is asked for from inside the root's `applyParameters`. An address with a name the application does not
   know (`#/store/nowhere`) keeps the screen as it is and its entry is replaced by the
   screen's address: the history steps back to the screen's entry when it is the one before,
   or writes over it - Back and Forward never stop on the same screen twice. The root's own

@@ -294,7 +294,12 @@ you when the rule applies to a new case.
     what it needs goes EXPLICITLY - the session guard that sends to login with
     `next = refusedIntent.toString()` is the typical case. Whoever refuses in the middle of
     the flip on behalf of someone else (a shell that validates the screen's role) receives
-    the intent as an argument, so it can redirect with it.
+    the intent as an argument, so it can redirect with it. Only a redirect asked for from
+    inside `applyParameters` of a flip that follows the browser (the opening, an address
+    typed, Back, Forward) writes over the browser's entry; one made outside it - after
+    `kickStart`, from an action - is an ordinary flip and adds an entry, and Back sticks on
+    the screen that redirects again. The root's default screen is asked for from inside the
+    root's `applyParameters`, never after `kickStart`.
 12. **A dialog presenter clears the slot on the way out**:
     `release() { this.dialogSlot(undefined); super.release() }`. Without it the dialog
     stays drawn after the place has left the path. A form or dialog that, once saved,

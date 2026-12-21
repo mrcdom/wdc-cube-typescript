@@ -93,6 +93,9 @@ rest is a suggestion.
       goes explicitly (the login's `next`). Whoever refuses on behalf of another screen
       (`allowEntry`) receives the intent as an argument.
       *Symptom: a refused link or an old address loses the company/filter it carried.*
+- [ ] The root's redirect on opening (to the sign-in, to a default screen) is asked for
+      from inside its `applyParameters`, not after `kickStart`. *Symptom: after opening
+      the app, Back is stuck on the default screen.*
 - [ ] Dialog presenter clears the slot in `release()`.
 - [ ] A form or dialog that, once saved, flips to another place (the list, the record
       created) flips with `{ replace: true }`. *Symptom: Back from the list or the record

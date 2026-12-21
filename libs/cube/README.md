@@ -176,7 +176,10 @@ Under a key, only the last `deliver` asked for is applied: an older answer, or i
 failure, is dropped, so an old answer never writes over a new one. A screen that
 must show the first answer before the next one arrives applies it and starts the
 next `deliver` from that `apply`. `loadInSteps`, from 1.7.0, is deprecated for
-this.
+this. Where it is still used, mind that a load that stops - its presenter released,
+a newer load under its key - leaves the step it stopped at unsettled for good: the
+body never resumes, so a `finally` in it never runs. What the body holds is
+released elsewhere (`release()`).
 
 `this.dropDelivery(key)` drops the `deliver` in flight under a key - a search
 cleared, a selection taken away - so neither its answer nor its failure is
@@ -393,6 +396,14 @@ visit: left behind, Back would land on it only to be redirected again, pushing
 away what Forward had. A redirect done before the flip, rewriting the address
 text in `newIntentFromString`, leaves no entry either. A flip the application
 asks for adds an entry, as before, redirected or not.
+
+So a redirect writes over the entry the browser is on only when it is asked for
+from inside the `applyParameters` of a flip that follows the browser - the
+opening, an address typed, Back, Forward. One made outside it - after `kickStart`
+returns, say, or from an action - is an ordinary flip and adds an entry: Back
+returns to the screen it left, which redirects again, and Back is stuck there. A
+root that sends the reader to a default screen when it opens asks for that flip
+from inside its `applyParameters`, not after `kickStart`.
 
 An address with a name the application does not know - a stale or mistyped link,
 `#/store/nowhere` - keeps the reader where they are, as they are: the screen is not

@@ -534,6 +534,26 @@ describe('loadInSteps', () => {
         expect(app.log).toEqual(['slow: in', 'slow: done'])
     })
 
+    it('never settles the step it stopped at, so a finally in its body does not run', async () => {
+        const { app, home } = await atHome()
+        const answer = answerOf<string>()
+
+        const loading = home.loadInSteps(async (step) => {
+            try {
+                app.log.push(await step(answer.promise))
+            } finally {
+                app.log.push('finally')
+            }
+        })
+        await app.flip(Places.SLOW)
+        answer.resolve('for a screen that is gone')
+        await loading
+        await new Promise((resolve) => setTimeout(resolve, 0))
+
+        // the load settled; its body is left waiting on the step for good
+        expect(app.log).toEqual(['slow: in', 'slow: done'])
+    })
+
     it('lets the last load under a key win: an older one stops at its next step', async () => {
         const { app, home } = await atHome()
         const old = answerOf<string>()

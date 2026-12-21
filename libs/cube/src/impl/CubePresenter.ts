@@ -228,7 +228,10 @@ export class CubePresenter<A extends Application, S extends Scope> implements IC
      *     })
      *
      * @deprecated Since 1.8.0: give `deliver` a function that makes the requests one after
-     * another and returns what `apply` writes, under a key for the last one to win.
+     * another and returns what `apply` writes, under a key for the last one to win. A load
+     * that stops - its presenter released, a newer load under the key - leaves the step it
+     * stopped at unsettled for good, so a `finally` in its body never runs: release what it
+     * holds elsewhere (`release()`), not there.
      */
     public loadInSteps(body: LoadBody): Promise<void>
     public loadInSteps(key: string, body: LoadBody): Promise<void>

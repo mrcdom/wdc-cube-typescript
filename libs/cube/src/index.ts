@@ -13,15 +13,14 @@ export { ReflectionUtils } from './impl/utils/ReflectionUtils.js'
 export { SingletonServices, type ServiceLike } from './impl/utils/SingletonServices.js'
 
 // :: Cube
-export { Place, type PlaceCreator, type PresenterFactory } from './impl/Place.js'
+export { Place, type PresenterFactory } from './impl/Place.js'
 export { CubeKeys } from './impl/CubeKeys.js'
 export { FlipIntent } from './impl/FlipIntent.js'
-export { HistoryManager } from './impl/HistoryManager.js'
-export type { HistoryUpdateOptions } from './impl/HistoryManager.js'
+export { HistoryManager, PLACES_BEFORE } from './impl/HistoryManager.js'
+export type { HistoryEntry, HistoryUpdateOptions } from './impl/HistoryManager.js'
 export { PageHistoryManager } from './impl/PageHistoryManager.js'
 export type { HistoryCodec } from './impl/HistoryCodec.js'
 export {
-    action,
     defaultInstrumentation,
     Observable,
     observe,
@@ -39,7 +38,6 @@ export { ApplicationPresenter } from './impl/ApplicationPresenter.js'
 export { Scope, type ScopeConstructor, type IScope } from './impl/Scope.js'
 export { untracked } from './impl/ScopeJournal.js'
 export { ScopeUtils } from './impl/ScopeUtils.js'
-export { CubeBuilder, type CubeTree } from './impl/CubeBuilder.js'
 export { createViewRegistry, type ViewRegistry } from './impl/ViewRegistry.js'
 export { ObservableArray } from './impl/ObservableArray.js'
 export { CallbackManager } from './impl/CallbackManager.js'
@@ -56,8 +54,6 @@ export type {
     IPresenterOwner,
     IUpdateManager,
     AlertSeverity,
-    LoadStep,
-    LoadBody,
     DeliverAnswer
 } from './impl/IPresenter.js'
 

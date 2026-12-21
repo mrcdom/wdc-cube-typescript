@@ -102,8 +102,7 @@ publishes history when it finishes. That means an action never rejects into its
 caller — convenient in a view, and a trap in a test, which should watch
 `unexpected` if it wants failures to be loud. The report names the method; a
 lambda, which has no name, takes one as the second argument
-(`this.action(() => ..., 'onReset')`). `@action()` is the older decorator
-form of the same thing and still works.
+(`this.action(() => ..., 'onReset')`).
 
 **Observed fields mark the scope for you.** `@Observable` on a scope class turns
 every `@observe()` field into an accessor that calls `update()` when the value
@@ -175,8 +174,14 @@ this.deliver('page', async () => {
 Under a key, only the last `deliver` asked for is applied: an older answer, or its
 failure, is dropped, so an old answer never writes over a new one. A screen that
 must show the first answer before the next one arrives applies it and starts the
-next `deliver` from that `apply`. `loadInSteps`, from 1.7.0, is deprecated for
-this.
+next `deliver` from that `apply`.
+
+`this.dropDelivery(key)` drops the `deliver` in flight under a key - a search
+cleared, a selection taken away - so neither its answer nor its failure is
+applied when it arrives. It opens no turn and publishes nothing, inside an
+action or not, and with nothing in flight it does nothing; a `deliver` asked for
+under the key afterwards runs as usual. It replaces the newer, empty `deliver`
+under the same key that did this before.
 
 The turn of a `deliver`'s `apply` is not a gesture's: it writes the address over
 the current history entry while the place stays the same, so a screen that
@@ -185,6 +190,107 @@ An ordinary update folded into the same publish, a gesture's or a flip's, keeps
 its entry when it moved the address; one that moved nothing — the end of an action
 that wrote nothing there, a callback of the view such as a map telling it has
 mounted — does not count, and is never a reason for a second entry.
+
+A flip is not folded with a gesture right after it, though. The flip waiting out
+the 16 ms debounce is published on its own before an ordinary update that moves
+the address again: a filter clicked on the first frame of the screen a menu
+opened is a step of its own, and Back undoes the filter before it leaves the
+screen. What completes the flip's address - its first load by `deliver` - and
+what moves nothing still join the flip's entry.
+
+**A flip can replace the place it leaves.** A form, once saved, goes to the list
+it was opened from or to the record it created, and should not be a stop for Back.
+One option says so - on the intent, `intent.replace = true`, or on the flip,
+`this.flip(place, { params, replace: true })` and `keys.flip({ replace: true })` -
+and the framework decides how, so the screen need not know how the reader got to
+the form:
+
+- when the entry before the one on screen is already the place the flip lands on
+  (list → form → saved), the history steps back to it and writes the address over
+  it if it differs: one entry, the list, and Back leaves it;
+- otherwise (list → new → saved, landing on the record created; or a form reached
+  by an address typed), the address is written over the form's entry: list →
+  record;
+- landed on the same place, it is written over the entry on screen.
+
+```ts
+public async save() {
+    const created = await this.service.create(this.scope.form)
+    const record = new CustomerDetailKeys(this.app)
+    record.id = created.id
+    await record.flip({ replace: true })
+}
+```
+
+The browser keeps the entries after the one it steps back to - only a push
+discards them - so the form's entry is still there, ahead. It is marked before the
+step back, and Forward reaching it steps back over it at once, without telling the
+application: Forward does not reopen the form, and the screen does not change. The
+entry goes for good with the next push. What is left is the browser's, and no page
+can change it: the Forward button stays enabled until then, and pressing it shows
+the form's address in the bar for an instant. A page can drop the entries ahead
+only by pushing one, which would add the very entry this avoids. The step back is asynchronous in the
+browser; what is published meanwhile - a gesture, another flip - is written once
+it lands, and the application is not told of a move it made itself.
+
+**A flip can replace more than the place on screen.** `replace: true` replaces the
+place the flip leaves, with everything under it: entries of that place right before
+the one on screen - a record's tabs, if they were pushed - are stepped over as well.
+A place instead of `true` replaces that place, with everything under it: a delete
+dialog over a record, confirmed, replaces the record, and one flip goes back over
+the dialog, the record and its tabs to the list they were opened from.
+
+```ts
+protected async onConfirm() {
+    await this.service.delete(this.scope.id)
+    await new OrdersKeys(this.app).flip({ replace: OrderDetailKeys.place })
+}
+```
+
+The rule: walking back from the entry on screen over entries of the replaced place
+(or under it), when the next entry is the place landed on, the history steps back to
+it - one entry at a time, marking each one it leaves, so that Forward steps back over
+all of them; an entry of any other place in between stops the walk, and the address
+is written over the entry on screen instead. Which place a flip replaces is the
+application's to say, not the framework's to guess: from the history alone,
+list → record → delete → list and record → list → new → record have the same
+shape, and only in the first is the place in between gone - stepping back over the
+list in the second would take it out of Back.
+
+To know the entries before the one on screen, which the browser does not tell,
+`PageHistoryManager` keeps the places of up to 32 entries before it in the state of
+each entry it writes (`PLACES_BEFORE`; places only, a sealed query stays sealed),
+and gives an entry typed or reached by a link those places when the application
+follows it. The stamps stay with the entries across a reload, and so does the page:
+by the HTML standard a reload gives the document's fragment and `pushState` entries
+the new document, so F5 on a form, then save, steps back to the list in the page
+as without the reload - measured in Chromium, Firefox and WebKit. Wherever nothing
+is known of the entries before - the first entry of a page opened by a link, an
+entry an older build wrote - the address is written over the entry on screen, and
+the entries before it stay stops for Back: the History API does not show a page the
+entries before it, and a document opened by a full navigation finds no state on its
+first entry. A page loaded onto an entry left behind - a session restored there -
+steps back over it before the application opens (`kickStart` waits for it), so the
+place it left is not drawn. The browser's cache of pages never restores a page
+onto an entry left behind in Chromium, which restores a page only onto the entry it
+was put away on (the framework always steps off an entry it leaves behind, so the
+page is never put away there); a traversal onto one loads the page, and the step
+above applies - measured. A browser may, by the standard, restore a page onto
+another of its entries, with a `popstate` before or after the `pageshow`: the
+`popstate` steps back over an entry left behind as any other. A page put away with a
+step back on its way drops that step when it is restored, whichever event comes
+first, instead of taking the `popstate` for its landing or letting its timer write
+over the entry it is restored on.
+
+The browser takes those steps asynchronously, one entry at a time, and the manager
+waits up to a second for each. A step that has not landed by then is given up: the
+address is written over the entry on screen, as when nothing is known of the
+entries before, and a step that lands later is taken for a Back of the reader's
+own, which the application follows.
+
+A `PageHistoryManager` whose application was
+released - an old page module still listening after a hot reload - does nothing
+when the history moves, so it never steps back a second time.
 
 **A segment of a screen can have a presenter of its own.** A tab, a filter bar or
 a selector extends `ChildPresenter<Owner, Scope>`, with no place: the presenter on
@@ -329,8 +435,49 @@ started the turn: at the end of a `deliver`'s `apply`, and of a flip that follow
 the browser - Back, Forward, an address typed or opened - since the browser is
 already on that entry. There it writes over the entry on the same place but gives
 way to an ordinary update folded into the same publish that moved the address, a
-gesture's or a flip's. A flip the application asks for adds an entry, as before. A history manager of
-one's own tells these updates apart with the protected `isBackgroundUpdate(options)`.
+gesture's or a flip's. A flip that followed the browser and ended in a redirect -
+one a presenter asked for from inside `applyParameters`: a root or a concept that
+sends the reader to its default screen, a screen without permission, the sign-in,
+and the flip the root asks for while the application opens - writes over the
+browser's entry even when the place changes. That entry was never a state one can
+visit: left behind, Back would land on it only to be redirected again, pushing
+away what Forward had. When the entry was just added - an address typed, a link
+followed - and the entry before it is already the place the redirect lands on (a
+concept typed over its own default screen), the history steps back to that entry
+instead, as for a flip that replaces its place, so the same screen is not two stops
+for Back; reached by Back or Forward, the entry is written over, since stepping
+back would hide what Forward had. A redirect done before the flip, rewriting the address
+text in `newIntentFromString`, leaves no entry either. A flip the application
+asks for adds an entry, as before, redirected or not.
+
+So a redirect writes over the entry the browser is on only when it is asked for
+from inside the `applyParameters` of a flip that follows the browser - the
+opening, an address typed, Back, Forward. One made outside it - after `kickStart`
+returns, say, or from an action - is an ordinary flip and adds an entry: Back
+returns to the screen it left, which redirects again, and Back is stuck there. A
+root that sends the reader to a default screen when it opens asks for that flip
+from inside its `applyParameters`, not after `kickStart`.
+
+An address with a name the application does not know - a stale or mistyped link,
+`#/store/nowhere` - keeps the reader where they are, as they are: the screen is not
+opened again, and the parameters typed with the name are ignored. It is published
+as a redirect to where the reader is: typed on the screen on display, the history
+steps back to the screen's entry (the entry typed stays ahead, and Forward steps
+back over it); reached by Back or Forward, or opened on, its entry is written
+over. Back and Forward never stop on the same screen twice. The root's
+own name (`/`) is the root's, as the empty address is, whether `setPlaces` lists
+the root or not. A history manager of one's
+own tells these updates apart with the protected `isBackgroundUpdate(options)`,
+`isRedirectUpdate(options)`, `isSupersedeUpdate(options)` and
+`isFlipUpdate(options)` — or, when it keeps entries, takes the whole rule from
+`HistoryManager`: `foldUpdate` folds an update into the window waiting to be
+published, `publishFolded` publishes it, and it supplies `entryOnScreen()` and
+`writeEntry(entry, replace)` (and `addressOf`, to read the intent another way);
+for a flip that replaces a place, `placesBefore()`, `isNewestEntry()` and
+`returnTo(entry, steps)`, which ends with `settleReturn(entry)` once back. `PageHistoryManager`
+and the `TestHistoryManager` of `wdc-cube-test` are both written so. These protected
+methods carry no compatibility guarantee: they may change in a minor version, as
+the rule does.
 
 Pressing Back onto an address sealed under the codec that was just replaced
 gives `undefined` from `decode`, and the place opens in its default state,
@@ -375,11 +522,48 @@ and the timestamp are already in the clear, so the increment is small.
 | Utilities | `Logger`, `SingletonServices`, `ReflectionUtils`, the `NOOP_*` constants |
 | Types | `IPresenter`, `ICubePresenter`, `IChildOwner`, `IUpdateManager`, `AlertSeverity`, `IScope` |
 
-**Deprecated, kept for existing applications:** `CubeBuilder` (`build`,
-`lazyBuild`), `Place.creator` and `Place.UNKNOWN` — the route table and the
-`Places` table it filled. A keys class declaring `static readonly place =
-Parent.place.child(segment, factory)` replaces all three, and `setPlaces` takes
-the list of those places.
+## Migrating to 2.0.0
+
+2.0.0 removes what 1.x deprecated. What was not removed keeps its shape, and gains
+the options and methods described above; a few behaviors changed, listed after the
+table.
+
+| Removed | Use instead |
+| --- | --- |
+| `CubeBuilder` (`build`, `lazyBuild`) and its `CubeTree` type | keys classes declaring `static readonly place = Parent.place.child(segment, factory)`, and `setPlaces([XxxKeys.place, ...])` in the root's constructor |
+| `Place.creator(ctor, places, name)` and the `PlaceCreator` type | the same: `Parent.place.child(segment, factory)`; `Place.create(name, ctor, parent)` still exists for a place built by hand |
+| `Place.UNKNOWN` (the placeholder of a `Places` table) | the keys classes' places; a test table that needs a placeholder makes one with `Place.createDetached('unset')` |
+| `loadInSteps(key?, body)`, with `LoadStep` and `LoadBody`, on `CubePresenter`, `ChildPresenter`, `Presenter` and `ApplicationPresenter` | `this.deliver(key, async () => { ... }, apply)`: the function awaits the requests one after another outside the turns, passes what it learned in local variables, and returns what `apply` writes; a screen that must show the first answer first starts the next `deliver` from that `apply` |
+| the `@action()` method decorator | `this.scope.onSave = this.action(this.onSave)` at the binding site (or `readonly onSave = this.action(() => ..., 'onSave')`) |
+
+A body of `loadInSteps` becomes a `deliver` function: what wrote to the scope
+between two steps moves into `apply`, and what it read from the scope before a
+request is read before the `deliver`, into a local. A `finally` that released
+something the load held moves to `release()`.
+
+What behaves differently:
+
+- **`FlipIntent.replace`, and the `replace` of `flip` and `keys.flip`, are
+  `boolean | Place`.** Code that reads the field as a boolean must allow for a place.
+- **`PageHistoryManager` writes `history.state.usr.wdcCube`** in each entry it
+  writes, for the places before it. An application that writes the state of the
+  `history` library for something else of its own must keep that key.
+- **The address `#/`, or the root's own name, opens the root**, which usually
+  redirects to the default screen. Before, it was taken for an unknown name and the
+  screen stayed. An unknown name no longer opens the screen again, and leaves no
+  entry.
+- **A history manager of one's own** inherits the rule the two of the framework
+  share, through protected methods (`foldUpdate`, `publishFolded`, `writeEntry`,
+  `placesBefore`, `returnTo`, `settleReturn`, `settling`, `isNewestEntry`,
+  `isFlipUpdate`, `isRedirectUpdate`, `isSupersedeUpdate`), and `PLACES_BEFORE` is
+  exported. They carry no compatibility guarantee: they may change in a minor
+  version, as the rule does. One that overrides only `update` behaves as before and
+  does not depend on them.
+- **`TestHistoryManager` (`wdc-cube-test`) keeps entries, as the browser does:**
+  `navigate()` adds one, assigning `location` writes over the entry on screen,
+  `back()` and `forward()` throw when there is nowhere to go, and `entries` and
+  `ahead` leave out the entries a flip with `replace` left behind (`allEntries`
+  keeps them).
 
 `wdc-cube/codec` is a separate entry point: `createHistoryCodec`, and the
 `HistoryKey`, `HistoryKeyVersion` and `HistoryCodecOptions` types. It is the only

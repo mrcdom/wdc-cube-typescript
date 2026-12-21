@@ -9,6 +9,9 @@ import { Scope } from './Scope.js'
 import { Observable, observe } from './decorators/index.js'
 import type { AlertSeverity } from './IPresenter.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 /**
  * A child presenter looks after a segment of its owner's screen. It redraws in the
  * owner's cycle, takes turns like the owner's actions, reports through the owner,
@@ -34,11 +37,11 @@ class MemoryHistory extends HistoryManager {
 //                └─ fine
 
 const Places = {
-    ROOT: Place.UNKNOWN,
-    SCREEN: Place.UNKNOWN,
-    SLOW: Place.UNKNOWN,
-    BROKEN: Place.UNKNOWN,
-    FINE: Place.UNKNOWN
+    ROOT: UNSET,
+    SCREEN: UNSET,
+    SLOW: UNSET,
+    BROKEN: UNSET,
+    FINE: UNSET
 }
 
 class ChildApp extends Application {
@@ -304,25 +307,16 @@ describe('a child presenter', () => {
         expect(app.log).not.toContain('answer applied')
     })
 
-    it('runs a load in steps (loadInSteps), and stops it once the owner is released', async () => {
+    it('drops, with dropDelivery, its own deliver in flight under a key', async () => {
         const { app, filter } = await atScreen()
-        const first = deferred()
-        const second = deferred()
+        const answer = deferred()
 
-        const loading = filter.loadInSteps('filter', async (step) => {
-            await step(first.promise)
-            app.log.push('first answer applied')
-            await step(second.promise)
-            app.log.push('second answer applied')
-        })
-        first.resolve()
-        await new Promise((r) => setTimeout(r, 0))
-        await app.flip(Places.SLOW)
-        second.resolve()
-        await loading
+        const delivered = filter.deliver('options', answer.promise, () => app.log.push('answer applied'))
+        filter.dropDelivery('options')
+        answer.resolve()
+        await delivered
 
-        expect(filter.isReleased).toBe(true)
-        expect(app.log).toEqual(['first answer applied', 'slow: in', 'slow: done'])
+        expect(app.log).not.toContain('answer applied')
     })
 
     it('runs an effect after the commit of the flip in progress, through the owner', async () => {

@@ -4,6 +4,9 @@ import { Application, CubePresenter, FlipIntent, ObservableArray, Place, Scope }
 import { TestHistoryManager } from './TestHistoryManager.js'
 import { UndoProbe, UndoProbeError } from './UndoProbe.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 // :: A small cube: root ── list ── detail
 //
 // The list is reused from one list to the next, which is where a failed flip can
@@ -12,9 +15,9 @@ import { UndoProbe, UndoProbeError } from './UndoProbe.js'
 // journal of the scopes brings it back.
 
 const Places = {
-    ROOT: Place.UNKNOWN,
-    LIST: Place.UNKNOWN,
-    DETAIL: Place.UNKNOWN
+    ROOT: UNSET,
+    LIST: UNSET,
+    DETAIL: UNSET
 }
 
 class Counter {

@@ -6,7 +6,6 @@
  * Source: https://github.com/mrcdom/wdc-cube-typescript
  */
 
-export { action } from './action.method-decorator.js'
 export {
     defaultInstrumentation,
     Observable,

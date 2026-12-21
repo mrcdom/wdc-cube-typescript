@@ -14,6 +14,9 @@ import { QueryStringBuilder } from './utils/QueryStringBuilder.js'
 import { Place } from './Place.js'
 import type { ScopeSlot } from './ScopeSlot.js'
 
+/** The place of an intent parsed from nothing: no place of any application. */
+const NOWHERE = Place.createDetached('unknown')
+
 export type ValidParamTypes = string | string[] | number | number[] | boolean | boolean[] | null
 
 export class FlipIntent extends Object {
@@ -29,7 +32,7 @@ export class FlipIntent extends Object {
             }
             return intent
         } else {
-            return new FlipIntent(Place.UNKNOWN)
+            return new FlipIntent(NOWHERE)
         }
     }
 
@@ -40,6 +43,36 @@ export class FlipIntent extends Object {
     private readonly parameters: Map<string, unknown>
 
     public readonly attributes: Map<string, unknown>
+
+    /**
+     * Whether this flip replaces the place it leaves, in the history: a form that, once
+     * saved, goes to the list it was opened from or to the record it created, and should
+     * not be a stop for Back. The framework decides how, so the screen need not know how
+     * the reader got to the form:
+     *
+     * - when the entry before the one on screen is already the place the flip lands on
+     *   (list → form → saved), the history steps back to it and writes the address over
+     *   it if it differs: one entry, the list, and Back leaves it. The form's entry is
+     *   still ahead, as the browser keeps it, but Forward steps back over it instead of
+     *   reopening the form;
+     * - otherwise (list → new → saved, landing on the record; or a form opened by an
+     *   address typed), the address is written over the form's entry.
+     *
+     * `true` replaces the place the flip leaves, with everything under it: entries of
+     * that place right before the one on screen (a record's tabs pushed one by one) are
+     * stepped over too. A place replaces that place instead, with everything under it,
+     * for a flip that leaves more than the place on screen: a delete dialog over a
+     * record, confirmed, replaces the record - `replace: RecordKeys.place` - and the
+     * history steps back over the dialog and the record to the list they were opened
+     * from. Which place a flip replaces is the application's to say: from the history
+     * alone, list → record → delete → list and record → list → new → record look the
+     * same, and only in the first is the place in between gone.
+     *
+     * Read for a top-level flip the application asks for, from the intent it starts
+     * with or the one a redirect on the way gives it; a flip that follows the browser
+     * already writes over the entry it is on. A failed flip publishes nothing new.
+     */
+    public replace: boolean | Place = false
 
     public constructor(step: Place) {
         super()
@@ -52,6 +85,7 @@ export class FlipIntent extends Object {
         const other = new FlipIntent(place)
         other.copyParametersFromIntent(this)
         other.copyAttributesFromIntent(this)
+        other.replace = this.replace
         return other
     }
 

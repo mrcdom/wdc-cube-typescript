@@ -73,6 +73,48 @@ a shared link. That is the state where nothing has been visited yet, and the one
 most likely to be wrong. Every token published is kept, so a test can assert
 what the address bar would have shown at each step.
 
+**It behaves as the browser does.** It keeps the entries — `entries`, what Back
+reaches, ending with the one on screen, and `ahead`, what Forward reaches —
+and decides what an update pushes, writes over or leaves alone by the same rule
+as `PageHistoryManager`: one method of `HistoryManager` that both use, so the two
+cannot diverge. `navigate(address)` is an address typed or a link followed: a new
+entry, and the application told. `back()` and `forward()` are the browser's
+buttons, and throw when there is nowhere to go.
+
+```ts
+const history = new TestHistoryManager('/store/home')
+// ...
+history.navigate('/store/customers') // a concept: it sends the reader to its list
+await settle()
+expect(history.entries).toEqual(['/store/home', '/store/customers/list'])
+
+history.back()
+await settle()
+expect(history.ahead).toEqual(['/store/customers/list'])
+```
+
+A flip that replaces the place it leaves (`FlipIntent.replace`) steps back to the
+entry before when it is already the place landed on, as the page does. The entry it
+steps back from stays in `allEntries` - the browser keeps it - but not in `entries`
+or `ahead`, and `forward()` onto it steps back over it, so the reader stays where
+they were:
+
+```ts
+// list → form → saved, back to the list
+expect(history.entries).toEqual(['/store/home', '/store/customers/list'])
+expect(history.ahead).toEqual([])
+expect(history.allEntries).toEqual(['/store/home', '/store/customers/list', '/store/customers/list/form'])
+```
+
+It knows the entries before exactly and steps back at once, where the page knows
+the places of the entries before from what it wrote into each entry's state and
+waits for the browser to step back, one entry at a time: a test of that drives
+`PageHistoryManager` in jsdom.
+
+Each update is published at once, so `entries` answer right after `settle()`.
+The page folds the updates of 16 ms into one publish; a test of what that window
+folds passes `{ debounce: 16 }` and waits it out, or calls `flush()`.
+
 **A codec does not make assertions unreadable.** Set `codec` and `token` and
 `tokens` stay plain, because that is what a test is asserting about — where the
 application went. `encodedToken` and `encodedTokens` expose what actually

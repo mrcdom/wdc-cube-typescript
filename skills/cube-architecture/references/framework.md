@@ -86,14 +86,57 @@ decorator plugin in Babel BREAKS it.
   action. Rule 19 of the skill.
 - `this.deliver(key?, answer, apply, fail?)`: `answer` is a promise or a function that makes
   the requests, awaiting one after another outside the turns, and returns what `apply`
-  writes. Under a key, only the last one asked for is applied. `loadInSteps` is deprecated.
+  writes. Under a key, only the last one asked for is applied. (`loadInSteps` is gone in
+  2.0.0: its body becomes such a function, the scope writes move into `apply`.)
+- `this.dropDelivery(key)`: drops the keyed `deliver` in flight (answer and failure), with no
+  turn and no publish - a search cleared, a selection taken away. Not
+  `deliver(key, Promise.resolve(), () => undefined)`.
 - History entries, decided by the framework with nothing to ask for: the end of a `deliver`'s
   `apply`, and of a flip that follows the browser (Back, Forward, an address typed or
   opened), write the address over the entry while the place stays the same, so a value the
   screen opens with costs neither Back nor Forward; an ordinary update in the same publish
   keeps its entry if it moved the address, and one that moved nothing does not count - a view
-  callback such as a map telling it mounted is an action like any other, nothing to choose. A flip the application asks for adds one. The one choice left to a
-  presenter is `updateHistory({ replace: true })`, after a gesture that completes the address.
+  callback such as a map telling it mounted is an action like any other, nothing to choose.
+  A flip is never folded with a gesture right after it: the flip waiting out the 16 ms
+  debounce is published first when an ordinary update moves the address again (a filter
+  clicked on the screen's first frame is its own Back step); its first `deliver` and what
+  moves nothing still join the flip's entry.
+  A flip that follows the browser and ends in a redirect (one asked for from inside
+  `applyParameters`: a root or a concept that sends the reader to its default screen, a
+  screen without permission, the sign-in; and the flip the root asks for while it opens)
+  writes over the browser's entry even when the place changes (typed over the screen it lands
+  on, the history steps back to that screen's entry instead): that entry was never a state
+  to visit, and Back and Forward afterwards neither stick nor erase. A redirect done before
+  the flip, rewriting the address text in `newIntentFromString`, leaves no entry either. A
+  flip the application asks for adds one. So a redirect writes over only when asked for
+  from inside `applyParameters` of a flip that follows the browser (the opening, an address
+  typed, Back, Forward); one made outside it - after `kickStart`, from an action - is an
+  ordinary flip that adds an entry, and Back gets stuck on the screen that redirects again.
+  The root's default screen is asked for from inside the root's `applyParameters`. An address with a name the application does not
+  know (`#/store/nowhere`) keeps the screen as it is and is published as a redirect to it:
+  typed, the history steps back to the screen's entry; reached by Back or Forward, it is
+  written over - Back and Forward never stop on the same screen twice. The root's own
+  name (`/`) is the root's, listed in `setPlaces` or not. The choices left to a presenter are
+  `updateHistory({ replace: true })`, after a gesture that completes the address, and a
+  flip that replaces the place it leaves (below).
+- A flip that replaces the place it leaves - a form saved, on its way to the list it came
+  from or to the record it created: `intent.replace = true`, `this.flip(place, { params,
+  replace: true })` or `keys.flip({ replace: true })`. The framework decides: when the entry
+  before the one on screen is already the place landed on (list → form → saved), the
+  history steps back to it and writes the address over it if it differs - one entry, the
+  list, and Back leaves it; otherwise (list → new → saved → record, or a form reached by an
+  address typed) the address is written over the form's entry. The screen does not need to
+  know how the reader got to the form. The form's entry stays ahead, as the browser keeps
+  it, but Forward steps back over it (the form does not reopen, the screen does not change),
+  and the next push removes it; the Forward button stays enabled until then - a browser
+  limitation: a page can drop the entries ahead only by pushing one. F5 on the form, then
+  save, works the same (a reload keeps the entries in the page, by the HTML standard). A
+  place instead of `true` replaces that place with everything under it - the record, from
+  its delete dialog: one flip steps back over the dialog and the record to the list. Use it for
+  every save that flips to another place; not for a flip the reader asked for (a menu, a
+  link), which is a step for Back. Use it for every close and cancel of a
+  dialog too, and write a record's tabs over the record's entry (`updateHistory({ replace:
+  true })`), so the record is one stop for Back and a deletion returns to the list.
 - `publishParameters(intent)`: each live presenter writes what it shows. The URL is the sum.
 - `this.updateHistory()`: republishes the URL from the state, without navigating. It is
   what you call after changing the state of your own place. It adds a history entry when
@@ -113,7 +156,7 @@ decorator plugin in Babel BREAKS it.
   `static readonly place = Parent.place.child(segment, factory)`, where the root keys hold
   `Place.ROOT` and the factory is usually `async` with a dynamic import of the presenter
   (a static one is an import cycle: the presenter imports its children's keys, which
-  extend its own). `CubeBuilder`, `Place.creator` and `Place.UNKNOWN` are deprecated.
+  extend its own). `CubeBuilder`, `Place.creator` and `Place.UNKNOWN` are gone in 2.0.0.
 - `RootPresenter extends ApplicationPresenter`: calls `this.setPlaces([XxxKeys.place, ...])`
   in the constructor (only the listed places can be reached by address; a repeated name
   is warned about) and `kickStart(RootKeys.place)` at startup. `kickStart` calls the root's
@@ -219,7 +262,7 @@ The action belongs to the presenter that builds it - its turn, its release, its
 actions of its own is a `ChildPresenter`. A lambda works as well as a method
 (`readonly onReset = this.action(() => ..., 'onReset')`); the second argument names it
 in error reports, since a lambda has no name of its own.
-`@action()` is the old form, and still works. `ScopeUtils.bind(scope, source)` binds in
+(The `@action()` decorator is gone in 2.0.0.) `ScopeUtils.bind(scope, source)` binds in
 bulk every `onSomething` to the method of the same name.
 
 A child presenter (`ChildPresenter`) guards its own: `this.action(this.onX)` is bound to
@@ -275,7 +318,14 @@ same time. A scope with no registered view is a blank screen.
 No DOM, no renderer, no mocking framework:
 
 - `TestHistoryManager(address)` - a writable `location` to start anywhere;
-  `token`/`tokens` keep every published address.
+  `token`/`tokens` keep every published address. It behaves as the browser: `entries`
+  (what Back reaches, ending with the one on screen) and `ahead` (what Forward reaches),
+  `navigate(address)` adds an entry as an address typed does, `back()`/`forward()`, and
+  the same push / write-over / step-back rule as `PageHistoryManager` (one method of
+  `HistoryManager` both use). An entry a flip that replaced its place left behind is in
+  `allEntries`, not in `entries` or `ahead`: `back()`/`forward()` step over it as the page
+  does. Each update is published at once; `{ debounce: 16 }` folds them as the page
+  does (`flush()` publishes now).
 - `settle()` - drains the batch of updates, repeating while there are any; throws if it
   never settles.
 - `presenterOf(app, place)` - the mounted presenter, typed, failing loudly.

@@ -72,7 +72,16 @@ export abstract class CubeKeys<A extends Application = Application> {
         return this._intent
     }
 
-    public flip(): Promise<void> {
+    /**
+     * Goes to the intent. `replace` makes this flip replace the place it leaves - or the
+     * place given, with everything under it - in the history: a form saved, on its way
+     * to the list or the record (see `FlipIntent.replace`); without it, the intent's own
+     * setting stands.
+     */
+    public flip(options?: { replace?: boolean | Place }): Promise<void> {
+        if (options?.replace !== undefined) {
+            this._intent.replace = options.replace
+        }
         return this._app.flipToIntent(this._intent)
     }
 

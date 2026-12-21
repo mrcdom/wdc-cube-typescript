@@ -10,6 +10,9 @@ import { CallbackManager } from './CallbackManager.js'
 import { ScopeUpdateManager } from './Presenter.js'
 import { Scope } from './Scope.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 /**
  * Regressions for the defects found while porting the framework to C#. Each
  * block names the behaviour it pins, not the bug, so it still reads right once
@@ -29,7 +32,17 @@ class MemoryHistory extends HistoryManager {
     public override update(app: Application, place: Place, options?: HistoryUpdateOptions): void {
         this.current = app.newFlipIntent(place).toString()
         this.published.push(this.current)
-        this.asked.push(this.isBackgroundUpdate(options) ? 'background' : options?.replace ? 'replace' : 'plain')
+        this.asked.push(
+            this.isRedirectUpdate(options)
+                ? 'redirect'
+                : this.isSupersedeUpdate(options)
+                  ? 'supersede'
+                  : this.isBackgroundUpdate(options)
+                    ? 'background'
+                    : options?.replace
+                      ? 'replace'
+                      : 'plain'
+        )
     }
 
     /** What a browser does on Back, Forward or an edited address. */
@@ -62,14 +75,14 @@ async function until(condition: () => boolean, rounds = 50) {
 //                     would send the reader elsewhere if it were asked again)
 
 const Places = {
-    ROOT: Place.UNKNOWN,
-    HUB: Place.UNKNOWN,
-    LEAF: Place.UNKNOWN,
-    SLOW: Place.UNKNOWN,
-    JUMP: Place.UNKNOWN,
-    BROKEN: Place.UNKNOWN,
-    GUARD: Place.UNKNOWN,
-    GUARD_BROKEN: Place.UNKNOWN
+    ROOT: UNSET,
+    HUB: UNSET,
+    LEAF: UNSET,
+    SLOW: UNSET,
+    JUMP: UNSET,
+    BROKEN: UNSET,
+    GUARD: UNSET,
+    GUARD_BROKEN: UNSET
 }
 
 class TestApp extends Application {
@@ -348,8 +361,9 @@ describe('Place ids', () => {
 // :: kickStart
 
 const KickPlaces = {
-    SAFE: Place.UNKNOWN,
-    TARGET: Place.UNKNOWN
+    SAFE: UNSET,
+    TARGET: UNSET,
+    CONCEPT: UNSET
 }
 
 class KickApp extends ApplicationPresenter<Scope> {
@@ -375,9 +389,36 @@ class PickyPresenter extends CubePresenter<KickApp, Scope> {
     }
 }
 
+/** A concept that is not a screen: it sends the reader to its default one, as `#/store` does. */
+class ConceptPresenter extends CubePresenter<KickApp, Scope> {
+    constructor(app: KickApp) {
+        super(app, new Scope())
+    }
+
+    public override async applyParameters(_intent: FlipIntent, _initialization: boolean, last?: boolean) {
+        if (last) {
+            await this.flip(KickPlaces.TARGET)
+            return false
+        }
+        return true
+    }
+}
+
 {
     KickPlaces.SAFE = Place.create('safe', PickyPresenter)
     KickPlaces.TARGET = Place.create('target', PickyPresenter)
+    KickPlaces.CONCEPT = Place.create('concept', ConceptPresenter)
+}
+
+/** A root that is not a screen either: opened at its own address, it goes to the safe place. */
+class RedirectingRootApp extends KickApp {
+    public override async applyParameters(intent: FlipIntent, initialization: boolean): Promise<boolean> {
+        if (initialization && this.newIntentFromString(this.historyManager.location).place === this.rootPlace) {
+            await this.flip(KickPlaces.SAFE)
+            return false
+        }
+        return true
+    }
 }
 
 /** A root whose initialization waits, as one fetching a session does. */
@@ -490,6 +531,109 @@ describe('the address a flip publishes', () => {
         expect(app.lastPlace).toBe(KickPlaces.SAFE)
         // the failed attempt as above; the way back is a move the application makes
         expect(history.asked).toEqual(['background', 'plain'])
+    })
+})
+
+describe('the address of a flip that follows the browser into a redirect', () => {
+    it('writes over the entry of an address typed or reached by Back that redirects', async () => {
+        const app = new KickApp('safe')
+        const history = app.historyManager as MemoryHistory
+        await app.kickStart(KickPlaces.SAFE)
+        history.asked.length = 0
+
+        history.navigate('concept')
+        await until(() => history.asked.length > 0)
+
+        expect(app.lastPlace).toBe(KickPlaces.TARGET)
+        expect(history.published).toEqual(['safe', 'target'])
+        // over the entry the browser is on, wherever the redirect landed
+        expect(history.asked).toEqual(['redirect'])
+    })
+
+    it('writes over the entry the application opened on when that address redirects', async () => {
+        const app = new KickApp('concept')
+        const history = app.historyManager as MemoryHistory
+
+        await app.kickStart(KickPlaces.SAFE)
+
+        expect(app.lastPlace).toBe(KickPlaces.TARGET)
+        expect(history.asked).toEqual(['redirect'])
+    })
+
+    it('writes over the entry when the root, opening at its own address, goes elsewhere', async () => {
+        const app = new RedirectingRootApp('')
+        const history = app.historyManager as MemoryHistory
+
+        await app.kickStart(KickPlaces.SAFE)
+
+        expect(app.lastPlace).toBe(KickPlaces.SAFE)
+        expect(history.asked).toEqual(['redirect'])
+    })
+
+    it('still adds an entry for a redirect in a flip the application asked for', async () => {
+        const app = new KickApp('safe')
+        const history = app.historyManager as MemoryHistory
+        await app.kickStart(KickPlaces.SAFE)
+        history.asked.length = 0
+
+        await app.flip(KickPlaces.CONCEPT)
+
+        expect(app.lastPlace).toBe(KickPlaces.TARGET)
+        expect(history.asked).toEqual(['plain'])
+    })
+
+    it('leaves a flip that followed the browser without a redirect as it was', async () => {
+        const app = new KickApp('safe')
+        const history = app.historyManager as MemoryHistory
+        await app.kickStart(KickPlaces.SAFE)
+        history.asked.length = 0
+
+        history.navigate('target')
+        await until(() => history.asked.length > 0)
+
+        expect(history.asked).toEqual(['background'])
+    })
+})
+
+describe('the address of a flip that follows the browser to a name the application does not know', () => {
+    it('keeps the place and puts its address in place of the entry the browser added', async () => {
+        const app = new KickApp('safe')
+        const history = app.historyManager as MemoryHistory
+        await app.kickStart(KickPlaces.SAFE)
+        await app.flip(KickPlaces.TARGET)
+        const target = app.getPresenter(KickPlaces.TARGET)
+        history.asked.length = 0
+
+        history.navigate('nowhere?x=1')
+        await until(() => history.asked.length > 0)
+
+        expect(app.lastPlace).toBe(KickPlaces.TARGET)
+        expect(app.getPresenter(KickPlaces.TARGET)).toBe(target)
+        expect(history.current).toBe('target')
+        // a redirect to where the application is, from the entry typed
+        expect(history.asked).toEqual(['redirect'])
+    })
+
+    it('puts its address in place of the entry the application opened on', async () => {
+        const app = new KickApp('nowhere')
+        const history = app.historyManager as MemoryHistory
+
+        await app.kickStart(KickPlaces.SAFE)
+
+        expect(app.lastPlace).toBe(app.rootPlace)
+        expect(history.current).toBe('/')
+        expect(history.asked).toEqual(['redirect'])
+    })
+
+    it("takes the root's own name for the root, though no list names it", async () => {
+        const app = new KickApp('safe')
+        const history = app.historyManager as MemoryHistory
+        await app.kickStart(KickPlaces.SAFE)
+
+        history.navigate('/')
+        await until(() => app.lastPlace === app.rootPlace)
+
+        expect(app.lastPlace).toBe(app.rootPlace)
     })
 })
 

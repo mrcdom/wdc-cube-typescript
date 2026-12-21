@@ -10,8 +10,8 @@ import { Logger } from './utils/Logger.js'
 import { NOOP_VOID } from './utils/EmptyFunctions.js'
 import { Place } from './Place.js'
 import { FlipIntent } from './FlipIntent.js'
-import { HistoryManager } from './HistoryManager.js'
-import { Application, followAddress } from './Application.js'
+import { HistoryManager, REDIRECT_UPDATE, historySettling } from './HistoryManager.js'
+import { Application, followAddress, redirectFromAddress } from './Application.js'
 import { FlipContext } from './FlipContext.js'
 import { Scope } from './Scope.js'
 import { ScopeUpdateManager } from './Presenter.js'
@@ -23,8 +23,6 @@ import {
     type ICubePresenter,
     mkAction,
     deliverAnswer,
-    runLoad,
-    type LoadBody,
     type DeliverAnswer
 } from './IPresenter.js'
 import { ActionQueue } from './ActionQueue.js'
@@ -152,18 +150,6 @@ export class ApplicationPresenter<S extends Scope> extends Application implement
               )
     }
 
-    /**
-     * Runs a load in several steps without holding the turn while it waits: see `CubePresenter.loadInSteps`.
-     *
-     * @deprecated Since 1.8.0: give `deliver` a function that makes the requests one after
-     * another and returns what `apply` writes, under a key for the last one to win.
-     */
-    public loadInSteps(body: LoadBody): Promise<void>
-    public loadInSteps(key: string, body: LoadBody): Promise<void>
-    public loadInSteps(keyOrBody: string | LoadBody, body?: LoadBody): Promise<void> {
-        return typeof keyOrBody === 'string' ? runLoad(this, keyOrBody, body!) : runLoad(this, undefined, keyOrBody)
-    }
-
     protected doUpdate(optionalScope?: Scope) {
         this.__scopeUpdateManager.update(optionalScope ?? this.scope)
         this.__updateCount++
@@ -198,9 +184,20 @@ export class ApplicationPresenter<S extends Scope> extends Application implement
     }
 
     private async doKickStart(safePlace: Place) {
+        // A step back the history takes while the page loads, over an entry left behind:
+        // the address is read where it lands
+        const settling = historySettling(this.historyManager)
+        if (settling) {
+            await settling
+        }
+
         let intent = this.newIntentFromString(this.historyManager.location)
         try {
-            await this.applyParameters(intent.redirect(this.rootPlace), true, true)
+            // A flip the root asks for while it opens - to the sign-in, or to a default
+            // screen when the address is its own - is a redirect from the entry the
+            // browser opened on, and writes over it
+            const rootIntent = intent.redirect(this.rootPlace)
+            await redirectFromAddress(this, () => this.applyParameters(rootIntent, true, true))
 
             // Read again, now: the root's initialization may have taken a while - a
             // session to fetch - and the reader may have moved meanwhile, or the root
@@ -212,7 +209,11 @@ export class ApplicationPresenter<S extends Scope> extends Application implement
             }
             intent = this.newIntentFromString(location)
 
-            if (intent.place !== this.rootPlace) {
+            if (!this.isKnownAddress(location)) {
+                // Opened on a name it does not know: it stays where the opening left it,
+                // a redirect from the browser's entry to there
+                this.updateHistory(REDIRECT_UPDATE)
+            } else if (intent.place !== this.rootPlace) {
                 intent.attributes.clear()
                 await followAddress(this, () => this.flipToIntent(intent))
             }

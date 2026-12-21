@@ -10,7 +10,15 @@ import { Logger } from './utils/Logger.js'
 import { Comparators } from './utils/Comparators.js'
 import { Place } from './Place.js'
 import { FlipIntent, ValidParamTypes } from './FlipIntent.js'
-import { BACKGROUND_UPDATE, HistoryManager, type HistoryUpdateOptions } from './HistoryManager.js'
+import {
+    BACKGROUND_UPDATE,
+    FLIP_UPDATE,
+    FOLLOW_UPDATE,
+    HistoryManager,
+    REDIRECT_UPDATE,
+    supersedeUpdate,
+    type HistoryUpdateOptions
+} from './HistoryManager.js'
 import { FlipContext } from './FlipContext.js'
 import { ScopeJournal } from './ScopeJournal.js'
 import { ActionQueue } from './ActionQueue.js'
@@ -19,21 +27,47 @@ import type { AlertSeverity, ICubePresenter, IPresenterOwner } from './IPresente
 
 const LOG = Logger.get('Application')
 
-/** The applications whose next top-level flip follows an address the browser is already on. */
-const FOLLOWING_ADDRESS = new WeakSet<Application>()
+/**
+ * The applications whose next top-level flip follows an address the browser is
+ * already on: to that address, or away from it as a redirect.
+ */
+const FOLLOWING_ADDRESS = new WeakMap<Application, 'follow' | 'redirect'>()
 
 /**
  * Runs `flip` as a move to an address the browser is already on - Back, Forward, an
  * address typed or opened - so the address it publishes writes over that entry while
- * the place stays the same, instead of adding one. Internal to the package.
+ * the place stays the same, instead of adding one; and over it wherever it lands when
+ * a presenter redirected on the way in. Internal to the package.
  */
 export async function followAddress(app: Application, flip: () => Promise<unknown>): Promise<void> {
-    FOLLOWING_ADDRESS.add(app)
+    await following(app, 'follow', flip)
+}
+
+/**
+ * Runs `open` - the root's initialization at the address the application opened on -
+ * so a top-level flip it asks for is a redirect from the entry the browser is on, and
+ * writes over it. Internal to the package.
+ */
+export async function redirectFromAddress(app: Application, open: () => Promise<unknown>): Promise<void> {
+    await following(app, 'redirect', open)
+}
+
+async function following(app: Application, mode: 'follow' | 'redirect', run: () => Promise<unknown>) {
+    FOLLOWING_ADDRESS.set(app, mode)
     try {
-        await flip()
+        await run()
     } finally {
         FOLLOWING_ADDRESS.delete(app)
     }
+}
+
+/**
+ * The place `app` names `name`: one of its places, or its root. Internal to the package:
+ * what a history manager compares the places of its entries with.
+ */
+export function placeNamed(app: Application, name: string): Place | undefined {
+    const places = (app as unknown as { __placeMap: Map<string, Place> }).__placeMap
+    return places.get(name) ?? (name === app.rootPlace.name ? app.rootPlace : undefined)
 }
 
 /**
@@ -218,9 +252,13 @@ export class Application implements IPresenterOwner {
         let intent: FlipIntent
         if (sIntent) {
             // An unknown name stays where the user is: a stale or mistyped link
-            // should not throw them out of what they were doing.
+            // should not throw them out of what they were doing. The root's own name
+            // is the root's, as the empty address is, listed or not.
             const defaultPlace = this.__lastPlace ?? this.rootPlace
-            intent = FlipIntent.parse(sIntent, (name) => this.__placeMap.get(name) || defaultPlace)
+            intent = FlipIntent.parse(
+                sIntent,
+                (name) => this.__placeMap.get(name) || (name === this.rootPlace.name ? this.rootPlace : defaultPlace)
+            )
         } else {
             // An empty address is not an unknown one: it is the root's. Resolving
             // it to the last place made Back to the root a no-op that left the
@@ -259,13 +297,15 @@ export class Application implements IPresenterOwner {
      * If it fails, it rejects with the failure, and the composition is exactly what
      * it was before: nothing the attempt did can be seen. Whoever asked can then
      * decide where else to go. Asked for while another flip is running, it takes
-     * that flip over, as a redirect.
+     * that flip over, as a redirect. `replace` is the intent's: this flip replaces the
+     * place it leaves, in the history (see `FlipIntent.replace`).
      */
     public async flip(
         place: Place,
-        args?: { params?: Record<string, ValidParamTypes>; attrs?: Record<string, unknown> }
+        args?: { params?: Record<string, ValidParamTypes>; attrs?: Record<string, unknown>; replace?: boolean | Place }
     ) {
         const intent = this.newFlipIntent(place)
+        intent.replace = args?.replace ?? false
 
         if (args?.params) {
             for (const [name, value] of Object.entries(args.params)) {
@@ -323,7 +363,10 @@ export class Application implements IPresenterOwner {
 
     private async doTopLevelFlip(intent: FlipIntent) {
         // Taken first, before a rehearsal or a joined flip can see it
-        const followingAddress = FOLLOWING_ADDRESS.delete(this)
+        const followingAddress = FOLLOWING_ADDRESS.get(this)
+        FOLLOWING_ADDRESS.delete(this)
+        // The place a flip that replaces "the place it leaves" replaces
+        const leaving = this.__lastPlace
 
         const probe = this[FLIP_PROBE]
         if (probe && !this.__rehearsing) {
@@ -372,8 +415,17 @@ export class Application implements IPresenterOwner {
                     //
                     // A flip that followed the browser lands on an entry the browser
                     // already has: what it publishes there completes that entry rather
-                    // than adding one after it, which would cost Forward.
-                    this.updateHistory(followingAddress ? BACKGROUND_UPDATE : undefined)
+                    // than adding one after it, which would cost Forward. One a
+                    // presenter redirected on the way in writes over it wherever it
+                    // landed: the address the browser is on was never a state one can
+                    // visit, and left as an entry it would send Back to the redirect
+                    // again - and push away what Forward had.
+                    //
+                    // One whose intent - as it started, or as a redirect left it - replaces
+                    // the place it leaves does not leave that place as a stop for Back.
+                    const replace = context.targetIntent.replace || intent.replace
+                    const replacing = replace === false ? undefined : replace === true ? (leaving ?? null) : replace
+                    this.updateHistory(this.historyOptionsOf(followingAddress, committed, context.level > 0, replacing))
                 }
             } finally {
                 // Last, once the flip is over and its address published, and even
@@ -382,6 +434,31 @@ export class Application implements IPresenterOwner {
                 this.runEffects(effects)
             }
         }
+    }
+
+    /**
+     * How the address of a top-level flip is published, marked as a flip's: added as
+     * an entry when the application asked for it; over the browser's entry while the place stays the same
+     * when it followed the browser; over it wherever it landed when it followed the
+     * browser and was redirected - inside the flip, or as the flip the root asked for
+     * while opening; in place of the place it left when the application asked for it
+     * with `FlipIntent.replace`.
+     */
+    private historyOptionsOf(
+        following: 'follow' | 'redirect' | undefined,
+        committed: boolean,
+        redirected: boolean,
+        replacing: Place | null | undefined
+    ): HistoryUpdateOptions | undefined {
+        // A failed attempt republishes where the application still is: no flip
+        // landed, and a move elsewhere is still a move
+        if (!committed) {
+            return following ? BACKGROUND_UPDATE : undefined
+        }
+        if (!following) {
+            return replacing === undefined ? FLIP_UPDATE : supersedeUpdate(replacing ?? undefined)
+        }
+        return following === 'redirect' || redirected ? REDIRECT_UPDATE : FOLLOW_UPDATE
     }
 
     /**
@@ -438,6 +515,16 @@ export class Application implements IPresenterOwner {
         }
     }
 
+    /**
+     * Whether `location` names a place of the application: one of its places, or the
+     * root's - the empty address or its name.
+     */
+    protected isKnownAddress(location: string): boolean {
+        const cut = location.indexOf('?')
+        const name = cut < 0 ? location : location.slice(0, cut)
+        return !name || name === this.rootPlace.name || this.__placeMap.has(name)
+    }
+
     /** Where the application is, as an address. */
     protected currentLocation(): string {
         return this.newFlipIntent(this.lastPlace).toString()
@@ -454,6 +541,16 @@ export class Application implements IPresenterOwner {
     private async followHistory(location: string): Promise<void> {
         // Read when the turn comes: an earlier turn may have taken the application there.
         if (location === this.currentLocation()) {
+            return
+        }
+
+        if (!this.isKnownAddress(location)) {
+            // A name the application does not know - a stale or mistyped link - keeps
+            // the reader where they are, as they are, and is published as a redirect to
+            // there: its entry was never a state. Typed on this screen, the history steps
+            // back to the screen's entry; reached by Back or Forward, it is written over.
+            // Pushed after, Back and Forward would stop on the same screen twice.
+            this.updateHistory(REDIRECT_UPDATE)
             return
         }
 

@@ -131,7 +131,8 @@ Before writing, find out three things. They change from project to project.
    the root presenter: the keys classes' `static readonly place` declarations are the
    wiring of the tree, and the module folders nest as the places do. An older project has
    `route-consts.ts`/`RouteConsts.ts` and `routes.ts`/`Routes.ts` (`CubeBuilder`,
-   `Place.creator`, `Place.UNKNOWN`, all deprecated) instead.
+   `Place.creator`, `Place.UNKNOWN`, removed in wdc-cube 2.0.0: such a project is on 1.x,
+   and migrates its places to keys classes before 2.0.0) instead.
 2. **The local conventions.** Read the `CLAUDE.md`, the README of the presentation package
    and any architecture doc in the project. Mature projects add layers (encrypted address,
    code tables, URL guards) that are not in the framework.
@@ -294,10 +295,26 @@ you when the rule applies to a new case.
     what it needs goes EXPLICITLY - the session guard that sends to login with
     `next = refusedIntent.toString()` is the typical case. Whoever refuses in the middle of
     the flip on behalf of someone else (a shell that validates the screen's role) receives
-    the intent as an argument, so it can redirect with it.
+    the intent as an argument, so it can redirect with it. Only a redirect asked for from
+    inside `applyParameters` of a flip that follows the browser (the opening, an address
+    typed, Back, Forward) writes over the browser's entry; one made outside it - after
+    `kickStart`, from an action - is an ordinary flip and adds an entry, and Back sticks on
+    the screen that redirects again. The root's default screen is asked for from inside the
+    root's `applyParameters`, never after `kickStart`.
 12. **A dialog presenter clears the slot on the way out**:
     `release() { this.dialogSlot(undefined); super.release() }`. Without it the dialog
-    stays drawn after the place has left the path.
+    stays drawn after the place has left the path. A form or dialog that, once saved,
+    flips to another place - the list it came from, the record it created - flips with
+    `{ replace: true }` (`this.flip(place, { params, replace: true })`,
+    `keys.flip({ replace: true })` or `intent.replace = true`): the framework steps back to
+    the list when it is the entry before, or writes over the form's entry otherwise, so the
+    form is not a stop for Back and Forward does not reopen it. Without it, Back from the
+    list or the record lands on the form again. Closing or cancelling a dialog flips with
+    `{ replace: true }` too (Back from the list does not reopen it), and a record's tabs
+    write over the record's entry (`updateHistory({ replace: true })`): the record is one
+    stop for Back, so deleting it returns to the list and Back leaves the list. A delete
+    dialog over the record names the place it replaces, the record: one flip,
+    `new ListKeys(app).flip({ replace: RecordKeys.place })` (patterns.md, section 5).
 13. **What another view would write the same way goes up into the presentation.**
     Formatting, masks, validation, pagination rules: they become a domain function or,
     better, a getter on the scope. The symptom of something in the wrong place is divergent
@@ -408,10 +425,13 @@ More items, organized for review: [references/review-checklist.md](references/re
       after another outside the turns, passes what it learned in local variables (never
       through the scope), and returns everything `apply` writes. What goes to the server
       stays out; what writes to the scope goes in `apply`. Under a key, only the last one
-      asked for is applied. Not nested `deliver`s, not awaits inside one action, and not
-      `loadInSteps` (deprecated). The `apply` writes the address over the current entry
+      asked for is applied. Not nested `deliver`s, nor awaits inside one action
+      (`loadInSteps` is gone in 2.0.0). The `apply` writes the address over the current entry
       while the place stays the same: no republishing by hand, nor
       `updateHistory({ replace: true })` at the end;
+    - to drop the keyed load in flight (a search cleared, a selection taken away),
+      `this.dropDelivery(key)`: no turn, no publish. Not a newer empty
+      `deliver(key, Promise.resolve(), () => undefined)`;
     - a load the flip itself awaits, and a load inside an action, write directly: the flip
       or the action already holds the turn;
     - an action NEVER awaits another action, nor a `deliver`: the other one waits for this

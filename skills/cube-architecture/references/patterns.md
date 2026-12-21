@@ -73,9 +73,10 @@ file's prefix (sections 2 and 3). A global table (`ParamIds`, `AttrIds`) looks o
 but nobody checks it when naming, and two owners end up with the same name.
 
 `CubeBuilder.lazyBuild`, `Place.creator` and `Place.UNKNOWN` - the route table and the
-`Places` table it filled - are deprecated. In a project that still has them, a new place
-can be declared the new way next to the old ones:
-`this.setPlaces([...Object.values(Places), NewKeys.place])`.
+`Places` table it filled - are gone in wdc-cube 2.0.0. A project on 1.x that still has
+them migrates each place to a keys class (`static readonly place = Parent.place.child(...)`)
+before moving to 2.0.0; meanwhile, a new place can be declared the new way next to the old
+ones: `this.setPlaces([...Object.values(Places), NewKeys.place])`.
 
 ## 2. The keys base
 
@@ -362,8 +363,37 @@ export class OrderDetailPresenter extends CubePresenter<RootPresenter, OrderDeta
     }
 
     protected async onClose() {
-        await new OrdersKeys(this.app).flip()  // back to the list as it was
+        // back to the list as it was, in place of the dialog: Back does not reopen it
+        await new OrdersKeys(this.app).flip({ replace: true })
     }
+
+    protected async onSave() {
+        await this.service.save(this.scope.form)
+        await new OrdersKeys(this.app).flip({ replace: true })   // saved: the same, in place of the dialog
+    }
+}
+```
+
+**Closing, cancelling or saving a dialog flips with `{ replace: true }`.** The dialog is a
+child place of the list (or the record) under it, and the entry before the dialog's is that
+list's: the framework steps back to it, so Back from the list leaves it instead of reopening
+the dialog, and Forward does not reopen it either. Opened by a pasted link, there is no entry
+before it to return to, and the dialog's entry is written over with the list's. The same for a
+record's "back to the list" button, which does what Back would. Opening the dialog stays an
+ordinary flip: it is a step the reader took.
+
+A dialog over a **record** that, once confirmed, leaves the record too - deleting it - names
+the place it replaces: the record, with everything under it. One flip goes back over the
+dialog, the record (and its tabs, if they were pushed) to the list they were opened from, and
+Forward steps back over all of them. With `replace: true` it would replace only the dialog,
+and Back would pass through the record that is gone. The framework does not guess which place
+goes: from the history alone, list → record → delete → list and record → list → new → record
+look the same.
+
+```ts
+protected async onConfirm() {
+    await this.service.delete(this.scope.id)
+    await new OrdersKeys(this.app).flip({ replace: OrderDetailKeys.place })   // the record is gone
 }
 ```
 
@@ -639,7 +669,7 @@ export class OrderPresenter extends CubePresenter<RootPresenter, OrderScope> {
 
     protected async onSelectTab(tab: Tab) {
         await this.activate(tab, new OrderKeys(this.app))  // same place: no flip
-        this.updateHistory()                               // the identity changed
+        this.updateHistory({ replace: true })              // the tab is in the address, but no stop for Back
     }
 
     private async activate(tab: Tab, keys: OrderKeys) {
@@ -668,6 +698,15 @@ export class OrderPresenter extends CubePresenter<RootPresenter, OrderScope> {
     }
 }
 ```
+
+**A record's tabs write over the record's entry** (`updateHistory({ replace: true })`): the tab
+is in the address - F5 and a copied link open it - but the record is one stop for Back, whatever
+tab it shows. That is what lets a flip that replaces its place see the list as the entry before
+the record: deleting the record steps back to the list, and Back leaves it. Pushed, every tab
+visited is an entry between the record and the list, and Back after a deletion passes through
+the record that is gone. A set of tabs that are screens of their own - reports with their own
+period and filters, sections of a settings page - may push instead: each is a step the reader
+takes, and nothing is deleted from them.
 
 The choice between keeping one tab alive at a time or all of them belongs to the owner, and it changes two things:
 
@@ -793,6 +832,10 @@ await scope.rows[0].onOpen()
 await settle()
 expect(history.token).toContain('/orders/detail')
 expect(history.token).toContain('status=paid')     // the list traveled along
+
+history.back()                                      // the browser's Back
+await settle()
+expect(history.entries).toEqual(['/orders?status=paid&page=2'])
 ```
 
 - `presenterOf(app, place)` gives the mounted presenter, typed, failing loudly if there is none.

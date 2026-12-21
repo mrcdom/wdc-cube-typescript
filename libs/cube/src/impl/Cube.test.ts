@@ -9,6 +9,9 @@ import { CubePresenter } from './CubePresenter.js'
 import { Scope } from './Scope.js'
 import { ScopeSlot } from './ScopeSlot.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 it('CastUtils.isArray', () => {
     expect(ReflectionUtils.isArray(undefined)).toEqual(false)
     expect(ReflectionUtils.isArray(null)).toEqual(false)
@@ -78,12 +81,12 @@ class TestHistoryManager extends HistoryManager {
 }
 
 const Places = {
-    ROOT: Place.UNKNOWN,
-    LOGIN: Place.UNKNOWN,
-    RESTRICTED: Place.UNKNOWN,
-    CART: Place.UNKNOWN,
-    PRODUCT: Place.UNKNOWN,
-    RECEIPT: Place.UNKNOWN
+    ROOT: UNSET,
+    LOGIN: UNSET,
+    RESTRICTED: UNSET,
+    CART: UNSET,
+    PRODUCT: UNSET,
+    RECEIPT: UNSET
 }
 
 class TestApplication extends Application {

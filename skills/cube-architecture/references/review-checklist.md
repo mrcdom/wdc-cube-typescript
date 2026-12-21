@@ -74,8 +74,7 @@ rest is a suggestion.
       alert explaining a failure vanishes with it.*
 - [ ] A load in several steps, where each answer feeds the next request, is one
       `this.deliver(key, async () => ..., apply)` whose function passes the answers in
-      locals and writes nothing; not nested `deliver`s, awaits inside one action, nor
-      `loadInSteps`.
+      locals and writes nothing; not nested `deliver`s, nor awaits inside one action.
       *Symptom: clicks wait for the whole load; an old answer writes over a newer one.*
 - [ ] An action does not await another action nor a `deliver` - it calls the method.
       *Symptom: the screen freezes, and the log says a turn has been held with others
@@ -93,7 +92,16 @@ rest is a suggestion.
       goes explicitly (the login's `next`). Whoever refuses on behalf of another screen
       (`allowEntry`) receives the intent as an argument.
       *Symptom: a refused link or an old address loses the company/filter it carried.*
+- [ ] The root's redirect on opening (to the sign-in, to a default screen) is asked for
+      from inside its `applyParameters`, not after `kickStart`. *Symptom: after opening
+      the app, Back is stuck on the default screen.*
 - [ ] Dialog presenter clears the slot in `release()`.
+- [ ] A form or dialog that, once saved, flips to another place (the list, the record
+      created) flips with `{ replace: true }`, and so do its close and cancel. *Symptom:
+      Back from the list or the record lands on the form again.*
+- [ ] A record's tabs write over its entry (`updateHistory({ replace: true })`); a delete
+      dialog over the record flips to the list with `{ replace: RecordKeys.place }`.
+      *Symptom: Back passes through the deleted record.*
 - [ ] Child scope created by the presenter gets `child.update = this.update` (a
       `ChildPresenter` does it for its own scope).
 - [ ] A reloaded list reuses the row with the same `identity` (`reuseRows`), and the

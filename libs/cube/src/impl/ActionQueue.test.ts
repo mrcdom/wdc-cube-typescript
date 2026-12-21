@@ -7,6 +7,9 @@ import { CubePresenter } from './CubePresenter.js'
 import { Scope } from './Scope.js'
 import { ActionQueue } from './ActionQueue.js'
 
+/** A place not yet set: the table below is filled once every class is declared. */
+const UNSET = Place.createDetached('unset')
+
 /**
  * What reaches the presentation from outside runs one turn at a time: a view's
  * action, a move in the history, an answer handed over with `deliver`. A flip runs
@@ -37,7 +40,7 @@ class MemoryHistory extends HistoryManager {
 // root ─┬─ home
 //       └─ slow   (waits for the gate on the way in)
 
-const Places = { ROOT: Place.UNKNOWN, HOME: Place.UNKNOWN, SLOW: Place.UNKNOWN }
+const Places = { ROOT: UNSET, HOME: UNSET, SLOW: UNSET }
 
 class QueueApp extends Application {
     public gate?: Promise<void>
@@ -352,224 +355,69 @@ describe('deliver', () => {
         await home.deliver('page', Promise.resolve('4'), (value) => app.log.push(`page ${value}`))
         expect(app.log.at(-1)).toBe('page 4')
     })
-})
 
-describe('loadInSteps', () => {
-    it("runs up to its first step in the caller's turn, and lets go of the turn while it waits", async () => {
-        const { app, home } = await atHome()
-        const months = answerOf<string[]>()
-        let loading!: Promise<void>
-
-        const ask = home.action(() => {
-            loading = home.loadInSteps(async (step) => {
-                app.log.push('asked for the months')
-                const got = await step(months.promise)
-                app.log.push(`months: ${got.join(',')}`)
-            })
-            app.log.push('the caller goes on')
-        })
-        ask()
-
-        // the first part ran within the caller's turn, before the caller went on
-        expect(app.log).toEqual(['asked for the months', 'the caller goes on'])
-        await tick()
-        // nothing holds the turn while the answer is on its way: an action runs at once
-        expect(ActionQueue.singleton().busy).toBe(false)
-        expect(home.note('clicked while waiting')).toBe('clicked while waiting')
-
-        months.resolve(['jan', 'feb'])
-        await loading
-        expect(app.log).toEqual([
-            'asked for the months',
-            'the caller goes on',
-            'clicked while waiting',
-            'months: jan,feb'
-        ])
-    })
-
-    it('runs each part after a step in a turn of its own, redrawn at its end', async () => {
-        const { home } = await atHome()
-        const months = answerOf<string[]>()
-        const summary = answerOf<string>()
-        const scope = { months: [] as string[], month: 'mar', summary: '' }
-        const asked: string[] = []
-
-        const loading = home.loadInSteps('page', async (step) => {
-            scope.months = await step(months.promise)
-            // what the next request asks depends on what the last part wrote
-            if (!scope.months.includes(scope.month)) scope.month = 'ALL'
-            asked.push(scope.month)
-            scope.summary = await step(summary.promise)
-        })
-        await tick()
-        const before = home.redraws
-
-        months.resolve(['jan', 'feb'])
-        await tick()
-        expect(asked).toEqual(['ALL'])
-        expect(home.redraws).toBe(before + 1)
-        expect(ActionQueue.singleton().busy).toBe(false)
-
-        summary.resolve('the summary of ALL')
-        await loading
-        expect(scope.summary).toBe('the summary of ALL')
-        expect(home.redraws).toBe(before + 2)
-    })
-
-    it('applies an answer that arrives during a flip once the flip has landed', async () => {
-        const { app } = await atHome()
-        const root = app.presenterAt<RootPresenter>(Places.ROOT)
-        const gate = deferred()
-        app.gate = gate.promise
-        const answer = answerOf<string>()
-
-        const loading = root.loadInSteps(async (step) => app.log.push(await step(answer.promise)))
-        const flipping = app.flip(Places.SLOW)
-        await tick()
-        answer.resolve('answer applied')
-        await tick()
-        expect(app.log).toEqual(['slow: in'])
-
-        gate.resolve()
-        await flipping
-        await loading
-        expect(app.log).toEqual(['slow: in', 'slow: done', 'answer applied'])
-    })
-
-    it('makes an action that arrives during a part wait for that part to end', async () => {
-        const { app, home } = await atHome()
-        const answer = answerOf<string>()
-        const inside = deferred()
-
-        const loading = home.loadInSteps(async (step) => {
-            app.log.push(await step(answer.promise))
-            // an await that is not a step keeps the turn, as in an action
-            await inside.promise
-            app.log.push('the part ends')
-        })
-        answer.resolve('the part begins')
-        await tick()
-        const clicked = home.note('clicked meanwhile')
-        await tick()
-        expect(app.log).toEqual(['the part begins'])
-
-        inside.resolve()
-        await loading
-        await Promise.resolve(clicked)
-        expect(app.log).toEqual(['the part begins', 'the part ends', 'clicked meanwhile'])
-    })
-
-    it('stops at its next step once its presenter is released, running nothing more', async () => {
-        const { app, home } = await atHome()
-        const answer = answerOf<string>()
-
-        const loading = home.loadInSteps(async (step) => {
-            app.log.push(await step(answer.promise))
-            app.log.push('the rest')
-        })
-        await app.flip(Places.SLOW)
-        answer.resolve('for a screen that is gone')
-        await loading
-
-        expect(home.isReleased).toBe(true)
-        expect(app.log).toEqual(['slow: in', 'slow: done'])
-    })
-
-    it('lets the last load under a key win: an older one stops at its next step', async () => {
-        const { app, home } = await atHome()
-        const old = answerOf<string>()
-        const fresh = answerOf<string>()
-        const other = answerOf<string>()
-        const scope = { summary: '', other: '' }
-
-        const first = home.loadInSteps('page', async (step) => (scope.summary = await step(old.promise)))
-        const second = home.loadInSteps('page', async (step) => (scope.summary = await step(fresh.promise)))
-        const elsewhere = home.loadInSteps('other', async (step) => (scope.other = await step(other.promise)))
-
-        fresh.resolve('new')
-        await second
-        // the old answer arrives last, and writes nothing
-        old.resolve('old')
-        await first
-        other.resolve('a key of its own')
-        await elsewhere
-
-        expect(scope).toEqual({ summary: 'new', other: 'a key of its own' })
-        expect(app.log).toEqual([])
-    })
-
-    it('leaves no turn open when the body ends without awaiting a step', async () => {
-        const { home } = await atHome()
-        const late = answerOf<string>()
-
-        await home.loadInSteps((step) => {
-            void step(late.promise)
-        })
-        late.resolve('nobody waits for this')
-        await tick()
-
-        expect(ActionQueue.singleton().busy).toBe(false)
-        expect(home.note('still answers')).toBe('still answers')
-    })
-
-    it('lets loads without a key all run', async () => {
-        const { home } = await atHome()
-        const got: string[] = []
-
-        await Promise.all([
-            home.loadInSteps(async (step) => got.push(await step(Promise.resolve('one')))),
-            home.loadInSteps(async (step) => got.push(await step(Promise.resolve('two'))))
-        ])
-
-        expect(got.sort()).toEqual(['one', 'two'])
-    })
-
-    it("reports an error in any part as an action's, and hands a failed answer to the body", async () => {
+    it('drops, with dropDelivery, the answer and the failure in flight under a key, with no turn and no publish', async () => {
         const { app, home } = await atHome()
         const reported: string[] = []
-        app.unexpected = (message: string, error: unknown) => reported.push(`${message}: ${String(error)}`)
+        app.unexpected = (message: string) => reported.push(message)
+        const page = answerOf<string>()
+        const failing = answerOf<string>()
+        const side = answerOf<string>()
+        const asked = app.history.asked
+        asked.length = 0
+        const redraws = home.redraws
 
-        await home.loadInSteps('page', async (step) => {
-            try {
-                await step(Promise.reject(new Error('down')))
-            } catch (caught) {
-                app.log.push(`handled ${String(caught)}`)
-            }
-            await step(Promise.resolve(1))
-            throw new Error('broken after a step')
-        })
-        await home.loadInSteps(() => {
-            throw new Error('broken at once')
-        })
+        const one = home.deliver('page', page.promise, (value) => app.log.push(`page ${value}`))
+        const two = home.deliver(
+            'search',
+            failing.promise,
+            () => app.log.push('search applied'),
+            () => app.log.push('search failed')
+        )
+        const other = home.deliver('side', side.promise, (value) => app.log.push(`side ${value}`))
 
-        expect(app.log).toEqual(['handled Error: down'])
-        expect(reported).toEqual([
-            'During execution of HomePresenter.loadInSteps(page) action: Error: broken after a step',
-            'During execution of HomePresenter.loadInSteps action: Error: broken at once'
-        ])
+        home.dropDelivery('page')
+        home.dropDelivery('search')
+        // nothing in flight under the key: nothing to drop
+        home.dropDelivery('none')
+        expect(ActionQueue.singleton().busy).toBe(false)
+        expect(asked).toEqual([])
+
+        page.resolve('1')
+        failing.reject(new Error('late failure'))
+        side.resolve('2')
+        await Promise.all([one, two, other])
+
+        // only the one not dropped took a turn: one publish, one redraw
+        expect(app.log).toEqual(['side 2'])
+        expect(reported).toEqual([])
+        expect(asked).toEqual(['background'])
+        expect(home.redraws).toBe(redraws + 1)
+
+        // a deliver asked for under the key afterwards runs as usual
+        await home.deliver('page', Promise.resolve('3'), (value) => app.log.push(`page ${value}`))
+        expect(app.log.at(-1)).toBe('page 3')
     })
 
-    it('refuses a second step while one is waiting', async () => {
+    it('lets dropDelivery be called from inside an action, dropping only what was in flight', async () => {
         const { app, home } = await atHome()
-        const reported: string[] = []
-        app.unexpected = (message: string, error: unknown) => reported.push(String(error))
+        const page = answerOf<string>()
 
-        await home.loadInSteps(async (step) => {
-            await Promise.all([step(Promise.resolve(1)), step(Promise.resolve(2))])
+        const one = home.deliver('page', page.promise, (value) => app.log.push(`page ${value}`))
+        const clear = home.action(() => {
+            home.dropDelivery('page')
+            app.log.push('cleared')
         })
-        await tick()
+        clear()
+        page.resolve('1')
+        await one
 
-        // the first step's answer arrived after the body had ended: no turn is left open
-        expect(ActionQueue.singleton().busy).toBe(false)
-        expect(home.note('still answers')).toBe('still answers')
-        expect(reported).toEqual([
-            'Error: HomePresenter.loadInSteps: a step while another is waiting; wrap requests in flight together in one step'
-        ])
+        expect(app.log).toEqual(['cleared'])
     })
 })
 
 describe('the address of a turn no gesture started', () => {
-    it('is published as a background update by a deliver and by the parts of a load after a step', async () => {
+    it('is published as a background update by a deliver', async () => {
         const { app, home } = await atHome()
         const asked = app.history.asked
         asked.length = 0
@@ -585,19 +433,6 @@ describe('the address of a turn no gesture started', () => {
             () => undefined,
             () => undefined
         )
-        expect(asked).toEqual(['plain', 'background', 'background'])
-
-        asked.length = 0
-        let loading!: Promise<void>
-        const open = home.action(() => {
-            loading = home.loadInSteps(async (step) => {
-                await step(Promise.resolve('years'))
-                await step(Promise.resolve('summary'))
-            })
-        })
-        open()
-        await loading
-        // the caller's turn is a gesture's; each part after a step is not
         expect(asked).toEqual(['plain', 'background', 'background'])
     })
 })

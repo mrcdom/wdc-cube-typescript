@@ -18,8 +18,7 @@ import {
     type IUpdateManager,
     mkAction,
     deliverAnswer,
-    runLoad,
-    type LoadBody,
+    dropDelivery,
     type DeliverAnswer
 } from './IPresenter.js'
 
@@ -244,16 +243,9 @@ export abstract class ChildPresenter<O extends IChildOwner, S extends Scope> imp
               )
     }
 
-    /**
-     * Runs a load in several steps without holding the turn while it waits: see `CubePresenter.loadInSteps`.
-     *
-     * @deprecated Since 1.8.0: give `deliver` a function that makes the requests one after
-     * another and returns what `apply` writes, under a key for the last one to win.
-     */
-    public loadInSteps(body: LoadBody): Promise<void>
-    public loadInSteps(key: string, body: LoadBody): Promise<void>
-    public loadInSteps(keyOrBody: string | LoadBody, body?: LoadBody): Promise<void> {
-        return typeof keyOrBody === 'string' ? runLoad(this, keyOrBody, body!) : runLoad(this, undefined, keyOrBody)
+    /** Drops the `deliver` of this child in flight under `key`: see `CubePresenter.dropDelivery`. */
+    public dropDelivery(key: string): void {
+        dropDelivery(this, key)
     }
 
     /**

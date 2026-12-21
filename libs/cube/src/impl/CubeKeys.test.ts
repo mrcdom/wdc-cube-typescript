@@ -112,6 +112,20 @@ describe('CubeKeys', () => {
         expect(app.history.current).toBe('/shop/cart?ct-items=3')
     })
 
+    it('asks for a flip that replaces the place it leaves through the intent', async () => {
+        const app = new ShopApp()
+        const asked: boolean[] = []
+        const spy = vi.spyOn(app, 'flipToIntent').mockImplementation(async (intent) => {
+            asked.push(intent.replace)
+        })
+
+        await new CartKeys(app).flip({ replace: true })
+        await new CartKeys(app).flip()
+
+        expect(asked).toEqual([true, false])
+        spy.mockRestore()
+    })
+
     it('starts from where the application is when no intent is given', async () => {
         const app = new ShopApp()
         await new ShopKeys(app).flip()
